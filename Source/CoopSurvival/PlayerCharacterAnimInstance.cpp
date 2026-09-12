@@ -1,0 +1,111 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+
+#include "PlayerCharacterAnimInstance.h"
+#include "AnimStanceData.h"
+#include "EquippableItemData.h"
+#include "PlayerCharacter.h"
+#include "Animation/AnimMontage.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Net/UnrealNetwork.h"
+
+void UPlayerCharacterAnimInstance::PlayMontage(UAnimMontage* _Montage)
+{
+	Montage_Play(_Montage);
+}
+
+void UPlayerCharacterAnimInstance::NativeInitializeAnimation()
+{
+	Super::NativeInitializeAnimation();
+
+	OwningCharacter = Cast<APlayerCharacter>(TryGetPawnOwner());
+}
+
+void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
+{
+	Super::NativeUpdateAnimation(_DeltaSeconds);
+
+	// The pawn isn't always there on the first update, and on a respawn this
+	// instance can outlive the pawn it was built against
+	if (!IsValid(OwningCharacter))
+	{
+		OwningCharacter = Cast<APlayerCharacter>(TryGetPawnOwner());
+		if (!IsValid(OwningCharacter)) { return; }
+	}
+
+	const FVector Velocity = OwningCharacter->GetVelocity();
+
+	// Flatten before measuring, so falling doesn't register as running
+	GroundSpeed = FVector(Velocity.X, Velocity.Y, 0.0f).Size();
+	IsMoving = GroundSpeed > MovingSpeedThreshold;
+
+	IsSprinting = OwningCharacter->GetIsSprinting() && IsMoving;
+
+	if (const UCharacterMovementComponent* Movement = OwningCharacter->GetCharacterMovement())
+	{
+		IsFalling = Movement->IsFalling();
+	}
+
+	IsAiming = OwningCharacter->GetIsAiming();
+	AimAlpha = OwningCharacter->GetAimAlpha();
+
+	AimPitch = OwningCharacter->GetViewPitch();
+
+	const FRotator AimDelta =
+		(OwningCharacter->GetBaseAimRotation() - OwningCharacter->GetActorRotation()).GetNormalized();
+	AimYaw = AimDelta.Yaw;
+
+	EquippedCategory = OwningCharacter->GetEquippedCategory();
+
+	const UAnimStanceData* Stance = ResolveStance(OwningCharacter->GetEquippedItem());
+
+	// Nothing to pose from at all. The blend space pin goes null and the rig
+	// drops to its reference pose, which is unmissable on screen — but the
+	// cause isn't, so name the anim Blueprint that's missing its fallback.
+	if (!IsValid(Stance) && !HasWarnedMissingStance)
+	{
+		HasWarnedMissingStance = true;
+
+		UE_LOG(LogTemp, Warning,
+			TEXT("%s: no stance for the equipped item and no DefaultStance set on this anim ")
+			TEXT("Blueprint, so there is no locomotion to play. Set DefaultStance to the unarmed ")
+			TEXT("stance asset."),
+			*GetClass()->GetName());
+	}
+
+	LocomotionSpace = IsValid(Stance) ? Stance->Locomotion : nullptr;
+	HoldPose = IsValid(Stance) ? Stance->HoldPose : nullptr;
+
+	// UAnimMontage derives from UAnimSequenceBase, so the stance's pose field
+	// accepts one in the editor. The Sequence Evaluator this feeds calls
+	// GetAnimationPose on whatever it is given, and UAnimMontage's override is
+	// check(false) — so a montage here takes the whole process down rather than
+	// posing anything. Drop it and carry on without a hold pose.
+	if (UAnimMontage* MontageInPoseSlot = Cast<UAnimMontage>(HoldPose))
+	{
+		if (RejectedHoldPose != MontageInPoseSlot)
+		{
+			RejectedHoldPose = MontageInPoseSlot;
+
+			UE_LOG(LogTemp, Warning,
+				TEXT("%s: the current stance's hold pose is '%s', which is a montage. The hold pose ")
+				TEXT("has to be the anim sequence itself — pick the sequence the montage was built ")
+				TEXT("from. Ignoring it."),
+				*GetClass()->GetName(), *MontageInPoseSlot->GetName());
+		}
+
+		HoldPose = nullptr;
+	}
+
+	HasHoldPose = HoldPose != nullptr;
+
+	const float WeaponIKTarget = IsValid(Stance) ? Stance->HandIKAlpha : 0.0f;
+	WeaponIKAlpha = FMath::FInterpTo(WeaponIKAlpha, WeaponIKTarget, _DeltaSeconds, WeaponIKInterpSpeed);
+}
+
+UAnimStanceData* UPlayerCharacterAnimInstance::ResolveStance(const UEquippableItemData* _Item) const
+{
+	if (IsValid(_Item) && IsValid(_Item->TPStance)) { return _Item->TPStance; }
+
+	return DefaultStance;
+}

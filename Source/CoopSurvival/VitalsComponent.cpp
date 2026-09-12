@@ -1,0 +1,128 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+
+#include "VitalsComponent.h"
+#include "Campfire.h"
+
+#include "EngineUtils.h"
+#include "Net/UnrealNetwork.h"
+
+void UVitalsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UVitalsComponent, Hunger);
+	DOREPLIFETIME(UVitalsComponent, Temperature);
+}
+
+void UVitalsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	// Only the server depletes
+	const AActor* Owner = GetOwner();
+	if (!IsValid(Owner) || !Owner->HasAuthority()) { return; }
+
+
+	// Nothing drains out of a body that is already dead. A corpse whose pools
+	// kept emptying would go on dealing damage to itself, and would be handed
+	// back on respawn with its health already draining again.
+	if (GetHealth() <= 0.0f) { return; }
+
+
+	//
+	// Update temperature
+	//
+
+	// Ahead of hunger, so the multiplier hunger is about to be charged is the
+	// one for where the body is now rather than where it was last frame
+	UpdateTargetTemperature(DeltaTime);
+	UpdateTemperature(DeltaTime);
+
+
+	//
+	// Update hunger
+	//
+
+	// Floored rather than left to run negative, so an empty pool reads as empty
+	// on the HUD and eating puts a measurable dent in it rather than paying off
+	// however far below zero it had drifted.
+	Hunger = FMath::Max(0.0f, Hunger - HungerDepletionRate * GetColdHungerMultiplier() * DeltaTime);
+
+
+	//
+	// Starve
+	//
+
+	// Routed through DamageActor rather than broadcasting death from here, so
+	// starving reaches OnDeath by the same guarded path as a bear does and is
+	// announced exactly once no matter how long the pool stays empty.
+	if (Hunger <= 0.0f)
+	{
+		DamageActor(StarvationDamagePerSecond * DeltaTime);
+	}
+}
+
+void UVitalsComponent::UpdateTargetTemperature(float _DeltaTime)
+{
+	// Held between searches, so a player standing in a fire's ring keeps being
+	// warmed on the frames the search doesn't run
+	WarmthSearchTimer -= _DeltaTime;
+	if (WarmthSearchTimer > 0.0f) { return; }
+
+	WarmthSearchTimer = WarmthSearchInterval;
+
+	const FVector OwnerLocation = GetOwner()->GetActorLocation();
+
+	// The open snow, until a fire says otherwise
+	TargetTemperature = AmbientTemperature;
+
+	// Warmest wins rather than nearest, so two overlapping fires behave like the
+	// hotter one instead of like whichever the player happens to be closer to
+	for (TActorIterator<ACampfire> It(GetWorld()); It; ++It)
+	{
+		const TOptional<float> Warmth = It->GetWarmthAt(OwnerLocation);
+
+		if (Warmth.IsSet() && Warmth.GetValue() > TargetTemperature)
+		{
+			TargetTemperature = Warmth.GetValue();
+		}
+	}
+}
+
+void UVitalsComponent::UpdateTemperature(float _DeltaTime)
+{
+	const float Rate = (TargetTemperature > Temperature) ? WarmingRate : CoolingRate;
+
+	// Constant rather than proportional, so the last few degrees approaching a
+	// fire's temperature arrive at the same speed as the first few rather than
+	// crawling in forever
+	Temperature = FMath::FInterpConstantTo(Temperature, TargetTemperature, _DeltaTime, Rate);
+}
+
+float UVitalsComponent::GetColdHungerMultiplier() const
+{
+	const float DegreesBelow = FMath::Max(0.0f, ColdThreshold - Temperature);
+
+	return FMath::Min(1.0f + DegreesBelow * HungerRatePerColdDegree, MaxHungerMultiplier);
+}
+
+void UVitalsComponent::ResetVitals()
+{
+	const AActor* Owner = GetOwner();
+	if (!IsValid(Owner) || !Owner->HasAuthority()) { return; }
+
+	Hunger = MaxHunger;
+
+	// A respawn starts warm. Without this the new body inherits the temperature
+	// the old one froze to death at, and starts its life already starving
+	// faster for it.
+	Temperature = ComfortTemperature;
+	TargetTemperature = ComfortTemperature;
+}
+
+void UVitalsComponent::Eat(float Amount)
+{
+	// Clamped so a big meal can't bank hunger above the maximum
+	Hunger = FMath::Clamp(Hunger + Amount, 0.0f, MaxHunger);
+}

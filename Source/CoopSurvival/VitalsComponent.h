@@ -1,0 +1,148 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "HealthComponent.h"
+#include "VitalsComponent.generated.h"
+
+/**
+ * 
+ */
+UCLASS()
+class COOPSURVIVAL_API UVitalsComponent : public UHealthComponent
+{
+	GENERATED_BODY()
+
+public:
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+protected:
+
+	//
+	// Properties
+	//
+
+
+	//
+	// Hunger
+	//
+
+	// Server owns this and replicates it down — see TickComponent
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Hunger")
+	float Hunger = 100.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hunger")
+	float MaxHunger = 100.0f;
+
+	// Per second second
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hunger")
+	float HungerDepletionRate = 0.05f;
+
+
+	//
+	// Cold
+	//
+	// The player carries a body temperature in degrees rather than a warmth
+	// bar, so the number on the HUD is the model itself and not a reading taken
+	// off one. It drifts toward whatever the surroundings hold it at: the open
+	// snow, or a lit campfire standing nearer than its warmth radius.
+	//
+	// Warming is far faster than cooling, so the walk back out to the trees
+	// costs minutes and the fire pays it back in seconds.
+
+	// Server owns this and replicates it down — see TickComponent
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Cold")
+	float Temperature = 20.0f;
+
+	// Where a spawn and a respawn start. Deliberately above anything a fire can
+	// reach, so the opening minutes are spent in credit and the first trip to a
+	// campfire is a recovery rather than a requirement.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold")
+	float ComfortTemperature = 20.0f;
+
+	// What the open world settles a body at. The floor of the whole system —
+	// nothing out here is colder than this.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold")
+	float AmbientTemperature = -15.0f;
+
+	// Degrees per second, drifting down toward the ambient
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold", meta = (ClampMin = "0.0"))
+	float CoolingRate = 0.2f;
+
+	// Degrees per second, climbing toward a fire's temperature
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold", meta = (ClampMin = "0.0"))
+	float WarmingRate = 1.5f;
+
+	// At or below this the player counts as cold: hunger starts running faster
+	// and the HUD panel appears.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold")
+	float ColdThreshold = 0.0f;
+
+	// Extra hunger drain per degree below ColdThreshold, as a fraction of the
+	// normal rate. At the ambient floor this is what decides whether being
+	// frozen is an inconvenience or a clock.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold", meta = (ClampMin = "0.0"))
+	float HungerRatePerColdDegree = 0.1f;
+
+	// Ceiling on the multiplier the line above builds, so dropping the ambient
+	// temperature during tuning can't quietly turn hunger into instant death
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold", meta = (ClampMin = "1.0"))
+	float MaxHungerMultiplier = 3.0f;
+
+	// How often the search for a nearby fire runs. The result is held between
+	// searches, so this is a cap on how long a player keeps freezing after
+	// stepping into a fire's ring rather than a cap on how often warmth applies.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold", meta = (ClampMin = "0.01"))
+	float WarmthSearchInterval = 0.25f;
+
+	// Counts up to WarmthSearchInterval
+	float WarmthSearchTimer = 0.0f;
+
+	// The temperature the surroundings are currently holding this body at,
+	// found by the last search
+	float TargetTemperature = 20.0f;
+
+	// Server only. Walks the level's campfires and writes the warmest one
+	// covering this player into TargetTemperature, or the ambient when none is.
+	void UpdateTargetTemperature(float _DeltaTime);
+
+	// Server only. Moves Temperature toward TargetTemperature.
+	void UpdateTemperature(float _DeltaTime);
+
+	//
+	// Starvation
+	//
+
+	// Health per second drained by an empty stomach.
+	//
+	// An empty pool is damage rather than instant death: it goes through
+	// DamageActor, which is the single path that broadcasts OnDeath exactly
+	// once, so a pool that sits empty keeps draining health without
+	// re-announcing a death that has already happened. It also leaves finding
+	// food as a way out right up until the last of the health is gone.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Vitals")
+	float StarvationDamagePerSecond = 2.0f;
+
+public:
+	// Called every frame
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+	UFUNCTION(BlueprintCallable, Category = "Hunger")
+	void Eat(float Amount);
+
+	// Body temperature in degrees. Valid on every machine — the server owns it
+	// and it replicates down.
+	UFUNCTION(BlueprintPure, Category = "Cold")
+	float GetTemperature() const { return Temperature; }
+
+	UFUNCTION(BlueprintPure, Category = "Cold")
+	bool IsCold() const { return Temperature <= ColdThreshold; }
+
+	// How much faster hunger is running for being cold. 1 when warm.
+	UFUNCTION(BlueprintPure, Category = "Cold")
+	float GetColdHungerMultiplier() const;
+
+	// Server only. Both pools back to full, for a respawn.
+	void ResetVitals();
+};

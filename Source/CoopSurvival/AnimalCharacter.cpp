@@ -1,0 +1,253 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+#include "AnimalCharacter.h"
+#include "AnimalAIController.h"
+#include "Corpse.h"
+#include "Net/UnrealNetwork.h"
+#include "HealthComponent.h"
+
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+
+// Sets default values
+AAnimalCharacter::AAnimalCharacter()
+{
+	// Nothing here runs per frame. The controller drives the animal on a timer
+	// and ticks only while it needs to turn.
+	PrimaryActorTick.bCanEverTick = false;
+
+	bReplicates = true;
+
+	// Use the animal AI controller
+	AIControllerClass = AAnimalAIController::StaticClass();
+
+	// Auto-possess so the animal moves as soon as it is placed or spawned in the level
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+
+	// Create health component on the animal character
+	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
+
+	// Every weapon and interaction trace in this project runs on ECC_Visibility,
+	// and the capsule's default Pawn profile ignores that channel — a shot at an
+	// animal left on the defaults passes straight through it. The skeletal mesh
+	// is no help either: CharacterMesh ignores Visibility too, and without a
+	// physics asset it has no collision bodies to be hit on.
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	}
+
+	// Smooth the animals rotation to face the direction they are moving, rather than snapping to the movement direction
+	bUseControllerRotationYaw = false;
+
+	GetCharacterMovement()->bOrientRotationToMovement = true;
+	GetCharacterMovement()->RotationRate = FRotator(0.0f, 180.0f, 0.0f);
+}
+
+void AAnimalCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	// Replicate the current state so all clients see the same animal behaviour
+	DOREPLIFETIME(AAnimalCharacter, CurrentState);
+
+	DOREPLIFETIME(AAnimalCharacter, AttackCounter);
+}
+
+// Called when the game starts or when spawned
+void AAnimalCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// Bind AnimalDeath() function to the HealthComponent's OnDeath event
+	if (HealthComponent)
+	{
+		HealthComponent->OnDeath.AddDynamic(this, &AAnimalCharacter::AnimalDeath);
+		HealthComponent->OnHit.AddDynamic(this, &AAnimalCharacter::AnimalHit);
+	}
+
+	// The controller raises this to RunSpeed when it starts chasing or fleeing
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->MaxWalkSpeed = WalkSpeed;
+	}
+}
+
+void AAnimalCharacter::SetState(EAnimalState _NewState)
+{
+	// The server owns the state machine outright. A client reaching this has
+	// nothing to say that would survive the next replication anyway.
+	if (!HasAuthority()) { return; }
+
+	if (CurrentState == _NewState) { return; }
+
+	const EAnimalState PreviousState = CurrentState;
+	CurrentState = _NewState;
+
+	// OnRep_CurrentState does not run on the machine that made the change, so
+	// the server — including a listen-server host, which has a screen — goes
+	// through the same handler here instead.
+	ApplyStateChange(PreviousState);
+
+	if (CurrentState == EAnimalState::DEAD)
+	{
+		HandleServerDeath();
+	}
+}
+
+void AAnimalCharacter::OnRep_CurrentState(EAnimalState _PreviousState)
+{
+	ApplyStateChange(_PreviousState);
+}
+
+void AAnimalCharacter::ApplyStateChange(EAnimalState _PreviousState)
+{
+	OnAnimalStateChanged.Broadcast(_PreviousState, CurrentState);
+
+	if (CurrentState == EAnimalState::DEAD)
+	{
+		StartDeathPresentation();
+	}
+}
+
+void AAnimalCharacter::TriggerAttack()
+{
+	if (!HasAuthority()) { return; }
+
+	// Wraps at 255 and carries on. A wrapped value still differs from the last
+	// one replicated, which is all the clients are reading it for.
+	++AttackCounter;
+
+	// OnRep_AttackCounter does not run on the machine that made the change
+	OnAnimalAttack.Broadcast();
+}
+
+void AAnimalCharacter::OnRep_AttackCounter()
+{
+	OnAnimalAttack.Broadcast();
+}
+
+void AAnimalCharacter::AnimalHit(AActor* _Attacker)
+{
+	if (!HasAuthority()) { return; }
+
+	// Remembered whatever the disposition is: a fleeing deer runs from the
+	// thing that shot it, not from whoever happens to be nearest.
+	LastAttacker = _Attacker;
+
+	if (BehaviourType == EAnimalBehaviourType::PROVOCABLE)
+	{
+		// BehaviourType itself is left alone, so the animal returns to how it
+		// was authored once the anger wears off.
+		bProvoked = true;
+
+		if (const UWorld* World = GetWorld())
+		{
+			ProvokedUntilSeconds = World->GetTimeSeconds() + ProvocationMemoryTime;
+		}
+	}
+}
+
+// Called when health reaches zero
+void AAnimalCharacter::AnimalDeath(AActor* _Attacker)
+{
+	LastAttacker = _Attacker;
+
+	SetState(EAnimalState::DEAD);
+}
+
+void AAnimalCharacter::StartDeathPresentation()
+{
+	// A late-joining client receives DEAD through initial replication, which
+	// runs OnRep on top of whatever else has already happened here
+	if (bDeathPresentationStarted) { return; }
+
+	bDeathPresentationStarted = true;
+
+	// The capsule stops blocking, so the body neither hovers on it nor shoves
+	// players around while it settles
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->DisableMovement();
+	}
+
+	// Without a physics asset on the skeletal mesh this does nothing and warns,
+	// which is a content problem rather than something to guard against here
+	if (USkeletalMeshComponent* SkeletalMesh = GetMesh())
+	{
+		SkeletalMesh->SetCollisionProfileName(TEXT("Ragdoll"));
+		SkeletalMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		SkeletalMesh->SetSimulatePhysics(true);
+	}
+}
+
+void AAnimalCharacter::HandleServerDeath()
+{
+	// Announced while the body is still where it fell, so a listener can read
+	// its transform before anything moves
+	OnAnimalDied.Broadcast(this);
+
+	// The controller has already stopped deciding by this point — it saw the
+	// state change go past. This lets go of the pawn for good.
+	DetachFromControllerPendingDestroy();
+
+	GetWorldTimerManager().SetTimer(DeathTimerHandle, this, &AAnimalCharacter::FinishDeath, RagdollTime, false);
+}
+
+void AAnimalCharacter::FinishDeath()
+{
+	SpawnCorpse();
+
+	Destroy();
+}
+
+void AAnimalCharacter::SpawnCorpse()
+{
+	if (!HasAuthority() || !CorpseClass) { return; }
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) { return; }
+
+	const USkeletalMeshComponent* SkeletalMesh = GetMesh();
+	if (!IsValid(SkeletalMesh)) { return; }
+
+	// From the mesh, not the actor. The body has ragdolled away from the capsule
+	// by now and the actor's origin is still where the animal was standing when
+	// it died.
+	//
+	// The rotation is the actor's rather than the mesh's: a ragdolled mesh is
+	// oriented by its root bone, which lands anywhere, and the corpse spawns in
+	// its reference pose and settles under physics regardless.
+	const FVector SpawnLocation = SkeletalMesh->GetComponentLocation();
+	const FRotator SpawnRotation = GetActorRotation();
+
+	FActorSpawnParameters SpawnParams;
+
+	// The body goes where the body fell. Nudging it clear of whatever it is lying
+	// against would be worse than letting physics push it out.
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	World->SpawnActor<ACorpse>(CorpseClass, SpawnLocation, SpawnRotation, SpawnParams);
+}
+
+bool AAnimalCharacter::IsProvoked() const
+{
+	if (!bProvoked) { return false; }
+
+	const UWorld* World = GetWorld();
+
+	return IsValid(World) && World->GetTimeSeconds() < ProvokedUntilSeconds;
+}
+
+UHealthComponent* AAnimalCharacter::GetHealthComponent()
+{
+	return HealthComponent;
+}

@@ -1,0 +1,246 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AIController.h"
+#include "AnimalState.h"
+#include "AnimalAIController.generated.h"
+
+class AAnimalCharacter;
+class UAIPerceptionComponent;
+class UAISenseConfig_Sight;
+struct FAIStimulus;
+
+// Where the animal is in its swing. Not replicated and not exposed — clients
+// see swings through the pawn's attack counter, never through this.
+enum class EAnimalAttackPhase : uint8
+{
+	READY,
+	WINDUP,
+	COOLDOWN
+};
+
+/**
+ * The brain behind an animal.
+ *
+ * Server only — AI controllers are never replicated, so none of this exists on
+ * a client. Clients are told which state the animal is in and nothing else.
+ *
+ * One state machine drives every species. What tells a bear from a deer is the
+ * tuning it reads off its pawn when it possesses it, and the single branch in
+ * ResolveAlert deciding what a confirmed threat means to that animal.
+ *
+ * Decisions run on a timer rather than per frame, and slow down further when no
+ * player is near. Tick is left for turning, which has to stay smooth.
+ */
+UCLASS()
+class COOPSURVIVAL_API AAnimalAIController : public AAIController
+{
+	GENERATED_BODY()
+
+public:
+	AAnimalAIController();
+
+	virtual void Tick(float _DeltaSeconds) override;
+
+	virtual void OnPossess(APawn* _Pawn) override;
+	virtual void OnUnPossess() override;
+
+protected:
+	// Wait at a patrol destination before moving on to the next one.
+	bool IsWaitingAtPatrolPoint = false;
+	float PatrolWaitEndTime = 0.0f;
+
+	// Next point the animal is rotating towards
+	FVector NextPatrolDestination = FVector::ZeroVector;
+
+	//
+	// Perception
+	//
+
+	UPROPERTY(VisibleAnywhere, Category = "Animal AI")
+	TObjectPtr<UAIPerceptionComponent> AnimalPerception;
+
+	UPROPERTY(VisibleAnywhere, Category = "Animal AI")
+	TObjectPtr<UAISenseConfig_Sight> SightConfig;
+
+	// Pushes the possessed pawn's perception values into the sense config.
+	// Called on possession, because a sense registered with one animal's
+	// numbers would otherwise be shared by every animal in the world.
+	void ConfigureSenses();
+
+	UFUNCTION()
+	void OnPerceptionUpdated(AActor* _SensedActor, FAIStimulus _Stimulus);
+
+	// Players the sight sense currently reports. A set rather than a flag: an
+	// animal can have one player in view and another behind it, and the answer
+	// is different for each. Weak, because a player can disconnect while sensed.
+	TArray<TWeakObjectPtr<APawn>> SensedPlayers;
+
+	//
+	// Targeting
+	//
+
+	TWeakObjectPtr<APawn> CurrentTarget;
+
+	// Where the target was standing when it was last actually seen, and when
+	// that was. Together these let a chase outlive line of sight.
+	FVector LastKnownTargetLocation = FVector::ZeroVector;
+	float LastSeenSeconds = 0.0f;
+
+	void UpdateTarget();
+
+	// Whether the animal still has any business chasing: it has a target, and
+	// saw it recently enough to be worth following up.
+	bool HasTargetMemory() const;
+
+	// Whether this animal reacts to players at all. A chill animal never leaves
+	// its patrol, and a provocable one only cares once something has hit it.
+	bool ShouldReactToThreat() const;
+
+	bool IsTargetWithin(float _Range) const;
+
+	// Whether the target sits inside the animal's swing arc
+	bool IsTargetInAttackAngle() const;
+
+	// A target already on the floor is not worth swinging at. Anything with no
+	// health component at all counts as alive rather than as a corpse.
+	bool IsTargetAlive() const;
+
+	// Interrupts a wandering animal that has noticed something
+	void ConsiderThreat();
+
+	//
+	// Decision loop
+	//
+
+	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Performance", meta = (ClampMin = "0.01"))
+	float DecisionInterval = 0.1f;
+
+	// Past this distance from the nearest player, decisions run at a fraction of
+	// the rate. Thirty animals patrolling an empty forest are not worth thirty
+	// pathfinding queries a second.
+	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Performance", meta = (ClampMin = "0.0"))
+	float DecisionFalloffDistance = 6000.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Performance", meta = (ClampMin = "1"))
+	int32 DistantDecisionDivisor = 5;
+
+	FTimerHandle DecisionTimerHandle;
+	int32 DecisionCounter = 0;
+
+	void RunDecision();
+
+	// Counts this decision and reports whether it should be thrown away because
+	// nobody is close enough for it to matter
+	bool ShouldSkipDistantDecision();
+
+	APawn* FindNearestPlayerPawn() const;
+
+	//
+	// Movement tuning
+	//
+
+	// Degrees per second the animal turns while standing and facing something
+	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Movement", meta = (ClampMin = "0.0"))
+	float TurnSpeed = 6.0f;
+
+	// How far a chased target has to move before the path is recalculated.
+	// Repathing on every decision would be several full pathfinds a second.
+	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Movement", meta = (ClampMin = "0.0"))
+	float RepathTolerance = 150.0f;
+
+	// Attack range is multiplied by this before the animal gives up and chases
+	// again, so a target hovering on the boundary doesn't flip the two states
+	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Movement", meta = (ClampMin = "1.0"))
+	float AttackBreakMultiplier = 1.2f;
+
+	// How far off the nav mesh a flee destination may be and still be pulled
+	// back onto it
+	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Movement", meta = (ClampMin = "0.0"))
+	float FleeProjectionExtent = 500.0f;
+
+	//
+	// State machine
+	//
+
+	void EnterState(EAnimalState _NewState);
+	void TickState();
+
+	void EnterIdle();
+	void TickIdle();
+
+	void EnterPatrol();
+	void TickPatrol();
+
+	void EnterAlert();
+	void TickAlert();
+
+	void EnterChasing();
+	void TickChasing();
+
+	void EnterAttack();
+	void TickAttack();
+
+	// Starts a swing. Once started it plays out — whether it lands is settled
+	// at the strike, not here.
+	void BeginAttackWindup();
+
+	// The moment the blow lands. Re-checks range and facing, then applies the
+	// damage, and moves the animal into its cooldown either way.
+	void ExecuteStrike();
+
+	EAnimalAttackPhase AttackPhase = EAnimalAttackPhase::READY;
+
+	// World time the current windup or cooldown finishes
+	float AttackPhaseEndSeconds = 0.0f;
+
+	void EnterRunAway();
+	void TickRunAway();
+
+	void EnterDead();
+
+	// The one place a behaviour type decides anything
+	void ResolveAlert();
+
+	// Seconds since the current state was entered. Read from world time rather
+	// than accumulated, so skipped decisions don't distort it.
+	float GetTimeInState() const;
+
+	float StateEnteredSeconds = 0.0f;
+
+	// Rolled fresh on entering IDLE
+	float IdleDuration = 0.0f;
+
+	// Where the last path was asked to end up, so TickChasing can tell whether
+	// the target has moved enough to be worth another one
+	FVector LastPathTargetLocation = FVector::ZeroVector;
+
+	//
+	// Helpers
+	//
+
+	UFUNCTION()
+	void HandleAnimalStateChanged(EAnimalState _PreviousState, EAnimalState _NewState);
+
+	bool MoveToRandomPointNearHome();
+
+	// Picks ground away from the threat and heads for it. Returns false when
+	// there is nowhere to go.
+	bool FleeFrom(const FVector& _ThreatLocation);
+
+	void FaceLocation(const FVector& _Location, float _DeltaSeconds);
+
+	void SetMovementSpeed(float _Speed);
+
+	// Set whether the character's movement component should face velocity on its own
+	// Turned off whenever FaceLocation is setting rotation instead (ALERT,
+	// CHASING, ATTACK), so the two don't fight over yaw each frame.
+	void SetRotationMode(bool _UseMovementRotation);
+
+	// Where the animal was when it was possessed, and the centre of its patrol
+	FVector HomeLocation = FVector::ZeroVector;
+
+	TObjectPtr<AAnimalCharacter> ThisAnimal;
+};

@@ -1,0 +1,338 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/PlayerController.h"
+
+#include "InputActionValue.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "Blueprint/UserWidget.h"
+
+#include "PlayerCharacterController.generated.h"
+
+class UInventoryWidget;
+class UHotbarWidget;
+class UColdIndicatorWidget;
+class UPickupNotificationListWidget;
+class UQuestPanelWidget;
+class UItemDefinition;
+class AInteractableContainer;
+class ACampfire;
+
+/**
+ *
+ */
+UCLASS()
+class COOPSURVIVAL_API APlayerCharacterController : public APlayerController
+{
+	GENERATED_BODY()
+	
+protected:
+	virtual void BeginPlay() override;
+	virtual void SetupInputComponent() override;
+
+	// Runs on the owning client (and the listen server host) once a pawn has
+	// been possessed. This is where we re-point the inventory widget after a
+	// respawn, since the new pawn has a different inventory component.
+	virtual void AcknowledgePossession(APawn* _Pawn) override;
+
+	//
+	// Input actions and mapping
+	//
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputMappingContext> MappingContext;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> MoveAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> LookAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> ClickAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> AimAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> SprintAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> JumpAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> EscapeAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> ToggleInventoryAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> InteractAction;
+
+	// One action per hotbar key, in order — element 0 is slot 1. Six entries,
+	// bound to the 1-6 keys in the mapping context.
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TArray<TObjectPtr<UInputAction>> HotbarSlotActions;
+
+
+	//
+	// Building actions
+	//
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> ToggleBuildModeAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> RotateBuildingAction;
+
+	//
+	// Input event functions
+	//
+
+	// Player movement input
+	void Move(const FInputActionValue& _Value);
+
+	// Player look input for first person
+	void Look(const FInputActionValue& _Value);
+
+	// For interaction and combat
+	void Click(const FInputActionValue& _Value);
+
+	// Aim down sights. Held, not toggled, so it needs both ends of the press.
+	void AimStarted(const FInputActionValue& _Value);
+	void AimCompleted(const FInputActionValue& _Value);
+
+	// Sprint started
+	void SprintStarted(const FInputActionValue& _Value);
+
+	// Sprint ended
+	void SprintEnded(const FInputActionValue& _Value);
+
+	// Jump
+	void Jump(const FInputActionValue& _Value);
+
+	// For pause menu
+	void Escape(const FInputActionValue& _Value);
+
+	// Shows/hides the inventory
+	void ToggleInventory(const FInputActionValue& _Value);
+
+	// Reaches for whatever the player is looking at, or closes the container
+	// panel if one is already open
+	void Interact(const FInputActionValue& _Value);
+
+	// A hotbar number key was pressed. The slot comes from the binding rather
+	// than the input value, so all six keys share this one handler.
+	void HotbarSlot(const FInputActionValue& _Value, int32 _SlotIndex);
+
+
+
+	//
+	// Building action input events
+	//
+
+	// For pause menu
+	void ToggleBuildMode(const FInputActionValue& _Value);
+
+	// For pause menu
+	void RotateBuilding(const FInputActionValue& _Value);
+
+
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UUserWidget> PauseMenuWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UUserWidget> PauseMenuWidget;
+
+	// Assign WBP_DeathScreen. Built hidden at start like the pause menu and
+	// shown when the player dies, so there is no widget to create at the moment
+	// something has just killed them.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UUserWidget> DeathScreenWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UUserWidget> DeathScreenWidget;
+
+	// Assign WBP_GameWinScreen. Shown by ShowWinScreen, which WBP_QuestPanel
+	// calls from its OnQuestLineComplete event.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UUserWidget> WinScreenWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UUserWidget> WinScreenWidget;
+
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UInventoryWidget> InventoryWidgetClass;
+
+	UPROPERTY()
+	UInventoryWidget* PlayerInventoryWidget;
+
+	// Assign WBP_Hotbar here. Unlike the inventory this one is on screen the
+	// whole time, so it never gets shown or hidden.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UHotbarWidget> HotbarWidgetClass;
+
+	UPROPERTY()
+	UHotbarWidget* PlayerHotbarWidget;
+
+	// Assign WBP_PickupNotificationList. Like the hotbar it is on screen the
+	// whole time — it just has nothing in it until something is picked up.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UPickupNotificationListWidget> PickupNotificationWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UPickupNotificationListWidget> PickupNotificationWidget;
+
+	// Assign WBP_ColdIndicator. Up for the whole session like the hotbar, and
+	// collapsed by the widget itself whenever the player is warm enough not to
+	// need telling.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UColdIndicatorWidget> ColdIndicatorWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UColdIndicatorWidget> ColdIndicatorWidget;
+
+	// Assign WBP_QuestPanel. Up for the whole session like the hotbar — it finds
+	// the quest component on the game state itself, so nothing here has to feed
+	// it and there is no RPC behind it.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UQuestPanelWidget> QuestPanelWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UQuestPanelWidget> QuestPanelWidget;
+
+	// Assign WBP_InteractableUI. The "'E' To Interact" prompt, built once at
+	// start and collapsed until the player looks at something they can reach.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UUserWidget> InteractablePromptWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UUserWidget> InteractablePromptWidget;
+
+	// What the prompt is currently doing, so a trace that finds the same answer
+	// as last frame doesn't dirty the widget's layout for nothing
+	bool IsInteractablePromptVisible = false;
+
+	// Shows or collapses the prompt to match what the pawn is looking at.
+	// Driven from Tick — the player can look away from a chest without pressing
+	// anything, so there is no event to hang this on.
+	void UpdateInteractablePrompt();
+
+	// Assign WBP_ContainerInventory. The same widget class as the player's own
+	// panel — it just gets pointed at a chest instead, and laid out somewhere
+	// that doesn't overlap. Used for any container that names no panel of its
+	// own; a campfire does, and gets that one instead.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UInventoryWidget> ContainerWidgetClass;
+
+	// One widget per panel class, built the first time a container asks for it
+	// and kept for the rest of the session. Two chests share one widget; a
+	// chest and a campfire don't.
+	UPROPERTY()
+	TMap<TSubclassOf<UInventoryWidget>, TObjectPtr<UInventoryWidget>> ContainerWidgets;
+
+	// The panel currently up, or null
+	UPROPERTY()
+	TObjectPtr<UInventoryWidget> ActiveContainerWidget;
+
+	// Builds the panel for this class, or hands back the one already built.
+	// Null if the class is unset or the widget can't be created.
+	UInventoryWidget* GetOrCreateContainerWidget(TSubclassOf<UInventoryWidget> _WidgetClass);
+
+	// The container whose panel is up, or null. Weak — a container can be
+	// destroyed while its panel is still on screen.
+	TWeakObjectPtr<AInteractableContainer> OpenContainer;
+
+	// Points the inventory and hotbar widgets at the possessed pawn's
+	// components. Safe to call more than once — each widget is bound the first
+	// time both it and its component exist, and skipped after that.
+	void BindWidgetSources();
+
+	bool IsPauseMenuOpen;
+	bool IsInventoryOpen = false;
+	bool IsContainerOpen = false;
+
+	// Cursor and input mode, which every panel that takes the mouse needs to
+	// set the same way
+	void SetUIInputEnabled(bool _Enabled);
+
+	// Tells the server we're done with the container, so it stops counting us
+	// as someone allowed to reach into it
+	UFUNCTION(Server, Reliable)
+	void Server_CloseContainer(AInteractableContainer* _Container);
+
+	// True once the widget has been given its component
+	bool IsInventorySourceBound = false;
+	bool IsHotbarSourceBound = false;
+
+	//
+	// Look properties
+	//
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	float MouseSensitivity = 20.0f;
+
+	const float MaxPitch = 89.0f;
+	const float MinPitch = -89.0f;
+
+public:
+	// Called every frame
+	virtual void Tick(float DeltaTime) override;
+
+	UFUNCTION(BlueprintCallable)
+	void ClosePauseMenu();
+
+	UFUNCTION(BlueprintCallable)
+	void CloseInventory();
+
+	// Called by the server once an interact has landed on a container and the
+	// player has been granted access to it. Puts up the container's panel and
+	// the player's own alongside it.
+	UFUNCTION(Client, Reliable)
+	void Client_OpenContainer(AInteractableContainer* _Container);
+
+	UFUNCTION(BlueprintCallable)
+	void CloseContainer();
+
+	// Puts a pickup on the stack in the corner. Sent by
+	// APlayerCharacter::GrantItem, which is the only thing that decides an item
+	// arriving is worth announcing — nothing here can tell a harvest from a drag
+	// out of a chest, so nothing here tries.
+	//
+	// Quantity is what actually fitted, and NewTotal is the player's whole
+	// holding of that item counted on the server at the moment of the grant.
+	UFUNCTION(Client, Reliable)
+	void Client_ShowPickupNotification(UItemDefinition* _ItemDef, int32 _Quantity, int32 _NewTotal);
+
+	// Asks the server to light or douse a campfire. Routed through here rather
+	// than the fire itself: the client doesn't own the campfire, so an RPC sent
+	// on it would never reach the server.
+	UFUNCTION(Server, Reliable)
+	void Server_SetCampfireLit(ACampfire* _Campfire, bool _bNewLit);
+
+	// Sent to the dying player only. Everyone else keeps playing — one player
+	// going down is not the end of anybody else's session.
+	UFUNCTION(Client, Reliable)
+	void Client_ShowDeathScreen();
+
+	UFUNCTION(Client, Reliable)
+	void Client_HideDeathScreen();
+
+	// The RESPAWN button. Asks the pawn, which asks the server.
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void RequestRespawn();
+
+	// The QUIT and EXIT buttons. Tears the session down if there is one and
+	// travels back to the menu either way.
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void ReturnToMainMenu();
+
+	// Called from WBP_QuestPanel's OnQuestLineComplete. The quest component
+	// already broadcasts that on every machine, so each player raises their own
+	// win screen and nothing has to be sent for it.
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void ShowWinScreen();
+};
