@@ -83,7 +83,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
 	FRotator AimArmsRotationOffset = FRotator::ZeroRotator;
 
-	// Socket on this weapon's mesh that AFPPlayerCharacter::SolveADSAlignment
+	// Socket on this weapon's mesh that APlayerCharacter::SolveADSAlignment
 	// drives onto the view axis
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
 	FName SightSocketName = "Socket_EndOfSight";

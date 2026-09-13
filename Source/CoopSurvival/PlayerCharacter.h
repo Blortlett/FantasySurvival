@@ -29,6 +29,7 @@
 
 class ACorpse;
 class UEquippableItemData;
+class UFPArmsAnimInstance;
 class UToolItemData;
 class UWeaponTypeData;
 
@@ -49,6 +50,19 @@ struct FDebugItemGrant
 	int32 Count = 1;
 };
 
+/**
+ * First person player pawn: arms-only rig on the camera, full body left alone.
+ *
+ * Two rigs, one pawn. ArmsMesh hangs off the camera and is visible to the owner
+ * alone — because the controller applies look pitch to the camera's relative
+ * rotation, the arms inherit pitch for free and need no aim offset to track the
+ * view. The inherited body mesh (GetMesh()) is the third person body everyone
+ * else sees, and is hidden from the owner.
+ *
+ * Inventory, hotbar, equipment, building, vitals and proximity voice all hang
+ * off this one class, so there is a single pawn for every Cast<APlayerCharacter>
+ * in the controller, enemy spawner, quest component and player state to find.
+ */
 UCLASS()
 class COOPSURVIVAL_API APlayerCharacter : public ACharacter
 {
@@ -102,6 +116,37 @@ protected:
 	// How far a shot carries before it stops looking for something to hit
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon")
 	float WeaponTraceRange = 50000.0f;
+
+	//
+	// First person rig
+	//
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "First Person")
+	TObjectPtr<USkeletalMeshComponent> ArmsMesh;
+
+	// The gun the owner sees. Separate from WeaponStaticMeshComponent, which
+	// stays on the third person body for everyone else to look at.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "First Person")
+	TObjectPtr<USkeletalMeshComponent> FPWeaponMesh;
+
+	// The axe and anything else the owner holds that isn't rigged. Pairs with
+	// FPWeaponMesh the way the body's tool and weapon components pair up —
+	// UEquipmentComponent fills whichever one the held item calls for.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "First Person")
+	TObjectPtr<UStaticMeshComponent> FPToolMesh;
+
+	// Socket on the arms skeleton the first person weapon rides on. Has to
+	// match whatever the imported arms rig actually calls it.
+	UPROPERTY(EditDefaultsOnly, Category = "First Person")
+	FName FPWeaponSocketName = "WeaponSocket";
+
+	// List of bones to hide. Hiding a bone takes its children with it
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "First Person")
+	TArray<FName> ArmsHiddenBones = { TEXT("thigh_l"), TEXT("thigh_r"), TEXT("head") };
+
+	// Hides all bones in the hide bones list
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "First Person")
+	void ApplyArmsHiddenBones();
 
 
 	//
@@ -247,6 +292,86 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sprint")
 	float SprintSpeed = 600.0f;
 
+	//
+	// Aim down sights
+	//
+
+	// Replicated so remote players can see you shoulder the weapon. The local
+	// player never waits on it — StartAiming sets it before the RPC goes out.
+	UPROPERTY(ReplicatedUsing = OnRep_IsAiming, BlueprintReadOnly, Category = "Aim")
+	bool IsAiming = false;
+
+	UFUNCTION()
+	void OnRep_IsAiming();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetAiming(bool _NewAiming);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
+	float HipFOV = 90.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
+	float AimFOV = 60.0f;
+
+	// How fast the transition runs. Higher is snappier, ~12 is a normal feel.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
+	float AimInterpSpeed = 12.0f;
+
+	// Where the arms rig sits relative to the camera holding nothing.
+	//
+	// This is a property of the arms mesh rather than of anything held. The rig
+	// is a full body with the thighs and head hidden (see ArmsHiddenBones), so
+	// its skeleton origin is down at the character's feet — without a large
+	// negative Z here the hands end up above the camera and the legs hang
+	// through the floor.
+	//
+	// Per-weapon tuning is layered on top of this as an offset, so a gun that
+	// needs no adjustment can leave its fields at zero.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
+	FVector ArmsRestLocation = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
+	FRotator ArmsRestRotation = FRotator::ZeroRotator;
+
+	// Auto align the equipped gun's sight in editor at runtime. Writes straight
+	// into the weapon data asset — SAVE THE ASSET AFTERWARDS or the solve is
+	// lost when PIE ends.
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Aim")
+	void SolveADSAlignment();
+
+	// Set this once the arms have a real ADS pose animation. The transform
+	// lerp above is the stand-in for a pack that doesn't ship one — running
+	// both at once double-counts the movement.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
+	bool UseAnimationDrivenADS = false;
+
+	// Smoothed aim state, driven in Tick
+	float AimAlpha = 0.0f;
+
+	void UpdateAim(float _DeltaTime);
+
+	// On-screen ADS readout during PIE. EditAnywhere so it can be flipped on a
+	// placed instance mid-game, and default off so it can't end up on screen
+	// during a demo.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim|Debug")
+	bool ShowADSDebug = false;
+
+	void DrawADSDebug() const;
+
+	// One-shot startup checks for the two rig mistakes that fail silently: a
+	// HipFOV that doesn't match the camera's authored FOV, and an
+	// FPWeaponSocketName the arms skeleton doesn't actually have.
+	void ValidateFPRig(float _AuthoredCameraFOV) const;
+
+	UPROPERTY()
+	TObjectPtr<UFPArmsAnimInstance> ArmsAnimInstance;
+
+	// What ApplyArmsHiddenBones actually hid last time. Tracked rather than
+	// re-read from ArmsHiddenBones so that a name removed from the array can
+	// still be unhidden.
+	UPROPERTY(Transient)
+	TArray<FName> AppliedHiddenBones;
+
 	// Handed to the player on spawn, into the hotbar and the backpack both.
 	// AddItem fills empty slots in order, so the list order is the hotbar order
 	// — put the axe first and it lands on key 1.
@@ -321,13 +446,14 @@ public:
 
 	// Plays an item's use animation on whichever rig this machine is looking
 	// at, and tells every other machine to animate this pawn's body.
-	virtual void PlayActionMontage(UEquippableItemData* _Item);
+	void PlayActionMontage(UEquippableItemData* _Item);
 
 	// The rig this machine is looking at, and the half of the item's montage
-	// pair authored for it. The base pawn only has the body; AFPPlayerCharacter
-	// answers with the arms, which are all the owner can see of themselves.
-	virtual UAnimInstance* GetLocalActionAnimInstance() const;
-	virtual UAnimMontage* GetLocalActionMontage(const UEquippableItemData* _Item) const;
+	// pair authored for it. The owner sees the arms and nothing else of
+	// themselves, so their copy of the animation plays on a different skeleton
+	// from everyone else's.
+	UAnimInstance* GetLocalActionAnimInstance() const;
+	UAnimMontage* GetLocalActionMontage(const UEquippableItemData* _Item) const;
 
 	// Which grip the rigs should be holding, read every frame by
 	// UPlayerCharacterAnimInstance
@@ -356,17 +482,25 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Interaction")
 	AActor* FindInteractableInView() const;
 
-	// Aim down sights. The base pawn has no ADS of its own — AFPPlayerCharacter
-	// is what implements these. Bound to press and release, so they arrive in
-	// pairs and it's safe to treat them as a state toggle.
-	virtual void StartAiming();
-	virtual void StopAiming();
+	// Aim down sights. Bound to press and release, so they arrive in pairs and
+	// it's safe to treat them as a state toggle.
+	void StartAiming();
+	void StopAiming();
 
 	bool GetIsSprinting() const { return IsSprinting; }
 
-	// ADS state. Overridden by AFPPlayerCharacter, which is where the aim lives.
-	virtual bool GetIsAiming() const { return false; }
-	virtual float GetAimAlpha() const { return 0.0f; }
+	//
+	// Getters — read by UPlayerCharacterAnimInstance every frame
+	//
+
+	bool GetIsAiming() const { return IsAiming; }
+
+	// 0 hip, 1 fully aimed. Smoothed, so it lags IsAiming by AimInterpSpeed.
+	float GetAimAlpha() const { return AimAlpha; }
+
+	USkeletalMeshComponent* GetArmsMesh() const { return ArmsMesh; }
+	USkeletalMeshComponent* GetFPWeaponMesh() const { return FPWeaponMesh; }
+	UStaticMeshComponent* GetFPToolMesh() const { return FPToolMesh; }
 
 	// Look pitch in degrees, positive up. Valid on every machine — see
 	// UpdateViewPitch for where each one gets it from.
