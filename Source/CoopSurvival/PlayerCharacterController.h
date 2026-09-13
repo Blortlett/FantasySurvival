@@ -272,13 +272,16 @@ protected:
 	// Look properties
 	//
 
+	// Applies to both axes. The engine's own input scales are left at 1, so this
+	// is the whole of the look speed.
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	float MouseSensitivity = 20.0f;
 
-	const float MaxPitch = 89.0f;
-	const float MinPitch = -89.0f;
+	// The pitch clamp lives on ACoopPlayerCameraManager
 
 public:
+	APlayerCharacterController();
+
 	// Called every frame
 	virtual void Tick(float DeltaTime) override;
 

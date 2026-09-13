@@ -17,6 +17,15 @@
 #include "Blueprint/UserWidget.h"
 
 #include "CoopPlayerState.h"
+#include "CoopPlayerCameraManager.h"
+
+APlayerCharacterController::APlayerCharacterController()
+{
+	// Set here rather than on the game mode Blueprint so every controller gets
+	// the pitch clamp, including ones spawned by a game mode that forgot to
+	// name a camera manager.
+	PlayerCameraManagerClass = ACoopPlayerCameraManager::StaticClass();
+}
 
 void APlayerCharacterController::BeginPlay()
 {
@@ -256,36 +265,23 @@ void APlayerCharacterController::Move(const FInputActionValue& _Value)
 // Player look input for first person
 void APlayerCharacterController::Look(const FInputActionValue& _Value)
 {
-    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    const FVector2D AxisValue = _Value.Get<FVector2D>();
 
-    FVector2D AxisValue = _Value.Get<FVector2D>();
+    const float Scale = MouseSensitivity * GetWorld()->GetDeltaSeconds();
 
-    //
-    // Yaw
-    //
+    // Both axes go into the control rotation, which is the one view direction
+    // every machine agrees on: ServerMove carries it to the server, and
+    // PreReplication compresses its pitch into RemoteViewPitch for the other
+    // clients. The camera follows it because bUsePawnControlRotation is set, and
+    // ACoopPlayerCameraManager clamps the pitch on the way through
+    // UpdateRotation. The pawn itself doesn't tilt —
+    // bUseControllerRotationPitch is off.
+    AddYawInput(AxisValue.X * Scale);
 
-	AddYawInput(AxisValue.X * MouseSensitivity * GetWorld()->GetDeltaSeconds());
-
-    //
-    // Pitch
-    //
-
-	UCameraComponent* Camera = PlayerCharacter->GetCamera();
-
-
-    FRotator CameraRotation = Camera->GetRelativeRotation();
-
-    CameraRotation.Pitch += AxisValue.Y * MouseSensitivity * GetWorld()->GetDeltaSeconds();
-    CameraRotation.Pitch = FMath::ClampAngle(CameraRotation.Pitch, MinPitch, MaxPitch);
-
-	Camera->SetRelativeRotation(CameraRotation);
-
-    // Mirrored into control rotation, which ServerMove carries to the server and
-    // PreReplication turns into RemoteViewPitch for the other clients. The pawn
-    // itself doesn't tilt — bUseControllerRotationPitch is off.
-    FRotator NewControlRotation = GetControlRotation();
-    NewControlRotation.Pitch = CameraRotation.Pitch;
-    SetControlRotation(NewControlRotation);
+    // Negated so that pushing the mouse forward raises the view: the mapping
+    // context's Negate modifier already flips the raw mouse Y, and positive
+    // pitch is up.
+    AddPitchInput(-AxisValue.Y * Scale);
 }
 
 // For interaction and combat

@@ -35,6 +35,12 @@ APlayerCharacter::APlayerCharacter()
 	CameraComponent = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	CameraComponent->SetupAttachment(RootComponent);
 
+	// The camera takes its rotation from the controller rather than being aimed
+	// by hand. That makes the control rotation the single source of view
+	// direction, which is what ServerMove and RemoteViewPitch already carry
+	// between machines.
+	CameraComponent->bUsePawnControlRotation = true;
+
 	VoiceLocation = CreateDefaultSubobject<USceneComponent>(TEXT("VoiceLocation"));
 	VoiceLocation->SetupAttachment(RootComponent);
 
@@ -296,42 +302,26 @@ void APlayerCharacter::UpdateFootsteps(float _DeltaTime)
 
 void APlayerCharacter::UpdateViewPitch(float _DeltaTime)
 {
-	// The owner's camera is the original — the controller writes look pitch
-	// straight to it, and nothing has to travel for that to be true.
-	if (IsLocallyControlled())
+	// The camera aims itself from the control rotation, so what's left here is
+	// the number the body's aim offset reads — which every machine has to agree
+	// on, including the ones with no camera worth looking through.
+
+	// Anywhere a controller exists, its rotation is already the answer: the
+	// owning client writes it, and ServerMove carries it to the server.
+	if (const AController* OwningController = GetController())
 	{
-		ViewPitch = IsValid(CameraComponent) ? CameraComponent->GetRelativeRotation().Pitch : 0.0f;
+		ViewPitch = FRotator::NormalizeAxis(OwningController->GetControlRotation().Pitch);
 		return;
 	}
 
-	// Server copy of a client's pawn: ServerMove has already written the client's
-	// view into the controller. Simulated proxy: all that reached us is the
-	// compressed pitch on the pawn.
-	float TargetPitch = 0.0f;
-	if (const AController* OwningController = GetController())
-	{
-		TargetPitch = OwningController->GetControlRotation().Pitch;
-	}
-	else
-	{
-		TargetPitch = FRotator::NormalizeAxis(FRotator::DecompressAxisFromShort(GetRemoteViewPitch()));
-	}
+	// Simulated proxy: all that reached us is the compressed pitch on the pawn,
+	// and it arrives at the net update rate rather than per frame — so this
+	// eases towards it instead of stepping once per update.
+	const float TargetPitch = FRotator::NormalizeAxis(FRotator::DecompressAxisFromShort(GetRemoteViewPitch()));
 
 	ViewPitch = (_DeltaTime > 0.0f)
 		? FMath::FInterpTo(ViewPitch, TargetPitch, _DeltaTime, ViewPitchInterpSpeed)
 		: TargetPitch;
-
-	// Proxies have a camera nobody looks through. Pointing it where this player
-	// is looking keeps anything that reads the camera — the anim graph's gun IK —
-	// working off one view direction on every machine.
-	if (IsValid(CameraComponent))
-	{
-		const FRotator Current = CameraComponent->GetRelativeRotation();
-		if (!FMath::IsNearlyEqual(Current.Pitch, ViewPitch, 0.01f))
-		{
-			CameraComponent->SetRelativeRotation(FRotator(ViewPitch, Current.Yaw, Current.Roll));
-		}
-	}
 }
 
 void APlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

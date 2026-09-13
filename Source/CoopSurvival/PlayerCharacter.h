@@ -512,8 +512,9 @@ protected:
 	// Look pitch
 	//
 
-	// Resolves ViewPitch from whichever source this machine has, and mirrors it
-	// onto the camera so view-direction code reads the same everywhere.
+	// Resolves ViewPitch from whichever source this machine has. The camera aims
+	// itself off the control rotation, so this feeds the body's aim offset
+	// rather than the view.
 	void UpdateViewPitch(float _DeltaTime);
 
 	// RemoteViewPitch arrives at the net update rate rather than per frame, so
