@@ -41,6 +41,21 @@ APlayerCharacter::APlayerCharacter()
 	// between machines.
 	CameraComponent->bUsePawnControlRotation = true;
 
+	// Everything tagged EFirstPersonPrimitiveType::FirstPerson is rendered
+	// through these two instead of the world lens.
+	//
+	// The scale is what keeps the arms out of the walls: it shrinks the rig
+	// towards the camera on the GPU until it is small enough not to intersect
+	// the scene, while the field of view undoes the foreshortening that
+	// shrinking would otherwise cause. Neither works without the other — a
+	// scaled rig at the world FOV looks like a doll's hands, and an unscaled rig
+	// at any FOV still occupies the room it is standing in.
+	CameraComponent->bEnableFirstPersonFieldOfView = true;
+	CameraComponent->FirstPersonFieldOfView = HipFirstPersonFOV;
+
+	CameraComponent->bEnableFirstPersonScale = true;
+	CameraComponent->FirstPersonScale = 0.6f;
+
 	VoiceLocation = CreateDefaultSubobject<USceneComponent>(TEXT("VoiceLocation"));
 	VoiceLocation->SetupAttachment(RootComponent);
 
@@ -79,6 +94,11 @@ APlayerCharacter::APlayerCharacter()
 	ArmsMesh->SetOnlyOwnerSee(true);
 	ArmsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+	// Rendered on its own depth range rather than in the world's. This is what
+	// stops the arms punching through a wall the player stands against — the
+	// geometry is still there, it just isn't depth-tested against the room.
+	ArmsMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+
 	// Arms sit inches from the camera. Shadows from them are all artefact.
 	ArmsMesh->bCastDynamicShadow = false;
 	ArmsMesh->CastShadow = false;
@@ -89,6 +109,7 @@ APlayerCharacter::APlayerCharacter()
 	FPWeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	FPWeaponMesh->bCastDynamicShadow = false;
 	FPWeaponMesh->CastShadow = false;
+	FPWeaponMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
 
 	FPToolMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("FPToolMesh"));
 	FPToolMesh->SetupAttachment(ArmsMesh, FPWeaponSocketName);
@@ -96,15 +117,19 @@ APlayerCharacter::APlayerCharacter()
 	FPToolMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	FPToolMesh->bCastDynamicShadow = false;
 	FPToolMesh->CastShadow = false;
+	FPToolMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
 
 	//
 	// Third person body
 	//
 
-	// Hidden from the local player but shown to all other players
+	// Hidden from the local player but shown to all other players. Marked as the
+	// world space half of the pair so it keeps being depth-tested against the
+	// room the way any other actor is.
 	if (USkeletalMeshComponent* BodyMesh = GetMesh())
 	{
 		BodyMesh->SetOwnerNoSee(true);
+		BodyMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
 	}
 
 	// bOwnerNoSee is per component and doesn't travel down the attachment
@@ -1111,6 +1136,7 @@ void APlayerCharacter::UpdateAim(float _DeltaTime)
 	if (IsLocallyControlled() && IsValid(CameraComponent))
 	{
 		CameraComponent->SetFieldOfView(FMath::Lerp(HipFOV, AimFOV, AimAlpha));
+		CameraComponent->FirstPersonFieldOfView = FMath::Lerp(HipFirstPersonFOV, AimFirstPersonFOV, AimAlpha);
 	}
 
 	// Once there's a real ADS animation, the pose moves the arms and this
@@ -1396,6 +1422,13 @@ void APlayerCharacter::DrawADSDebug() const
 	GEngine->AddOnScreenDebugMessage(KeyBase + 1, Duration, Value,
 		FString::Printf(TEXT("  FOV   now %.1f    hip %.1f -> aim %.1f   (interp %.1f)"),
 			CurrentFOV, HipFOV, AimFOV, AimInterpSpeed));
+
+	// The world lens and the first person lens are separate, and a gun that
+	// won't zoom with the scene is this line disagreeing with the one above.
+	const float CurrentFPFOV = IsValid(CameraComponent) ? CameraComponent->FirstPersonFieldOfView : 0.0f;
+	GEngine->AddOnScreenDebugMessage(KeyBase + 10, Duration, Value,
+		FString::Printf(TEXT("  FPFOV now %.1f    hip %.1f -> aim %.1f"),
+			CurrentFPFOV, HipFirstPersonFOV, AimFirstPersonFOV));
 
 	// The camera measured against the capsule. Nothing in the game writes this
 	// location, so it should never change — if the view seems to sink or rise on

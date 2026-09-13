@@ -313,6 +313,15 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
 	float AimFOV = 60.0f;
 
+	// The same pair for the first person primitives, which render on their own
+	// field of view. These have to move with the world's or the gun stays wide
+	// while the scene closes in around it.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
+	float HipFirstPersonFOV = 70.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
+	float AimFirstPersonFOV = 47.0f;
+
 	// How fast the transition runs. Higher is snappier, ~12 is a normal feel.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
 	float AimInterpSpeed = 12.0f;
