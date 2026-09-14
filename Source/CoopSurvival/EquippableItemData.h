@@ -20,9 +20,15 @@ class UStaticMesh;
  * what a key press does by casting, so nothing else has to be configured.
  *
  * The meshes come in pairs, once for the third person body and once for the
- * first person arms. Two reasons they can't be one field: the two skeletons
- * name their hand sockets differently, and the owner sees the arms while
- * everyone else sees the body, so both have to be dressed at the same time.
+ * first person arms. Both rigs share one skeleton now, so the pair is no longer
+ * about sockets: the two are rendered differently — the first person copy is
+ * scaled towards the camera and depth-tested on its own range — and the owner
+ * sees the arms while everyone else sees the body, so both have to be dressed
+ * at the same time. A weapon needing no separate first person model can name the
+ * same asset in both halves.
+ *
+ * The animation is not paired. One skeleton means one montage and one stance,
+ * which the arms pick up by copying the body's pose.
  *
  * Within a view, fill in the static mesh or the skeletal one. An axe is a lump
  * of geometry and wants the static slot; a rifle with a reload animation wants
@@ -66,8 +72,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equippable|First Person")
 	TObjectPtr<USkeletalMesh> FPSkeletalMesh;
 
-	// Socket on the arms skeleton, which calls it something different from the
-	// body's. None falls back to the arms' default weapon socket.
+	// Socket to hang the first person mesh from. None falls back to the arms'
+	// default weapon socket. Shares the body's skeleton, so the names available
+	// here are the same ones the third person half can use.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equippable|First Person")
 	FName FPAttachSocket = NAME_None;
 
@@ -78,14 +85,11 @@ public:
 	// Animation
 	//
 
-	// Played on using the item. Two assets rather than one because the arms and
-	// the body are separate skeletons — a montage authored for one won't play
-	// on the other.
+	// Played on using the item. One asset for both perspectives: the arms copy
+	// the body's pose, so a montage playing on the body arrives on the arms
+	// through the copy rather than being played there a second time.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equippable|Animation")
-	TObjectPtr<UAnimMontage> TPActionMontage;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equippable|Animation")
-	TObjectPtr<UAnimMontage> FPActionMontage;
+	TObjectPtr<UAnimMontage> ActionMontage;
 
 	// How the rig stands, walks and runs while carrying this — see
 	// UAnimStanceData. Several items share one stance, so this is a pointer to
@@ -94,13 +98,28 @@ public:
 	//
 	// Left empty, the rig falls back to the anim instance's DefaultStance and
 	// the item is carried in whatever pose empty hands produce.
-	//
-	// Paired per perspective for the same reason the montages are: the arms and
-	// the body are separate skeletons. Both are SK_Mannequin today, so one asset
-	// can sit in both fields until the arms get animations of their own.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equippable|Animation")
-	TObjectPtr<UAnimStanceData> TPStance;
+	TObjectPtr<UAnimStanceData> Stance;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equippable|Animation")
-	TObjectPtr<UAnimStanceData> FPStance;
+	// Migrates assets saved under the per-perspective names into the single
+	// fields above
+	virtual void PostLoad() override;
+
+private:
+	// The per-perspective scheme, saved under these names in existing item
+	// assets. The _DEPRECATED suffix makes the serializer load the old tags into
+	// them without ever saving them back out. PostLoad keeps the third person
+	// half of each pair, since the body is the rig that survives and the first
+	// person halves were authored against a rig that no longer animates itself.
+	UPROPERTY()
+	TObjectPtr<UAnimMontage> TPActionMontage_DEPRECATED;
+
+	UPROPERTY()
+	TObjectPtr<UAnimMontage> FPActionMontage_DEPRECATED;
+
+	UPROPERTY()
+	TObjectPtr<UAnimStanceData> TPStance_DEPRECATED;
+
+	UPROPERTY()
+	TObjectPtr<UAnimStanceData> FPStance_DEPRECATED;
 };

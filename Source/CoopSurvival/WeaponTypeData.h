@@ -62,52 +62,14 @@ public:
 	// Aim down sights
 	//
 
-	// Nudges from where the arms rig normally rests, not absolute positions.
-	// The rest placement belongs to the arms mesh and lives on the character as
-	// ArmsRestLocation — a weapon only says how it shifts the grip from there.
-	//
-	// Zero therefore means "hold it exactly where the arms already are", so a
-	// weapon with these left blank still sits correctly instead of collapsing
-	// the rig onto the camera.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
-	FVector HipArmsOffset = FVector::ZeroVector;
+	// Where the arms go when aiming is authored in the stance's aim pose, not
+	// here. A gun whose sight doesn't line up is retuned in that animation —
+	// there is no transform on the weapon or the character to nudge.
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
-	FRotator HipArmsRotationOffset = FRotator::ZeroRotator;
-
-	// Where the arms travel to when aiming. This is the one that lines the
-	// sight up with the crosshair — SolveADSAlignment writes it.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
-	FVector AimArmsOffset = FVector::ZeroVector;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
-	FRotator AimArmsRotationOffset = FRotator::ZeroRotator;
-
-	// Socket on this weapon's mesh that APlayerCharacter::SolveADSAlignment
-	// drives onto the view axis
+	// Socket on this weapon's mesh that should land on the view axis when
+	// aimed. Nothing drives the rig onto it; the ADS debug overlay reports how
+	// far off it currently sits, so the aim pose can be scrubbed until it reads
+	// zero rather than judged by eye against the crosshair.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
 	FName SightSocketName = "Socket_EndOfSight";
-
-	// Migrates assets saved under the old absolute-placement names into the
-	// offset fields above
-	virtual void PostLoad() override;
-
-private:
-	// The pre-offset scheme: absolute arm placements, saved under these names in
-	// existing weapon assets. The _DEPRECATED suffix makes the serializer load
-	// the old tags into them without ever saving them back out. PostLoad turns
-	// them into the offset fields above — the aim offset is the aim-minus-hip
-	// delta, and the old hip placement is reported for the character's
-	// ArmsRestLocation, where it lives now.
-	UPROPERTY()
-	FVector HipArmsLocation_DEPRECATED = FVector::ZeroVector;
-
-	UPROPERTY()
-	FRotator HipArmsRotation_DEPRECATED = FRotator::ZeroRotator;
-
-	UPROPERTY()
-	FVector AimArmsLocation_DEPRECATED = FVector::ZeroVector;
-
-	UPROPERTY()
-	FRotator AimArmsRotation_DEPRECATED = FRotator::ZeroRotator;
 };

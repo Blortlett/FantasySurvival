@@ -105,7 +105,7 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 
 UAnimStanceData* UPlayerCharacterAnimInstance::ResolveStance(const UEquippableItemData* _Item) const
 {
-	if (IsValid(_Item) && IsValid(_Item->TPStance)) { return _Item->TPStance; }
+	if (IsValid(_Item) && IsValid(_Item->Stance)) { return _Item->Stance; }
 
 	return DefaultStance;
 }

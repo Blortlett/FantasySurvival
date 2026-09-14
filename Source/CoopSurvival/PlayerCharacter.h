@@ -29,7 +29,6 @@
 
 class ACorpse;
 class UEquippableItemData;
-class UFPArmsAnimInstance;
 class UToolItemData;
 class UWeaponTypeData;
 
@@ -51,13 +50,18 @@ struct FDebugItemGrant
 };
 
 /**
- * First person player pawn: arms-only rig on the camera, full body left alone.
+ * First person player pawn: one animated body, shown two ways.
  *
- * Two rigs, one pawn. ArmsMesh hangs off the camera and is visible to the owner
- * alone — because the controller applies look pitch to the camera's relative
- * rotation, the arms inherit pitch for free and need no aim offset to track the
- * view. The inherited body mesh (GetMesh()) is the third person body everyone
- * else sees, and is hidden from the owner.
+ * The inherited body mesh (GetMesh()) is the only rig that animates. It is what
+ * every other player sees, and it is hidden from its owner. ArmsMesh hangs off
+ * it, copies its pose and warps that copy for first person framing, so the owner
+ * is looking at the same animation from the inside — one skeleton, one animation
+ * set, one stance and one montage per item.
+ *
+ * The two are separate components because they are rendered differently rather
+ * than animated differently: the arms are scaled towards the camera and
+ * depth-tested on their own range so they cannot punch through a wall, while the
+ * body stays in world space where everyone else can see it.
  *
  * Inventory, hotbar, equipment, building, vitals and proximity voice all hang
  * off this one class, so there is a single pawn for every Cast<APlayerCharacter>
@@ -135,19 +139,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "First Person")
 	TObjectPtr<UStaticMeshComponent> FPToolMesh;
 
-	// Socket on the arms skeleton the first person weapon rides on. Has to
-	// match whatever the imported arms rig actually calls it.
+	// Socket the first person weapon rides on. The arms share the body's
+	// skeleton, so this can name the same socket the body uses.
 	UPROPERTY(EditDefaultsOnly, Category = "First Person")
 	FName FPWeaponSocketName = "WeaponSocket";
-
-	// List of bones to hide. Hiding a bone takes its children with it
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "First Person")
-	TArray<FName> ArmsHiddenBones = { TEXT("thigh_l"), TEXT("thigh_r"), TEXT("head") };
-
-	// Hides all bones in the hide bones list
-	UFUNCTION(BlueprintCallable, CallInEditor, Category = "First Person")
-	void ApplyArmsHiddenBones();
-
 
 	//
 	// Sound
@@ -295,6 +290,13 @@ protected:
 	//
 	// Aim down sights
 	//
+	// Two halves. The weapon is brought to the eye by the stance's aim pose,
+	// blended on AimAlpha inside the anim graph, and the view closes in by
+	// lerping the two fields of view below. Nothing here moves a component by
+	// hand — where the gun ends up is authored in the animation, so a weapon
+	// that sits wrong is retuned in its pose rather than in a transform on the
+	// character.
+	//
 
 	// Replicated so remote players can see you shoulder the weapon. The local
 	// player never waits on it — StartAiming sets it before the RPC goes out.
@@ -326,34 +328,6 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
 	float AimInterpSpeed = 12.0f;
 
-	// Where the arms rig sits relative to the camera holding nothing.
-	//
-	// This is a property of the arms mesh rather than of anything held. The rig
-	// is a full body with the thighs and head hidden (see ArmsHiddenBones), so
-	// its skeleton origin is down at the character's feet — without a large
-	// negative Z here the hands end up above the camera and the legs hang
-	// through the floor.
-	//
-	// Per-weapon tuning is layered on top of this as an offset, so a gun that
-	// needs no adjustment can leave its fields at zero.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
-	FVector ArmsRestLocation = FVector::ZeroVector;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Aim")
-	FRotator ArmsRestRotation = FRotator::ZeroRotator;
-
-	// Auto align the equipped gun's sight in editor at runtime. Writes straight
-	// into the weapon data asset — SAVE THE ASSET AFTERWARDS or the solve is
-	// lost when PIE ends.
-	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Aim")
-	void SolveADSAlignment();
-
-	// Set this once the arms have a real ADS pose animation. The transform
-	// lerp above is the stand-in for a pack that doesn't ship one — running
-	// both at once double-counts the movement.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Aim")
-	bool UseAnimationDrivenADS = false;
-
 	// Smoothed aim state, driven in Tick
 	float AimAlpha = 0.0f;
 
@@ -371,15 +345,6 @@ protected:
 	// HipFOV that doesn't match the camera's authored FOV, and an
 	// FPWeaponSocketName the arms skeleton doesn't actually have.
 	void ValidateFPRig(float _AuthoredCameraFOV) const;
-
-	UPROPERTY()
-	TObjectPtr<UFPArmsAnimInstance> ArmsAnimInstance;
-
-	// What ApplyArmsHiddenBones actually hid last time. Tracked rather than
-	// re-read from ArmsHiddenBones so that a name removed from the array can
-	// still be unhidden.
-	UPROPERTY(Transient)
-	TArray<FName> AppliedHiddenBones;
 
 	// Handed to the player on spawn, into the hotbar and the backpack both.
 	// AddItem fills empty slots in order, so the list order is the hotbar order
@@ -453,18 +418,18 @@ public:
 	// tool from the hotbar, since a notify carries nothing with it.
 	void PerformToolHit();
 
-	// Plays an item's use animation on whichever rig this machine is looking
-	// at, and tells every other machine to animate this pawn's body.
+	// Plays an item's use animation on this pawn's body, and tells every other
+	// machine to do the same. The owner's copy is played here rather than waited
+	// for over the wire, so a swing starts on the frame it was clicked.
 	void PlayActionMontage(UEquippableItemData* _Item);
 
-	// The rig this machine is looking at, and the half of the item's montage
-	// pair authored for it. The owner sees the arms and nothing else of
-	// themselves, so their copy of the animation plays on a different skeleton
-	// from everyone else's.
-	UAnimInstance* GetLocalActionAnimInstance() const;
-	UAnimMontage* GetLocalActionMontage(const UEquippableItemData* _Item) const;
+	// The body's anim instance and the item's montage. Both perspectives run
+	// through these: the arms carry no montage of their own and show this one by
+	// copying the pose it produces.
+	UAnimInstance* GetActionAnimInstance() const;
+	UAnimMontage* GetActionMontage(const UEquippableItemData* _Item) const;
 
-	// Which grip the rigs should be holding, read every frame by
+	// Which grip the rig should be holding, read every frame by
 	// UPlayerCharacterAnimInstance
 	EEquippedCategory GetEquippedCategory() const;
 

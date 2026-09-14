@@ -7,7 +7,6 @@
 #include "Corpse.h"
 #include "QuestComponent.h"
 #include "EquippableItemData.h"
-#include "FPArmsAnimInstance.h"
 #include "InteractionInterface.h"
 #include "ItemDefinition.h"
 #include "PlayerCharacterController.h"
@@ -16,7 +15,6 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
-#include "Components/SkinnedMeshComponent.h"	// EPhysBodyOp, for HideBoneByName
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "AnimalCharacter.h"
@@ -86,11 +84,12 @@ APlayerCharacter::APlayerCharacter()
 	// First person arms
 	//
 
-	// On the camera, not the capsule. The controller writes look pitch to the
-	// camera's relative rotation, so this is what makes the arms follow the
-	// view up and down without an aim offset.
+	// On the body, not the camera. The arms are a copy of the body's pose, so
+	// they have to stand in the same space as the rig they copy — the first
+	// person framing comes from the warp rig inside the anim graph rather than
+	// from where this component hangs.
 	ArmsMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("ArmsMesh"));
-	ArmsMesh->SetupAttachment(CameraComponent);
+	ArmsMesh->SetupAttachment(GetMesh());
 	ArmsMesh->SetOnlyOwnerSee(true);
 	ArmsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
@@ -130,6 +129,14 @@ APlayerCharacter::APlayerCharacter()
 	{
 		BodyMesh->SetOwnerNoSee(true);
 		BodyMesh->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+
+		// The owner never renders this mesh, and the owner is the one machine
+		// whose arms are copied from it. A visibility-gated tick option stops
+		// posing a mesh that isn't being drawn, which here would freeze the
+		// first person rig on the local player alone while every other machine
+		// saw the body animate normally.
+		BodyMesh->VisibilityBasedAnimTickOption =
+			EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	}
 
 	// bOwnerNoSee is per component and doesn't travel down the attachment
@@ -161,32 +168,28 @@ void APlayerCharacter::BeginPlay()
 	// Set up anim instance
 	PlayerAnimInstance = Cast<UPlayerCharacterAnimInstance>(GetMesh()->GetAnimInstance());
 
-	if (IsValid(ArmsMesh))
+	if (IsValid(ArmsMesh) && IsValid(GetMesh()))
 	{
-		ArmsAnimInstance = Cast<UFPArmsAnimInstance>(ArmsMesh->GetAnimInstance());
+		// Re-attached here rather than left to the constructor. SetupAttachment
+		// only writes the C++ default, and the Blueprint was saved while the
+		// arms hung off the camera — that serialized parent wins on load. The
+		// symptom is specific: the rig's feet sit at eye height, because the
+		// camera has none of the mesh's -88 drop, and it faces ninety degrees
+		// off, because it has none of the mesh's -90 yaw either. Snapping also
+		// clears the relative transform, which has to be identity: the arms are
+		// a copy of the body and have to stand exactly where the body stands.
+		ArmsMesh->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetIncludingScale);
 
-		// An arms anim Blueprint parented to UPlayerCharacterAnimInstance rather
-		// than UFPArmsAnimInstance casts to nothing here, and the only symptom is
-		// that the owner's own animations never play — the arms keep posing from
-		// locomotion, so the rig looks alive while every montage goes nowhere.
-		if (!IsValid(ArmsAnimInstance))
-		{
-			UAnimInstance* Found = ArmsMesh->GetAnimInstance();
-
-			UE_LOG(LogTemp, Warning,
-				TEXT("APlayerCharacter: the arms mesh's anim instance is '%s', which is not a ")
-				TEXT("UFPArmsAnimInstance. No first person montage will play. Reparent the arms ")
-				TEXT("anim Blueprint to FPArmsAnimInstance."),
-				IsValid(Found) ? *Found->GetClass()->GetName() : TEXT("none"));
-		}
+		// The arms copy the body's pose, which is only the pose the body has
+		// already evaluated this frame. Without this the copy reads whatever was
+		// left from the previous frame and the first person rig trails by one.
+		ArmsMesh->AddTickPrerequisiteComponent(GetMesh());
 	}
 
 	// Read this before the priming call below, which overwrites the camera's FOV
 	// with the HipFOV/AimFOV lerp
 	const float AuthoredCameraFOV = IsValid(CameraComponent) ? CameraComponent->FieldOfView : 0.0f;
 	ValidateFPRig(AuthoredCameraFOV);
-
-	ApplyArmsHiddenBones();
 
 	// Hand the equipment component what it drives. Everything past this point —
 	// showing the held item, eating — happens over there.
@@ -656,33 +659,33 @@ UWeaponTypeData* APlayerCharacter::GetEquippedWeapon() const
 		: nullptr;
 }
 
-UAnimInstance* APlayerCharacter::GetLocalActionAnimInstance() const
+UAnimInstance* APlayerCharacter::GetActionAnimInstance() const
 {
-	// The owner is looking at the arms, not the body, so their copy of the
-	// animation has to play on a different skeleton from everyone else's.
-	// Animating the body on this machine would be work nobody sees.
-	return ArmsAnimInstance;
+	// The body is the rig that plays animations on every machine, the owner's
+	// included. The owner doesn't render it, but their arms copy its pose — so
+	// animating it here is what puts the montage in front of them.
+	return PlayerAnimInstance;
 }
 
-UAnimMontage* APlayerCharacter::GetLocalActionMontage(const UEquippableItemData* _Item) const
+UAnimMontage* APlayerCharacter::GetActionMontage(const UEquippableItemData* _Item) const
 {
-	return IsValid(_Item) ? _Item->FPActionMontage : nullptr;
+	return IsValid(_Item) ? _Item->ActionMontage : nullptr;
 }
 
 void APlayerCharacter::PlayActionMontage(UEquippableItemData* _Item)
 {
 	if (!IsValid(_Item)) { return; }
 
-	UAnimInstance* LocalAnimInstance = GetLocalActionAnimInstance();
-	UAnimMontage* LocalMontage = GetLocalActionMontage(_Item);
+	UAnimInstance* AnimInstance = GetActionAnimInstance();
+	UAnimMontage* Montage = GetActionMontage(_Item);
 
-	if (IsValid(LocalAnimInstance) && LocalMontage)
+	if (IsValid(AnimInstance) && Montage)
 	{
-		LocalAnimInstance->Montage_Play(LocalMontage);
+		AnimInstance->Montage_Play(Montage);
 	}
 
 	// Multicast skips the locally controlled pawn, so this doesn't double up
-	ServerPlayMontage(_Item->TPActionMontage);
+	ServerPlayMontage(Montage);
 }
 
 void APlayerCharacter::SwingAxe(UToolItemData* _Tool)
@@ -693,12 +696,12 @@ void APlayerCharacter::SwingAxe(UToolItemData* _Tool)
 	// Animation
 	//
 
-	UAnimInstance* LocalAnimInstance = GetLocalActionAnimInstance();
-	UAnimMontage* LocalMontage = GetLocalActionMontage(_Tool);
+	UAnimInstance* AnimInstance = GetActionAnimInstance();
+	UAnimMontage* Montage = GetActionMontage(_Tool);
 
 	// One swing at a time. Clicking again mid-montage would restart it from the
 	// top and put a second hit notify in front of the one already coming.
-	if (IsValid(LocalAnimInstance) && LocalMontage && LocalAnimInstance->Montage_IsPlaying(LocalMontage))
+	if (IsValid(AnimInstance) && Montage && AnimInstance->Montage_IsPlaying(Montage))
 	{
 		return;
 	}
@@ -709,9 +712,9 @@ void APlayerCharacter::SwingAxe(UToolItemData* _Tool)
 	SoundReplicationComponent->PlaySoundAtLocation(_Tool->SwingSound, SoundPlayLocation->GetComponentLocation());
 
 	// The hit itself waits for the montage's notify, so it lands on the frame
-	// the axe reaches the tree. A tool with no montage on this rig has no notify
-	// coming, so it connects as it's thrown instead of never.
-	if (!LocalMontage)
+	// the axe reaches the tree. A tool with no montage has no notify coming, so
+	// it connects as it's thrown instead of never.
+	if (!Montage)
 	{
 		PerformToolHit();
 	}
@@ -1139,55 +1142,9 @@ void APlayerCharacter::UpdateAim(float _DeltaTime)
 		CameraComponent->FirstPersonFieldOfView = FMath::Lerp(HipFirstPersonFOV, AimFirstPersonFOV, AimAlpha);
 	}
 
-	// Once there's a real ADS animation, the pose moves the arms and this
-	// would fight it
-	if (UseAnimationDrivenADS) { return; }
-
-	if (IsValid(ArmsMesh))
-	{
-		// Everything is measured from the rig's rest placement. Empty hands and
-		// tools add nothing to it and simply stay there, which is what keeps the
-		// arms at eye level instead of collapsing onto the camera.
-		const FVector HipLocation = ArmsRestLocation + (Weapon ? Weapon->HipArmsOffset : FVector::ZeroVector);
-		const FRotator HipRotation = ArmsRestRotation + (Weapon ? Weapon->HipArmsRotationOffset : FRotator::ZeroRotator);
-		const FVector AimLocation = ArmsRestLocation + (Weapon ? Weapon->AimArmsOffset : FVector::ZeroVector);
-		const FRotator AimRotation = ArmsRestRotation + (Weapon ? Weapon->AimArmsRotationOffset : FRotator::ZeroRotator);
-
-		ArmsMesh->SetRelativeLocation(FMath::Lerp(HipLocation, AimLocation, AimAlpha));
-		ArmsMesh->SetRelativeRotation(FMath::Lerp(HipRotation, AimRotation, AimAlpha));
-	}
-}
-
-void APlayerCharacter::ApplyArmsHiddenBones()
-{
-	if (!IsValid(ArmsMesh) || ArmsMesh->GetSkeletalMeshAsset() == nullptr) { return; }
-
-	for (const FName& Bone : AppliedHiddenBones)
-	{
-		ArmsMesh->UnHideBoneByName(Bone);
-	}
-	AppliedHiddenBones.Reset();
-
-	for (const FName& Bone : ArmsHiddenBones)
-	{
-		if (Bone.IsNone()) { continue; }
-
-		if (ArmsMesh->GetBoneIndex(Bone) == INDEX_NONE)
-		{
-			UE_LOG(LogTemp, Warning,
-				TEXT("APlayerCharacter: ArmsHiddenBones lists '%s', which this arms skeleton ")
-				TEXT("doesn't have. Skipped — check the name against the skeleton's bone tree."),
-				*Bone.ToString());
-			continue;
-		}
-
-		// PBO_None rather than PBO_Term: the arms mesh has collision off and no
-		// physics simulating, and its physics asset is shared with the third
-		// person body. Terminating bodies here would reach across to a mesh
-		// that isn't ours to change.
-		ArmsMesh->HideBoneByName(Bone, PBO_None);
-		AppliedHiddenBones.Add(Bone);
-	}
+	// The arms are not touched here. AimAlpha reaches the anim graph through
+	// UPlayerCharacterAnimInstance and the stance's aim pose does the moving, so
+	// writing a transform onto the rig would fight the pose for the same bones.
 }
 
 void APlayerCharacter::Landed(const FHitResult& Hit)
@@ -1290,76 +1247,6 @@ void APlayerCharacter::TriggerJump()
 	Jump();
 }
 
-void APlayerCharacter::SolveADSAlignment()
-{
-	if (!IsValid(ArmsMesh) || !IsValid(FPWeaponMesh) || !IsValid(CameraComponent))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("SolveADSAlignment: rig incomplete, nothing to solve."));
-		return;
-	}
-
-	UWeaponTypeData* Weapon = GetEquippedWeapon();
-	if (!Weapon)
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("SolveADSAlignment: no weapon equipped. Select the gun's hotbar slot first — ")
-			TEXT("the solve is written to the weapon's data asset."));
-		return;
-	}
-
-	if (!FPWeaponMesh->DoesSocketExist(Weapon->SightSocketName))
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("SolveADSAlignment: the weapon has no socket named '%s'."),
-			*Weapon->SightSocketName.ToString());
-		return;
-	}
-
-	// The sight has to be measured in the pose it will be viewed in, not in
-	// whatever pose the arms are lerped to right now. The weapon hangs off a
-	// socket far from the arms' root — which sits down at the rig's feet — so
-	// the sight swings vertically by centimetres for every degree between the
-	// hip and aim rotators. Posing the arms at the aim endpoint first makes the
-	// answer the same whether or not the player is holding aim.
-	const FVector SavedLocation = ArmsMesh->GetRelativeLocation();
-	const FRotator SavedRotation = ArmsMesh->GetRelativeRotation();
-
-	const FVector AimLocation = ArmsRestLocation + Weapon->AimArmsOffset;
-	const FRotator AimRotation = ArmsRestRotation + Weapon->AimArmsRotationOffset;
-	ArmsMesh->SetRelativeLocation(AimLocation);
-	ArmsMesh->SetRelativeRotation(AimRotation);
-
-	// Where the sight lands in that pose, expressed in camera space. On the view
-	// axis means Y and Z are both zero — X is how far down the barrel it sits
-	// and is left alone.
-	const FVector SightWorld = FPWeaponMesh->GetSocketLocation(Weapon->SightSocketName);
-	const FVector SightInCameraSpace = CameraComponent->GetComponentTransform().InverseTransformPosition(SightWorld);
-
-	// Tick owns the arms transform, so the probe pose is handed back before it
-	// runs again
-	ArmsMesh->SetRelativeLocation(SavedLocation);
-	ArmsMesh->SetRelativeRotation(SavedRotation);
-
-	// The weapon rides on the arms, so shifting the arms shifts the sight by the
-	// same amount. That makes the correction a straight subtraction rather than
-	// anything iterative.
-	const FVector Correction(0.0f, -SightInCameraSpace.Y, -SightInCameraSpace.Z);
-
-	// The weapon stores a nudge from the rig's rest placement, so the solved
-	// absolute has to have that rest taken back off it before it's saved
-	const FVector SolvedAbsolute = AimLocation + Correction;
-	const FVector SolvedOffset = SolvedAbsolute - ArmsRestLocation;
-
-	UE_LOG(LogTemp, Log,
-		TEXT("SolveADSAlignment: sight was off by Y=%.2f Z=%.2f. ")
-		TEXT("%s AimArmsOffset %s -> %s. Save the asset — ending PIE won't."),
-		SightInCameraSpace.Y, SightInCameraSpace.Z,
-		*Weapon->GetName(),
-		*Weapon->AimArmsOffset.ToCompactString(), *SolvedOffset.ToCompactString());
-
-	Weapon->AimArmsOffset = SolvedOffset;
-}
-
 void APlayerCharacter::ValidateFPRig(float _AuthoredCameraFOV) const
 {
 	if (!IsLocallyControlled()) { return; }
@@ -1386,21 +1273,20 @@ void APlayerCharacter::ValidateFPRig(float _AuthoredCameraFOV) const
 
 	// The failure this catches is invisible rather than obviously wrong:
 	// attaching to a socket the skeleton doesn't have silently falls back to
-	// the component root, and the arms' root sits on the camera — so the held
-	// item ends up inside the near clip plane and renders as nothing at all.
+	// the component root, which sits at the rig's feet — so the held item ends
+	// up on the floor under the player rather than in their hands.
 	if (!ArmsMesh->DoesSocketExist(FPWeaponSocketName))
 	{
 		UE_LOG(LogTemp, Warning,
 			TEXT("APlayerCharacter: the arms skeleton has no socket named '%s'. Held items ")
-			TEXT("will attach to the arms' root, which is on the camera, and be clipped out ")
-			TEXT("of view. Check the name against the skeleton's socket list."),
+			TEXT("will attach to the rig's root, down at its feet, instead of its hand. ")
+			TEXT("Check the name against the skeleton's socket list."),
 			*FPWeaponSocketName.ToString());
 	}
 
-	// The sight socket check moved out: which socket matters now depends on
-	// which weapon is equipped, and nothing is equipped this early.
-	// SolveADSAlignment reports a missing sight socket when it's actually asked
-	// to solve one.
+	// The sight socket isn't checked here: which one matters depends on the
+	// equipped weapon, and nothing is equipped this early. The ADS debug
+	// overlay reports it once a gun is actually in hand.
 }
 
 void APlayerCharacter::DrawADSDebug() const
@@ -1431,9 +1317,8 @@ void APlayerCharacter::DrawADSDebug() const
 			CurrentFPFOV, HipFirstPersonFOV, AimFirstPersonFOV));
 
 	// The camera measured against the capsule. Nothing in the game writes this
-	// location, so it should never change — if the view seems to sink or rise on
-	// an equip while this line holds still, it's the arms rig moving, not the
-	// camera.
+	// location, so it should never change — a view that sinks or rises while
+	// this line holds still is the rig moving, not the camera.
 	if (IsValid(CameraComponent))
 	{
 		GEngine->AddOnScreenDebugMessage(KeyBase + 9, Duration, Value,
@@ -1442,40 +1327,24 @@ void APlayerCharacter::DrawADSDebug() const
 				CameraComponent->GetRelativeRotation().Pitch));
 	}
 
-	// The endpoints are what actually gets saved back onto the weapon asset, so
-	// they print alongside the live value rather than the live value alone.
 	const UWeaponTypeData* Weapon = GetEquippedWeapon();
 
-	// The rest placement is the reference everything else is measured from, so
-	// it prints whether or not a gun is in hand. A zero here with a full body
-	// arms rig is the tell for the whole rig sitting on the camera.
-	GEngine->AddOnScreenDebugMessage(KeyBase + 2, Duration,
-		ArmsRestLocation.IsNearlyZero() ? FColor::Orange : Value,
-		FString::Printf(TEXT("  REST  loc %s   rot %s%s"),
-			*ArmsRestLocation.ToCompactString(), *ArmsRestRotation.ToCompactString(),
-			ArmsRestLocation.IsNearlyZero() ? TEXT("   <- unset?") : TEXT("")));
-
-	if (Weapon)
-	{
-		GEngine->AddOnScreenDebugMessage(KeyBase + 3, Duration, Value,
-			FString::Printf(TEXT("  OFFS  hip %s   aim %s   (added to REST)"),
-				*Weapon->HipArmsOffset.ToCompactString(), *Weapon->AimArmsOffset.ToCompactString()));
-	}
-	else
-	{
-		GEngine->AddOnScreenDebugMessage(KeyBase + 3, Duration, Value,
-			TEXT("  OFFS  no weapon equipped — arms sit at REST, ADS disabled"));
-	}
-
+	// Where the arms actually ended up. The pose owns this now, so it moving
+	// while the CAM line above holds still is the aim pose doing its job — and
+	// it holding still through an aim is the tell for a stance with no aim pose
+	// authored, which looks identical to ADS being broken.
 	if (IsValid(ArmsMesh))
 	{
 		GEngine->AddOnScreenDebugMessage(KeyBase + 4, Duration, Value,
-			FString::Printf(TEXT("  LIVE  loc %s   rot %s"),
-				*ArmsMesh->GetRelativeLocation().ToCompactString(),
-				*ArmsMesh->GetRelativeRotation().ToCompactString()));
+			FString::Printf(TEXT("  ARMS  hand %s from camera"),
+				IsValid(CameraComponent) && ArmsMesh->DoesSocketExist(FPWeaponSocketName)
+					? *CameraComponent->GetComponentTransform()
+						.InverseTransformPosition(ArmsMesh->GetSocketLocation(FPWeaponSocketName))
+						.ToCompactString()
+					: TEXT("(no socket)")));
 	}
 
-	// Live sight error, so the transform can be scrubbed until both numbers read
+	// Live sight error, so the pose can be scrubbed until both numbers read
 	// zero rather than judged by eye against the crosshair.
 	if (Weapon && IsValid(FPWeaponMesh) && IsValid(CameraComponent)
 		&& FPWeaponMesh->DoesSocketExist(Weapon->SightSocketName))
@@ -1500,11 +1369,10 @@ void APlayerCharacter::DrawADSDebug() const
 
 	GEngine->AddOnScreenDebugMessage(KeyBase + 5, Duration,
 		(!HasArms || !SocketOK) ? FColor::Red : FColor::Green,
-		FString::Printf(TEXT("  RIG   arms:%s  socket '%s':%s  animDriven:%s"),
+		FString::Printf(TEXT("  RIG   arms:%s  socket '%s':%s"),
 			HasArms ? TEXT("set") : TEXT("EMPTY"),
 			*FPWeaponSocketName.ToString(),
-			HasArms ? (SocketOK ? TEXT("found") : TEXT("MISSING — items clip into the camera")) : TEXT("n/a"),
-			UseAnimationDrivenADS ? TEXT("on") : TEXT("off")));
+			HasArms ? (SocketOK ? TEXT("found") : TEXT("MISSING — items sit at the rig's feet")) : TEXT("n/a")));
 
 	// What the equipment component actually put in the player's hands. Separates
 	// "the item never equipped" from "the item equipped but can't be seen".

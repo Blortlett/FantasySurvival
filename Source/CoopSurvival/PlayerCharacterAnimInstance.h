@@ -27,12 +27,12 @@ enum class EEquippedCategory : uint8
 };
 
 /**
- * Shared anim data for both of the character's rigs.
+ * Anim data for the character's body, which is the only rig that animates.
  *
  * Everything here is computed natively and read as a variable in the AnimBP —
- * none of it is written from the graph. The third person body and the first
- * person arms both need the same locomotion and aim state, so it lives on the
- * base rather than in either rig's own instance.
+ * none of it is written from the graph. The first person arms have no instance
+ * of their own: they copy this rig's pose and warp it for first person framing,
+ * so every value here reaches both perspectives by being applied once.
  */
 UCLASS()
 class COOPSURVIVAL_API UPlayerCharacterAnimInstance : public UAnimInstance
@@ -85,8 +85,9 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Aim")
 	float AimAlpha = 0.0f;
 
-	// Look direction relative to the pawn, degrees. Feeds the body's aim offset.
-	// The arms ignore both: they hang off the camera and are already pitched.
+	// Look direction relative to the pawn, degrees. Feeds the body's aim offset,
+	// and reaches the arms through the pose copy — so the rig is pitched once
+	// here rather than a second time on the arms.
 	UPROPERTY(BlueprintReadOnly, Category = "Aim")
 	float AimPitch = 0.0f;
 
@@ -137,15 +138,13 @@ protected:
 	float WeaponIKInterpSpeed = 12.0f;
 
 	// How the rig stands with nothing in its hands. Empty hands mean there is
-	// no item to read a stance from, and each rig names its own because the
-	// arms and the body are separate skeletons — so this is set per anim
-	// Blueprint rather than paired up on the character.
+	// no item to read a stance from, so this is the pose the body falls back to.
 	UPROPERTY(EditDefaultsOnly, Category = "Equipment")
 	TObjectPtr<UAnimStanceData> DefaultStance;
 
-	// Which half of the item's stance pair this rig wants. The base is the
-	// third person body; UFPArmsAnimInstance answers with the first person one.
-	virtual UAnimStanceData* ResolveStance(const UEquippableItemData* _Item) const;
+	// The equipped item's stance, or DefaultStance when the hands are empty or
+	// the item names none.
+	UAnimStanceData* ResolveStance(const UEquippableItemData* _Item) const;
 
 private:
 	// The last montage found in a stance's hold pose field, so the warning
