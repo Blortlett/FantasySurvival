@@ -22,6 +22,26 @@ class AInteractableContainer;
 class ACampfire;
 
 /**
+ * Which full-screen panel currently owns the mouse.
+ *
+ * One value rather than a flag per panel because they are mutually exclusive by
+ * construction: opening a chest puts the player's own inventory up alongside it,
+ * but that is one state, not two. The back-out order the Escape and inventory
+ * keys follow is the order of this enum read downwards.
+ *
+ * The death screen is not here. It is raised by the pawn dying rather than by a
+ * key press, and it can legitimately sit on top of any of these.
+ */
+UENUM()
+enum class EUIPanel : uint8
+{
+	None,
+	Inventory,
+	Container,
+	PauseMenu
+};
+
+/**
  *
  */
 UCLASS()
@@ -251,9 +271,11 @@ protected:
 	// time both it and its component exist, and skipped after that.
 	void BindWidgetSources();
 
-	bool IsPauseMenuOpen;
-	bool IsInventoryOpen = false;
-	bool IsContainerOpen = false;
+	EUIPanel OpenPanel = EUIPanel::None;
+
+	// Whether a panel is holding the mouse, which is what every input handler
+	// that must not fire through a menu actually wants to know
+	bool IsAnyPanelOpen() const { return OpenPanel != EUIPanel::None; }
 
 	// Cursor and input mode, which every panel that takes the mouse needs to
 	// set the same way
@@ -274,8 +296,12 @@ protected:
 
 	// Applies to both axes. The engine's own input scales are left at 1, so this
 	// is the whole of the look speed.
+	//
+	// Multiplied straight into the mouse delta with no frame time — see Look().
+	// The default is the old frame-scaled value of 20 evaluated at 60fps, so the
+	// feel there is unchanged and no longer moves with the framerate.
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
-	float MouseSensitivity = 20.0f;
+	float MouseSensitivity = 0.33f;
 
 	// The pitch clamp lives on ACoopPlayerCameraManager
 

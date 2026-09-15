@@ -27,6 +27,9 @@ class COOPSURVIVAL_API UWeaponTypeData : public UEquippableItemData
 	GENERATED_BODY()
 
 public:
+	// A click fires this
+	virtual void UsePrimary(APlayerCharacter* _User) override;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FString Name;
 
@@ -40,6 +43,13 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	float MagazineCapacity;
+
+	// How far a shot carries before it stops looking for something to hit, in
+	// centimetres. Lives here rather than on the character so a wand and a rifle
+	// can disagree — it used to be one number on APlayerCharacter, which gave
+	// everything rifle range.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float Range = 50000.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	EFireMode FireMode;

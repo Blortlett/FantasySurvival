@@ -7,6 +7,7 @@
 
 #include "EquippableItemData.generated.h"
 
+class APlayerCharacter;
 class UAnimMontage;
 class UAnimStanceData;
 class USkeletalMesh;
@@ -100,6 +101,25 @@ public:
 	// the item is carried in whatever pose empty hands produce.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equippable|Animation")
 	TObjectPtr<UAnimStanceData> Stance;
+
+	//
+	// Use
+	//
+
+	// What a primary click does while this item is held.
+	//
+	// The item answers rather than the character asking what type it is. That
+	// keeps APlayerCharacter::UsePrimary to one line however many kinds of held
+	// item exist, so a new one — a wand, a staff — is a subclass overriding this
+	// rather than another branch threaded through the combat code.
+	//
+	// Runs on the machine that clicked. Anything the rest of the session has to
+	// agree on still goes through the character's server RPCs, which is where
+	// the authority checks already live.
+	//
+	// A plain equippable does nothing — an item with no use is carried and
+	// looked at, not swung.
+	virtual void UsePrimary(APlayerCharacter* _User) {}
 
 	// Migrates assets saved under the per-perspective names into the single
 	// fields above

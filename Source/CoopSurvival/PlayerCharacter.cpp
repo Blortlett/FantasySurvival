@@ -17,7 +17,6 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
-#include "AnimalCharacter.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 
@@ -620,17 +619,11 @@ void APlayerCharacter::UsePrimary()
 
 	if (!IsValid(EquipmentComponent)) { return; }
 
-	UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable();
-
-	// What the item is decides what the click does. Empty hands, or a plain
-	// equippable that is neither, fall through and do nothing.
-	if (UToolItemData* Tool = Cast<UToolItemData>(Equipped))
+	// The item decides what the click does. Empty hands leave nothing to ask,
+	// and an equippable with no use of its own does nothing.
+	if (UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable())
 	{
-		SwingAxe(Tool);
-	}
-	else if (UWeaponTypeData* Weapon = Cast<UWeaponTypeData>(Equipped))
-	{
-		Shoot(Weapon);
+		Equipped->UsePrimary(this);
 	}
 }
 
@@ -688,7 +681,7 @@ void APlayerCharacter::PlayActionMontage(UEquippableItemData* _Item)
 	ServerPlayMontage(Montage);
 }
 
-void APlayerCharacter::SwingAxe(UToolItemData* _Tool)
+void APlayerCharacter::SwingTool(UToolItemData* _Tool)
 {
 	if (!IsValid(_Tool)) { return; }
 
@@ -807,6 +800,16 @@ void APlayerCharacter::PerformToolHit()
 
 		Server_HarvestCorpse(CorpseActor);
 	}
+	// Anything else alive. Checked after the tree and the corpse rather than
+	// before them: a tree carries a health component too, and testing for one
+	// first would route every chop down here and never fell anything.
+	else if (IsValid(HitResult.GetActor())
+		&& HitResult.GetActor()->FindComponentByClass<UHealthComponent>())
+	{
+		SoundReplicationComponent->PlaySoundAtLocation(Tool->HitSound, SoundPlayLocation->GetComponentLocation());
+
+		Server_ToolHitActor(HitResult.GetActor());
+	}
 	// Look for foliage tree
 	else if (UInstancedStaticMeshComponent* FoliageComponent = Cast<UInstancedStaticMeshComponent>(HitResult.Component.Get()))
 	{
@@ -828,7 +831,7 @@ void APlayerCharacter::PerformToolHit()
 	}
 }
 
-void APlayerCharacter::Shoot(UWeaponTypeData* _Weapon)
+void APlayerCharacter::FireWeapon(UWeaponTypeData* _Weapon)
 {
 	if (!IsValid(_Weapon)) { return; }
 
@@ -846,7 +849,7 @@ void APlayerCharacter::Shoot(UWeaponTypeData* _Weapon)
 	// rifle is hidden from the owner and lags the view, so tracing from it
 	// sends the shot somewhere the player isn't looking.
 	FVector StartPosition = CameraComponent->GetComponentLocation();
-	FVector EndPosition = StartPosition + (CameraComponent->GetForwardVector() * WeaponTraceRange);
+	FVector EndPosition = StartPosition + (CameraComponent->GetForwardVector() * _Weapon->Range);
 
 	FHitResult HitResult;
 	FCollisionQueryParams QueryParams;
@@ -866,11 +869,14 @@ void APlayerCharacter::Shoot(UWeaponTypeData* _Weapon)
 
 	if (HitResult.bBlockingHit)
 	{
-		// Look for tree actor
-		if (AAnimalCharacter* AnimalActor = Cast<AAnimalCharacter>(HitResult.GetActor()))
+		// Anything carrying health is a target, rather than one named class.
+		// The server checks the reach and applies the damage — see
+		// Server_ShootActor.
+		AActor* HitActor = HitResult.GetActor();
+
+		if (IsValid(HitActor) && HitActor->FindComponentByClass<UHealthComponent>())
 		{
-			// Server owns the kill — see Server_ShootActor
-			Server_ShootActor(AnimalActor);
+			Server_ShootActor(HitActor);
 		}
 
 
@@ -1050,23 +1056,62 @@ bool APlayerCharacter::Server_ShootActor_Validate(AActor* _Target)
 	return true;
 }
 
+bool APlayerCharacter::Server_ToolHitActor_Validate(AActor* _Target)
+{
+	return true;
+}
+
+void APlayerCharacter::Server_ToolHitActor_Implementation(AActor* _Target)
+{
+	if (!IsValid(_Target) || _Target == this) { return; }
+
+	// Read from the server's own hotbar, on the same terms as Server_ChopTree —
+	// a client naming its own tool would be naming its own damage number.
+	UToolItemData* Tool = IsValid(EquipmentComponent)
+		? Cast<UToolItemData>(EquipmentComponent->GetActiveEquippable())
+		: nullptr;
+
+	if (!Tool) { return; }
+
+	// Measured to the target's bounds rather than its origin, for the reason
+	// spelled out in Server_HarvestCorpse: a standing player's origin is at
+	// their waist and an animal's is on the floor beneath a body that may be
+	// metres long, so origin to origin spends the allowance on the height
+	// difference before anyone has moved.
+	const float ReachSquared = FMath::Square(Tool->Reach + InteractionRangeTolerance);
+	const FBox TargetBounds = _Target->GetComponentsBoundingBox(/*bNonColliding=*/ true);
+
+	if (TargetBounds.ComputeSquaredDistanceToPoint(GetActorLocation()) > ReachSquared) { return; }
+
+	if (UHealthComponent* TargetHealth = _Target->FindComponentByClass<UHealthComponent>())
+	{
+		TargetHealth->DamageActor(Tool->CombatDamage, this);
+	}
+}
+
 void APlayerCharacter::Server_ShootActor_Implementation(AActor* _Target)
 {
-	AAnimalCharacter* Animal = Cast<AAnimalCharacter>(_Target);
-	if (!IsValid(Animal)) { return; }
+	if (!IsValid(_Target)) { return; }
+
+	// A shot that came back to whoever fired it isn't one
+	if (_Target == this) { return; }
 
 	UWeaponTypeData* Weapon = GetEquippedWeapon();
 	if (!Weapon) { return; }
 
 	// Loose by the standards of the axe check — a rifle reaches most of the
 	// map, so this only rejects a target the client couldn't have seen at all
-	const float RangeSquared = FMath::Square(WeaponTraceRange + InteractionRangeTolerance);
+	const float RangeSquared = FMath::Square(Weapon->Range + InteractionRangeTolerance);
 
-	if (FVector::DistSquared(GetActorLocation(), Animal->GetActorLocation()) > RangeSquared) { return; }
+	if (FVector::DistSquared(GetActorLocation(), _Target->GetActorLocation()) > RangeSquared) { return; }
 
-	if (UHealthComponent* AnimalHealth = Animal->GetHealthComponent())
+	// Whatever carries health takes the damage, rather than one named class.
+	// Animals, other players and anything that grows a health component later
+	// all arrive here on the same path — UVitalsComponent is a UHealthComponent,
+	// so a player is already a valid target without anything being added.
+	if (UHealthComponent* TargetHealth = _Target->FindComponentByClass<UHealthComponent>())
 	{
-		AnimalHealth->DamageActor(Weapon->BaseDamage, this);
+		TargetHealth->DamageActor(Weapon->BaseDamage, this);
 	}
 }
 

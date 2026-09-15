@@ -117,9 +117,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon")
 	FName WeaponSocketName = "HandGrip_R";
 
-	// How far a shot carries before it stops looking for something to hit
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon")
-	float WeaponTraceRange = 50000.0f;
+	// Range moved onto UWeaponTypeData, so each weapon carries its own
 
 	//
 	// First person rig
@@ -392,6 +390,12 @@ protected:
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_ShootActor(AActor* _Target);
 
+	// A swing that landed on something alive rather than on a tree or a corpse.
+	// Same terms again — the client picked the target, the server reads the tool
+	// from its own hotbar and re-checks the reach.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_ToolHitActor(AActor* _Target);
+
 	//
 	// Weapons and equipment
 	//
@@ -407,11 +411,14 @@ public:
 	//
 
 	// What the primary click does, decided by what's in the player's hands.
-	// A tool swings, a weapon fires, empty hands do nothing.
+	// Forwards to the item, which is the thing that knows — see
+	// UEquippableItemData::UsePrimary. Empty hands do nothing.
 	void UsePrimary();
 
-	void SwingAxe(UToolItemData* _Tool);
-	void Shoot(UWeaponTypeData* _Weapon);
+	// The routines the held items call back into. Public for that reason: an
+	// item asked to be used drives the character from here.
+	void SwingTool(UToolItemData* _Tool);
+	void FireWeapon(UWeaponTypeData* _Weapon);
 
 	// The trace half of a swing, run from the montage's notify so the damage
 	// lands on the frame the axe connects rather than on the click. Reads the

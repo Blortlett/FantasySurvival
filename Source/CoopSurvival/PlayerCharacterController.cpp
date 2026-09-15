@@ -67,7 +67,6 @@ void APlayerCharacterController::BeginPlay()
             PauseMenuWidget->SetVisibility(ESlateVisibility::Hidden);
         }
     }
-    IsPauseMenuOpen = false;
 
     //
     // Create the death and win screens
@@ -110,11 +109,9 @@ void APlayerCharacterController::BeginPlay()
             PlayerInventoryWidget->SetVisibility(ESlateVisibility::Collapsed);
         }
     }
-    IsInventoryOpen = false;
 
     // Container panels are built the first time something asks for one — which
     // one to build isn't known until a container is opened
-    IsContainerOpen = false;
 
     // The hotbar stays up permanently, under the inventory so dragging an item
     // out of the backpack passes over the hotbar's slots rather than behind them
@@ -250,7 +247,11 @@ void APlayerCharacterController::SetupInputComponent()
 // Player movement input
 void APlayerCharacterController::Move(const FInputActionValue& _Value)
 {
+    // There is a window either side of a respawn where the controller is here
+    // and the pawn is not. A movement key held across it arrives with nothing
+    // to move.
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
 
     FVector2D AxisValue = _Value.Get<FVector2D>();
 
@@ -267,7 +268,11 @@ void APlayerCharacterController::Look(const FInputActionValue& _Value)
 {
     const FVector2D AxisValue = _Value.Get<FVector2D>();
 
-    const float Scale = MouseSensitivity * GetWorld()->GetDeltaSeconds();
+    // No frame time in here. Mouse input arrives as a distance already — how far
+    // the mouse moved since the last frame — so scaling it by delta time would
+    // make sensitivity rise and fall with the framerate. A stick reads as a rate
+    // and would need the multiply; a mouse does not.
+    const float Scale = MouseSensitivity;
 
     // Both axes go into the control rotation, which is the one view direction
     // every machine agrees on: ServerMove carries it to the server, and
@@ -291,7 +296,7 @@ void APlayerCharacterController::Click(const FInputActionValue& _Value)
     if (!IsValid(PlayerCharacter)) { return; }
 
     // A menu owning the mouse means this click was aimed at a widget
-    if (IsInventoryOpen || IsContainerOpen || IsPauseMenuOpen) { return; }
+    if (IsAnyPanelOpen()) { return; }
 
     // Build mode takes the click for itself — putting a wall down shouldn't
     // also swing whatever is in the player's hands
@@ -354,13 +359,13 @@ void APlayerCharacterController::Escape(const FInputActionValue& _Value)
     // Escape backs out of whatever is on screen before it opens the pause menu.
     // The container panel is checked first — it brings the player's own
     // inventory up with it, so closing that alone would leave the chest behind.
-    if (IsContainerOpen)
+    if (OpenPanel == EUIPanel::Container)
     {
         CloseContainer();
         return;
     }
 
-    if (IsInventoryOpen)
+    if (OpenPanel == EUIPanel::Inventory)
     {
         CloseInventory();
         return;
@@ -368,7 +373,7 @@ void APlayerCharacterController::Escape(const FInputActionValue& _Value)
 
     if (!IsValid(PauseMenuWidget)) { return; }
 
-    if (IsPauseMenuOpen)
+    if (OpenPanel == EUIPanel::PauseMenu)
     {
         ClosePauseMenu();
 
@@ -380,7 +385,7 @@ void APlayerCharacterController::Escape(const FInputActionValue& _Value)
         bShowMouseCursor = true;
         SetInputMode(FInputModeGameAndUI());
 
-        IsPauseMenuOpen = true;
+        OpenPanel = EUIPanel::PauseMenu;
     }
 }
 
@@ -389,17 +394,17 @@ void APlayerCharacterController::ToggleInventory(const FInputActionValue& _Value
     if (!IsValid(PlayerInventoryWidget)) { return; }
 
     // Pause menu owns the mouse while it's up
-    if (IsPauseMenuOpen) { return; }
+    if (OpenPanel == EUIPanel::PauseMenu) { return; }
 
     // The inventory key also backs out of a chest, since the chest brought this
     // same panel up in the first place
-    if (IsContainerOpen)
+    if (OpenPanel == EUIPanel::Container)
     {
         CloseContainer();
         return;
     }
 
-    if (IsInventoryOpen)
+    if (OpenPanel == EUIPanel::Inventory)
     {
         CloseInventory();
         return;
@@ -416,21 +421,21 @@ void APlayerCharacterController::ToggleInventory(const FInputActionValue& _Value
 
     SetUIInputEnabled(true);
 
-    IsInventoryOpen = true;
+    OpenPanel = EUIPanel::Inventory;
 }
 
 void APlayerCharacterController::Interact(const FInputActionValue& _Value)
 {
     // The interact key takes itself back while a chest is open, so the same
     // key that opened it closes it
-    if (IsContainerOpen)
+    if (OpenPanel == EUIPanel::Container)
     {
         CloseContainer();
         return;
     }
 
     // Reaching for something while a menu owns the mouse isn't an interaction
-    if (IsPauseMenuOpen || IsInventoryOpen) { return; }
+    if (OpenPanel == EUIPanel::PauseMenu || OpenPanel == EUIPanel::Inventory) { return; }
 
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (IsValid(PlayerCharacter))
@@ -503,7 +508,7 @@ void APlayerCharacterController::Client_OpenContainer_Implementation(AInteractab
     }
 
     OpenContainer = _Container;
-    IsContainerOpen = true;
+    OpenPanel = EUIPanel::Container;
 
     SetUIInputEnabled(true);
 }
@@ -535,7 +540,7 @@ void APlayerCharacterController::CloseContainer()
     }
 
     OpenContainer = nullptr;
-    IsContainerOpen = false;
+    OpenPanel = EUIPanel::None;
 
     SetUIInputEnabled(false);
 }
@@ -593,7 +598,7 @@ void APlayerCharacterController::Client_HideDeathScreen_Implementation()
     // The cursor goes away unless something else still wants it — walking away
     // from a respawn with a chest open would otherwise trap the mouse in the
     // world with a panel on screen.
-    SetUIInputEnabled(IsValid(ActiveContainerWidget) || IsPauseMenuOpen);
+    SetUIInputEnabled(IsValid(ActiveContainerWidget) || OpenPanel == EUIPanel::PauseMenu);
 }
 
 void APlayerCharacterController::RequestRespawn()
@@ -656,7 +661,7 @@ void APlayerCharacterController::HotbarSlot(const FInputActionValue& _Value, int
     if (!IsValid(PlayerCharacter)) { return; }
 
     // Typing into the inventory shouldn't swing your axe around
-    if (IsInventoryOpen || IsPauseMenuOpen) { return; }
+    if (OpenPanel == EUIPanel::Inventory || OpenPanel == EUIPanel::PauseMenu) { return; }
 
     UHotbarComponent* Hotbar = PlayerCharacter->GetHotbarComponent();
     if (!IsValid(Hotbar)) { return; }
@@ -748,9 +753,7 @@ void APlayerCharacterController::UpdateInteractablePrompt()
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
 
     const bool ShouldShow =
-        !IsPauseMenuOpen &&
-        !IsInventoryOpen &&
-        !IsContainerOpen &&
+        !IsAnyPanelOpen() &&
         IsValid(PlayerCharacter) &&
         IsValid(PlayerCharacter->FindInteractableInView());
 
@@ -774,7 +777,7 @@ void APlayerCharacterController::ClosePauseMenu()
 
     SetUIInputEnabled(false);
 
-    IsPauseMenuOpen = false;
+    OpenPanel = EUIPanel::None;
 }
 
 void APlayerCharacterController::CloseInventory()
@@ -785,5 +788,5 @@ void APlayerCharacterController::CloseInventory()
 
     SetUIInputEnabled(false);
 
-    IsInventoryOpen = false;
+    OpenPanel = EUIPanel::None;
 }
