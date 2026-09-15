@@ -1231,6 +1231,37 @@ bool APlayerCharacter::SpendRunes(URuneItemData* _Rune, int32 _Count)
 	return Remaining <= 0;
 }
 
+URuneItemData* APlayerCharacter::ResolveCastRune() const
+{
+	// An explicit choice stands even when the player has run out of it. That is
+	// a cast that fails for a reason they can name, where quietly switching
+	// them to another element would not be.
+	if (IsValid(SelectedRune)) { return SelectedRune; }
+
+	const TArray<URuneItemData*> Runes = GetCarriedRunes();
+
+	return Runes.Num() > 0 ? Runes[0] : nullptr;
+}
+
+UAttackTypeData* APlayerCharacter::ResolveCastAttackType(const UWandItemData* _Wand) const
+{
+	if (!IsValid(_Wand)) { return nullptr; }
+
+	// A choice made while holding a different wand may be one this wand does
+	// not grant, so what is in the player's hands decides either way
+	if (IsValid(SelectedAttackType) && _Wand->AllowsAttackType(SelectedAttackType))
+	{
+		return SelectedAttackType;
+	}
+
+	for (const TObjectPtr<UAttackTypeData>& AttackType : _Wand->AllowedAttackTypes)
+	{
+		if (IsValid(AttackType)) { return AttackType; }
+	}
+
+	return nullptr;
+}
+
 bool APlayerCharacter::IsCastOffCooldown(float _LastCastTime, float _Cooldown) const
 {
 	const UWorld* World = GetWorld();
@@ -1252,16 +1283,16 @@ void APlayerCharacter::CastSpell(UWandItemData* _Wand)
 {
 	if (bIsDead || !IsValid(_Wand)) { return; }
 
-	URuneItemData* Rune = SelectedRune;
-	UAttackTypeData* AttackType = SelectedAttackType;
+	URuneItemData* Rune = ResolveCastRune();
+	UAttackTypeData* AttackType = ResolveCastAttackType(_Wand);
 
-	// Nothing selected, a delivery this wand does not grant, the cooldown still
-	// running, or not enough runes. They are one thing from where the player is
-	// standing — a cast that did not happen — and they all fizzle.
+	// No runes at all, a wand that grants no delivery, the cooldown still
+	// running, or not enough of the rune being cast. They are one thing from
+	// where the player is standing — a cast that did not happen — and they all
+	// fizzle.
 	const bool CanCast =
 		IsValid(Rune)
 		&& IsValid(AttackType)
-		&& _Wand->AllowsAttackType(AttackType)
 		&& IsCastOffCooldown(LastLocalCastTime, AttackType->Cooldown)
 		&& CountCarriedRunes(Rune) >= AttackType->RuneCost;
 
@@ -1329,19 +1360,17 @@ void APlayerCharacter::Server_CastSpell_Implementation()
 	if (bIsDead) { return; }
 
 	// The request named no spell, so there is nothing in it to trust. What gets
-	// cast is read from the server's own copy of this pawn — the wand from its
-	// equipment component, the rune and the delivery from its replicated
-	// selection — the same way Server_ChopTree reads the axe from the server's
-	// own hotbar.
+	// cast is resolved from the server's own copy of this pawn — the wand from
+	// its equipment component, the rune and the delivery from its replicated
+	// selection and its own inventory — the same way Server_ChopTree reads the
+	// axe from the server's own hotbar.
 	UWandItemData* Wand = GetEquippedWand();
 	if (!Wand) { return; }
 
-	URuneItemData* Rune = SelectedRune;
-	UAttackTypeData* AttackType = SelectedAttackType;
+	URuneItemData* Rune = ResolveCastRune();
+	UAttackTypeData* AttackType = ResolveCastAttackType(Wand);
 
 	if (!IsValid(Rune) || !IsValid(AttackType)) { return; }
-
-	if (!Wand->AllowsAttackType(AttackType)) { return; }
 
 	if (!IsCastOffCooldown(LastServerCastTime, AttackType->Cooldown)) { return; }
 

@@ -419,6 +419,9 @@ protected:
 	// other players to be able to see which element you are holding before you
 	// throw it at them.
 	//
+	// Null means "no choice made", not "cannot cast" — see ResolveCastRune and
+	// ResolveCastAttackType for what an unmade choice falls back to.
+	//
 	// The server reads these two, never a spell named in a client's message. A
 	// client that could name its own spell could name its own damage.
 	UPROPERTY(ReplicatedUsing = OnRep_SpellSelection, BlueprintReadOnly, Category = "Magic")
@@ -456,6 +459,19 @@ protected:
 	// Started far enough in the past that the first cast is never on cooldown.
 	float LastLocalCastTime = -1000.0f;
 	float LastServerCastTime = -1000.0f;
+
+	// What a cast will actually be made of and arrive as.
+	//
+	// The selection overrides these rather than enabling them: a wand picked up
+	// and clicked casts something without the player having chosen anything
+	// first, and choosing is how they cast something else. Selection as a
+	// prerequisite would mean a new player's first click does nothing at all,
+	// with no way to tell a broken wand from an unmade choice.
+	//
+	// Both halves of the cast resolve through these, so the client's montage
+	// and the server's projectile are always the same spell.
+	URuneItemData* ResolveCastRune() const;
+	UAttackTypeData* ResolveCastAttackType(const UWandItemData* _Wand) const;
 
 	// Whether _Cooldown seconds have passed since _LastCastTime
 	bool IsCastOffCooldown(float _LastCastTime, float _Cooldown) const;
