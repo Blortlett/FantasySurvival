@@ -23,7 +23,8 @@ enum class EEquippedCategory : uint8
 {
 	None,
 	Tool,
-	Weapon
+	Weapon,
+	Wand
 };
 
 /**

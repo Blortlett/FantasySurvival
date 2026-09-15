@@ -28,9 +28,17 @@
 #include "PlayerCharacter.generated.h"
 
 class ACorpse;
+class UAttackTypeData;
 class UEquippableItemData;
+class URuneItemData;
 class UToolItemData;
+class UWandItemData;
 class UWeaponTypeData;
+
+// Fired when the player's rune or attack type changes, on the server and on
+// every client that receives the replicated change. Dynamic so the debug
+// readout and the Phase 2 radials can both bind to it.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSpellSelectionChanged);
 
 /**
  * One line of the debug loadout. Count is per item because stack sizes differ —
@@ -397,6 +405,91 @@ protected:
 	void Server_ToolHitActor(AActor* _Target);
 
 	//
+	// Magic
+	//
+
+	// What the next cast will be made of, and what shape it will arrive in.
+	//
+	// These live on the pawn rather than the player state because Respawn moves
+	// the pawn rather than replacing it, so a selection survives death either
+	// way, and this keeps the state next to the aiming and death state it is
+	// read alongside.
+	//
+	// Replicated to everyone rather than to the owner alone: Phase 2 wants
+	// other players to be able to see which element you are holding before you
+	// throw it at them.
+	//
+	// The server reads these two, never a spell named in a client's message. A
+	// client that could name its own spell could name its own damage.
+	UPROPERTY(ReplicatedUsing = OnRep_SpellSelection, BlueprintReadOnly, Category = "Magic")
+	TObjectPtr<URuneItemData> SelectedRune;
+
+	UPROPERTY(ReplicatedUsing = OnRep_SpellSelection, BlueprintReadOnly, Category = "Magic")
+	TObjectPtr<UAttackTypeData> SelectedAttackType;
+
+	UFUNCTION()
+	void OnRep_SpellSelection();
+
+	// Asks the server to cast. Carries nothing: the rune, the attack type and
+	// the wand are all read from the server's own copy of this pawn, the same
+	// way Server_ChopTree reads the axe from the server's own hotbar.
+	//
+	// Every check the client already made is made again here. A client that
+	// lies can fake the montage and the sound on its own screen and gets
+	// nothing else — no projectile is spawned and no runes are spent.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_CastSpell();
+
+	// When the last cast went out, in world seconds, kept twice.
+	//
+	// The client's copy gates the local feedback so a spell that will be
+	// refused never plays its montage; the server's copy is the one that
+	// decides. They are separate fields rather than one because a listen server
+	// host runs both halves on the same object, and a single field would have
+	// the client half setting the cooldown that the server half then tests.
+	//
+	// One timer covers every attack type rather than one per delivery: "you
+	// just cast, wait" is a rule a player can state, where a per-delivery timer
+	// would let a switch of attack type look like a cooldown that came and
+	// went.
+	//
+	// Started far enough in the past that the first cast is never on cooldown.
+	float LastLocalCastTime = -1000.0f;
+	float LastServerCastTime = -1000.0f;
+
+	// Whether _Cooldown seconds have passed since _LastCastTime
+	bool IsCastOffCooldown(float _LastCastTime, float _Cooldown) const;
+
+	// How far in front of the eye the wand's cast burst is played, in
+	// centimetres. Roughly where the wand tip sits in view; there is no socket
+	// involved, because the tip the caster sees and the tip everyone else sees
+	// belong to two different meshes in two different places.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Magic")
+	float CastEffectDistance = 60.0f;
+
+	// The owner's "that did not work" — no runes, or the cooldown still
+	// running. Played on the casting machine alone, since a spell that never
+	// happened is nobody else's business.
+	void PlayCastFizzle(UWandItemData* _Wand) const;
+
+	// How many of _Rune the player is carrying, hotbar and backpack together.
+	//
+	// Both, because the hotbar is an inventory like any other and a player may
+	// well keep their runes on it. Counting the backpack alone would tell a
+	// player holding a visible stack of ten that they cannot afford a cast,
+	// which is the worst kind of refusal — one the screen contradicts.
+	//
+	// Safe to call on clients: both components replicate their slots.
+	int32 CountCarriedRunes(const URuneItemData* _Rune) const;
+
+	// Server only. Spends _Count of _Rune across the same two, backpack first
+	// so the stack the player can see on the hotbar is the last to go.
+	//
+	// All or nothing, like the ConsumeItem it is built out of: the total is
+	// checked before either component is touched, so a cast can never half pay.
+	bool SpendRunes(URuneItemData* _Rune, int32 _Count);
+
+	//
 	// Weapons and equipment
 	//
 
@@ -419,6 +512,55 @@ public:
 	// item asked to be used drives the character from here.
 	void SwingTool(UToolItemData* _Tool);
 	void FireWeapon(UWeaponTypeData* _Weapon);
+
+	//
+	// Magic
+	//
+
+	// Casts the selected rune through the selected attack type. Called by
+	// UWandItemData::UsePrimary on the machine that clicked.
+	//
+	// Runs the affordability and cooldown checks locally first and stops on a
+	// fizzle without sending anything, then plays the montage and sound before
+	// the server has answered, so a cast feels instant. The server repeats
+	// every check against its own state before anything actually happens — see
+	// Server_CastSpell.
+	void CastSpell(UWandItemData* _Wand);
+
+	// Sets what the next cast will be. Server authoritative and validated
+	// against the equipped wand, so a client cannot select a delivery its wand
+	// does not grant.
+	//
+	// BlueprintCallable because the Phase 1 selection is two debug keys wired
+	// in BP_PlayerCharacterController — the radial menus that replace them are
+	// Phase 2, and input plumbing written in C++ now is input plumbing deleted
+	// in a fortnight.
+	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Magic")
+	void Server_SetSpellSelection(URuneItemData* _Rune, UAttackTypeData* _AttackType);
+
+	// The wand in the player's hands, or null if they are holding anything
+	// else. What decides whether there is anything to cast with.
+	UFUNCTION(BlueprintPure, Category = "Magic")
+	UWandItemData* GetEquippedWand() const;
+
+	UFUNCTION(BlueprintPure, Category = "Magic")
+	URuneItemData* GetSelectedRune() const { return SelectedRune; }
+
+	UFUNCTION(BlueprintPure, Category = "Magic")
+	UAttackTypeData* GetSelectedAttackType() const { return SelectedAttackType; }
+
+	// What the equipped wand can do, for a cycle key or a radial to walk.
+	// Empty when nothing castable is held.
+	UFUNCTION(BlueprintPure, Category = "Magic")
+	TArray<UAttackTypeData*> GetAllowedAttackTypes() const;
+
+	// Every rune the player is carrying, in hotbar then backpack order, with
+	// duplicates collapsed — the other list a cycle key or a radial walks.
+	UFUNCTION(BlueprintPure, Category = "Magic")
+	TArray<URuneItemData*> GetCarriedRunes() const;
+
+	UPROPERTY(BlueprintAssignable, Category = "Magic")
+	FOnSpellSelectionChanged OnSpellSelectionChanged;
 
 	// The trace half of a swing, run from the montage's notify so the damage
 	// lands on the frame the axe connects rather than on the click. Reads the

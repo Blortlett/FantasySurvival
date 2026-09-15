@@ -73,6 +73,18 @@ public:
     bool AddItem(UItemDefinition* ItemDef, int32 Quantity, int32& OutRemainder);
     bool RemoveItem(int32 SlotIndex, int32 Quantity);
 
+    // Server only. Spends Quantity of ItemDef from wherever it is, taking from
+    // one slot until it is empty and moving to the next.
+    //
+    // RemoveItem works on a single named slot, which is the wrong shape for a
+    // cost: a player holding three runes across two stacks can afford a cast
+    // that no one slot can pay for. This is the whole-inventory version of it.
+    //
+    // All or nothing. A player who cannot afford the quantity loses none of it
+    // and the call returns false, so a caller that spends before acting cannot
+    // charge for something it then fails to do.
+    bool ConsumeItem(UItemDefinition* ItemDef, int32 Quantity);
+
     // How many of ItemDef this inventory holds, counted across every slot.
     // Safe to call on clients — it reads the replicated slots.
     UFUNCTION(BlueprintPure, Category = "Inventory")

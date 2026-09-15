@@ -326,3 +326,47 @@ bool UInventoryComponent::RemoveItem(int32 SlotIndex, int32 Quantity)
     BroadcastSlotChanged(SlotIndex);
     return true;
 }
+
+bool UInventoryComponent::ConsumeItem(UItemDefinition* ItemDef, int32 Quantity)
+{
+    if (!HasAuthorityCheck(TEXT("ConsumeItem"))) return false;
+
+    if (!ItemDef || Quantity <= 0) return false;
+
+    // Counted before anything is taken, so a player who cannot afford the
+    // quantity keeps every one of the items they do have
+    if (GetItemCount(ItemDef) < Quantity) return false;
+
+    // Slot positions are collected up front. RemoveItem clears a slot's ItemDef
+    // as that slot empties and broadcasts the change to anything listening, so
+    // walking the live array while removing from it would be reading a list
+    // being rewritten underneath.
+    TArray<int32> MatchingSlots;
+
+    for (const FInventorySlot& Slot : InventoryList.Slots)
+    {
+        if (Slot.ItemDef == ItemDef && Slot.Quantity > 0)
+        {
+            MatchingSlots.Add(Slot.SlotIndex);
+        }
+    }
+
+    int32 Remaining = Quantity;
+
+    for (const int32 SlotIndex : MatchingSlots)
+    {
+        if (Remaining <= 0) break;
+
+        const FInventorySlot* Slot = GetSlot(SlotIndex);
+        if (!Slot || Slot->ItemDef != ItemDef) continue;
+
+        const int32 TakeFromSlot = FMath::Min(Remaining, Slot->Quantity);
+
+        if (RemoveItem(SlotIndex, TakeFromSlot))
+        {
+            Remaining -= TakeFromSlot;
+        }
+    }
+
+    return Remaining <= 0;
+}
