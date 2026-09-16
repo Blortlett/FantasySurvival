@@ -59,6 +59,20 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	float GroundSpeed = 0.0f;
 
+	// The same velocity in the pawn's own frame, cm/s and signed. Unrotating by
+	// the actor is what makes a straight run sample the same point at every
+	// facing — world velocity points somewhere different for each one.
+	//
+	// These are BS_Player's two axes: ForwardSpeed goes to the Blend Space
+	// Player's Y pin, RightSpeed to its X pin. Note the asset labels X "VSpeed"
+	// and Y "HSpeed", which reads backwards — the samples are what settle it,
+	// with Fwd at (0, +400) and Right at (+400, 0).
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	float ForwardSpeed = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	float RightSpeed = 0.0f;
+
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	bool IsMoving = false;
 

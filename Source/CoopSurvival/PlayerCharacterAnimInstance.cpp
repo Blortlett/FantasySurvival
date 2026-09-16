@@ -36,8 +36,16 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 	const FVector Velocity = OwningCharacter->GetVelocity();
 
 	// Flatten before measuring, so falling doesn't register as running
-	GroundSpeed = FVector(Velocity.X, Velocity.Y, 0.0f).Size();
+	const FVector GroundVelocity = FVector(Velocity.X, Velocity.Y, 0.0f);
+	GroundSpeed = GroundVelocity.Size();
 	IsMoving = GroundSpeed > MovingSpeedThreshold;
+
+	// Unrotate into the pawn's frame: X comes out forward, Y right, both signed.
+	// Yaw is the only part of the rotation that matters here — the capsule never
+	// pitches or rolls — and the flattened velocity keeps it that way.
+	const FVector LocalVelocity = OwningCharacter->GetActorRotation().UnrotateVector(GroundVelocity);
+	ForwardSpeed = LocalVelocity.X;
+	RightSpeed = LocalVelocity.Y;
 
 	IsSprinting = OwningCharacter->GetIsSprinting() && IsMoving;
 
