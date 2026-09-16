@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "PlayerCharacter.h"
@@ -149,7 +149,7 @@ APlayerCharacter::APlayerCharacter()
 	WeaponStaticMeshComponent->SetOwnerNoSee(true);
 	ToolStaticMeshComponent->SetOwnerNoSee(true);
 
-	BuildingComponent = CreateDefaultSubobject<UBuildingComponent>(TEXT("BuildingComponent"));
+	PlacementComponent = CreateDefaultSubobject<UPlacementComponent>(TEXT("PlacementComponent"));
 
 	InventoryComponent = CreateDefaultSubobject<UInventoryComponent>(TEXT("InventoryComponent"));
 
@@ -1543,9 +1543,9 @@ UVitalsComponent* APlayerCharacter::GetVitalsComponent()
 	return VitalsComponent;
 }
 
-UBuildingComponent* APlayerCharacter::GetBuildingComponent()
+UPlacementComponent* APlayerCharacter::GetPlacementComponent()
 {
-	return BuildingComponent;
+	return PlacementComponent;
 }
 
 USoundReplicationComponent* APlayerCharacter::GetSoundComponent()

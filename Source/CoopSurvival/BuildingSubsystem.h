@@ -1,0 +1,186 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+
+#include "BuildingPieceRecord.h"
+
+#include "BuildingSubsystem.generated.h"
+
+class ABuildingPiece;
+class UBuildingCatalog;
+class UBuildingPieceAsset;
+
+/**
+ * The server's record of every building piece on the map.
+ *
+ * Authoritative, server-only and unreplicated. Clients learn about building
+ * through the actors they are sent, never through this — a client that could
+ * read the whole map's base layout would be a wallhack with extra steps.
+ *
+ * Everything is held resident. A record is around eighty bytes and a populated
+ * map is a hundred thousand of them, so the server's view of the world is never
+ * partial: the adjacency graph is always complete, and a piece placed at the far
+ * edge of a player's hydration radius still computes its neighbours against
+ * every piece that is really there. What the chunk index below decides is only
+ * which records get an *actor*, which is the one genuinely bounded resource.
+ *
+ * Three indexes over the same records:
+ *
+ * - **Records** by id. The id is what everything else refers to, because an id
+ *   survives a piece being dehydrated, saved, loaded, and destroyed, and a
+ *   pointer survives none of those.
+ * - **Connections** by quantised world position. Answers "is this socket free"
+ *   and "what is this piece attached to" without a physics query, which matters
+ *   because physics can only see pieces that currently have actors.
+ * - **Chunks** by cell. Drives hydration and, later, which part of the save file
+ *   a piece belongs in.
+ */
+UCLASS()
+class COOPSURVIVAL_API UBuildingSubsystem : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Initialize(FSubsystemCollectionBase& _Collection) override;
+	virtual void OnWorldBeginPlay(UWorld& _World) override;
+	virtual void Deinitialize() override;
+	virtual bool DoesSupportWorldType(const EWorldType::Type _WorldType) const override;
+
+	// Null until the catalog named in UBuildingSettings has loaded
+	UBuildingCatalog* GetCatalog() const { return Catalog; }
+
+	UBuildingPieceAsset* GetAsset(int32 _AssetIndex) const;
+
+	//
+	// Queries. Safe to call anywhere; on a client they simply find nothing.
+	//
+
+	const FBuildingPieceRecord* FindRecord(uint32 _PieceId) const { return Records.Find(_PieceId); }
+
+	// Where one of a placed piece's sockets sits in the world
+	bool GetSocketWorldTransform(uint32 _PieceId, int32 _SocketIndex, FTransform& _OutTransform) const;
+
+	// The transform a piece of the given asset would take if it attached to
+	// that socket. This is the only place a snapped transform is ever produced,
+	// on the server and on the client's ghost alike, so the two cannot disagree.
+	bool SolveAttachedTransform(const UBuildingPieceAsset* _Asset, uint32 _ParentId, int32 _SocketIndex,
+	                            FTransform& _OutTransform) const;
+
+	// Whether some piece's mount is already sitting on this point
+	bool IsPointOccupied(const FVector& _WorldLocation) const;
+
+	// How many pieces a player currently has standing, for the budget check
+	int32 CountPiecesOwnedBy(int32 _PlayerId) const;
+
+	//
+	// Mutations. Server only — each early-outs without authority.
+	//
+
+	// InvalidPieceId if the placement was refused
+	uint32 PlaceRooted(int32 _AssetIndex, const FVector& _Location, float _Yaw, int32 _OwnerPlayerId);
+	uint32 PlaceAttached(int32 _AssetIndex, uint32 _ParentId, int32 _SocketIndex, int32 _OwnerPlayerId);
+
+	bool UpgradePiece(uint32 _PieceId, int32 _NewTier);
+
+	// Takes damage off the record, and destroys the piece when it runs out.
+	// Routed through here rather than the actor's health component so that a
+	// piece's health survives being dehydrated.
+	void DamagePiece(uint32 _PieceId, float _Damage);
+
+	void RemovePiece(uint32 _PieceId);
+
+	// Write-through from a hydrated actor's health component, so a piece
+	// damaged and then dehydrated does not come back repaired
+	void SetRecordHealth(uint32 _PieceId, float _Health);
+
+	// A piece's actor is going away — through dehydration, destruction, level
+	// unload or travel. Clears the record's cache without touching the record.
+	void NotifyPieceActorEnded(uint32 _PieceId, const ABuildingPiece* _Actor);
+
+	//
+	// Hydration
+	//
+
+	// Spawns and despawns actors so that exactly the pieces near a player have
+	// one. Driven on a timer rather than per frame.
+	void UpdateHydration();
+
+	FIntPoint ChunkCoordFor(const FVector& _WorldLocation) const;
+
+protected:
+	// Records by id. Not a UPROPERTY: the whole point is that these are not
+	// UObjects and the collector never walks them.
+	TMap<uint32, FBuildingPieceRecord> Records;
+
+	// Connection points by quantised world position. Cell size is deliberately
+	// larger than the merge tolerance, so a three-cell scan around a query
+	// covers every point that could match.
+	TMultiMap<FIntVector, FBuildConnection> ConnectionGrid;
+
+	// Which pieces sit in which chunk
+	TMap<FIntPoint, TSet<uint32>> ChunkPieces;
+
+	// Chunks that currently have their actors spawned
+	TSet<FIntPoint> HydratedChunks;
+
+	// Running tally behind CountPiecesOwnedBy, maintained on place and remove
+	TMap<int32, int32> PieceCountByOwner;
+
+	UPROPERTY()
+	TObjectPtr<UBuildingCatalog> Catalog;
+
+	UPROPERTY()
+	TSubclassOf<ABuildingPiece> PieceActorClass;
+
+	uint32 NextPieceId = 1;
+
+	FTimerHandle HydrationTimer;
+
+	//
+	// Internals
+	//
+
+	// Shared tail of both placement paths: writes the record, indexes it, links
+	// its neighbours and hydrates it if it landed somewhere visible.
+	uint32 CommitPiece(FBuildingPieceRecord&& _Record);
+
+	FIntVector QuantisePoint(const FVector& _WorldLocation) const;
+
+	bool HasAuthority() const;
+
+	// Where one end of a connection sits in the world, whether it is a socket
+	// or the piece's own mount
+	bool GetConnectionWorldLocation(const FBuildConnection& _Connection, FVector& _OutLocation) const;
+
+	// Ground support is a property of the *asset*, not of whether the record
+	// currently has a parent. A wall orphaned by its foundation being blown out
+	// is not thereby standing on the ground.
+	bool IsGroundSupported(const FBuildingPieceRecord& _Record) const;
+
+	// Every connection point a piece offers or consumes, in world space.
+	// SocketIndex of INDEX_NONE is the mount.
+	void GatherConnectionPoints(const FBuildingPieceRecord& _Record,
+	                            TArray<TPair<FBuildConnection, FVector>>& _OutPoints) const;
+
+	void IndexConnections(const FBuildingPieceRecord& _Record);
+	void UnindexConnections(const FBuildingPieceRecord& _Record);
+
+	// Finds every piece with a connection point coincident with one of this
+	// piece's, and links both directions
+	void LinkNeighbours(FBuildingPieceRecord& _Record);
+	void UnlinkNeighbours(FBuildingPieceRecord& _Record);
+
+	// Support level is min(neighbour) + 1, with rooted pieces at zero.
+	// Propagates outward only while values actually change, so adding a wall to
+	// the far side of a base terminates in a hop or two.
+	void RecomputeSupport(const TArray<uint32>& _Seeds);
+
+	void HydratePiece(FBuildingPieceRecord& _Record);
+	void DehydratePiece(FBuildingPieceRecord& _Record);
+
+	void HydrateChunk(const FIntPoint& _Chunk);
+	void DehydrateChunk(const FIntPoint& _Chunk);
+};

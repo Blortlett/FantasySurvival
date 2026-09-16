@@ -1,0 +1,94 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DeveloperSettings.h"
+
+#include "BuildingSettings.generated.h"
+
+/**
+ * Project-wide tuning for the building system, under Project Settings →
+ * Game → Building.
+ *
+ * These are server-side limits as much as they are tuning knobs. The rate limit
+ * and the piece budget are the two that stop a scripted client from making the
+ * server's problem everyone's problem, so they belong somewhere an operator can
+ * change them without a build.
+ */
+UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Building"))
+class COOPSURVIVAL_API UBuildingSettings : public UDeveloperSettings
+{
+	GENERATED_BODY()
+
+public:
+	static const UBuildingSettings& Get() { return *GetDefault<UBuildingSettings>(); }
+
+	// The catalog every record's asset index points into
+	UPROPERTY(EditAnywhere, Config, Category = "Building", meta = (AllowedClasses = "/Script/CoopSurvival.BuildingCatalog"))
+	FSoftObjectPath Catalog;
+
+	// The actor spawned to give a record collision, damage and a mesh
+	UPROPERTY(EditAnywhere, Config, Category = "Building")
+	TSoftClassPtr<class ABuildingPiece> PieceActorClass;
+
+	//
+	// Placement
+	//
+
+	// How far in front of the camera a piece can be put
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "100.0"))
+	float MaxBuildDistance = 500.0f;
+
+	// How far from the ghost's trace point to look for sockets to snap to
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "50.0"))
+	float SocketSearchRadius = 300.0f;
+
+	// How close two sockets must be to count as the same point, for occupancy
+	// and for adjacency
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "1.0"))
+	float SocketMergeTolerance = 15.0f;
+
+	// Slack allowed on the server's distance check, to cover the gap between
+	// where the client believed it was standing and where the server has it
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "0.0"))
+	float ServerDistanceSlack = 150.0f;
+
+	// Overlay put on the ghost while the placement is legal
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (AllowedClasses = "/Script/Engine.MaterialInterface"))
+	FSoftObjectPath GhostValidMaterial;
+
+	// Overlay put on the ghost while it is not
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (AllowedClasses = "/Script/Engine.MaterialInterface"))
+	FSoftObjectPath GhostInvalidMaterial;
+
+	//
+	// Chunks
+	//
+
+	// Edge of one chunk. Wants to be comfortably larger than a typical base so
+	// most of one sits in a single cell.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Chunks", meta = (ClampMin = "1000.0"))
+	float ChunkSize = 12800.0f;
+
+	// Pieces within this distance of any player get an actor; the rest exist
+	// only as records
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Chunks", meta = (ClampMin = "1000.0"))
+	float HydrationRadius = 15000.0f;
+
+	// How often hydration reconsiders which chunks are near a player
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Chunks", meta = (ClampMin = "0.05"))
+	float HydrationInterval = 0.5f;
+
+	//
+	// Abuse limits
+	//
+
+	// Placements one player may commit per second
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Limits", meta = (ClampMin = "1.0"))
+	float MaxPlacementsPerSecond = 8.0f;
+
+	// Pieces one player may have standing at once
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Limits", meta = (ClampMin = "1"))
+	int32 MaxPiecesPerPlayer = 5000;
+};

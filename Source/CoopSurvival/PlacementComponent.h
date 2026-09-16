@@ -1,0 +1,210 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+
+#include "BuildingTypes.h"
+
+#include "PlacementComponent.generated.h"
+
+class ABuildingPiece;
+class UBuildingPieceAsset;
+class UBuildingPlanItemData;
+class UCameraComponent;
+class UInventoryComponent;
+class UMaterialInterface;
+class UStaticMeshComponent;
+
+/**
+ * Where a piece would go if the player committed right now.
+ *
+ * Solved on the owning client every frame to drive the ghost, and solved again
+ * on the server from its own state when the placement is committed. The client's
+ * copy is a prediction of the answer and never an input to it.
+ */
+struct FPlacementSolution
+{
+	bool bValid = false;
+
+	// A rooted piece carries a position and a yaw; everything else carries a
+	// parent and a socket, and its transform is derived from them
+	bool bRooted = false;
+
+	FTransform Transform = FTransform::Identity;
+
+	// Where the ghost sits while there is nothing legal under the cursor, so a
+	// refused placement follows the player's aim in red rather than sticking to
+	// the last spot that worked
+	FTransform FallbackTransform = FTransform::Identity;
+
+	TWeakObjectPtr<ABuildingPiece> Parent;
+	int32 SocketIndex = INDEX_NONE;
+};
+
+/**
+ * Turns "the player is pointing there" into a placed piece.
+ *
+ * Lives on the player. Runs the ghost on the owning client, and owns the two
+ * RPCs that are the only way anything gets built.
+ *
+ * The client's half is a preview and nothing more: it moves a mesh around and
+ * decides what colour it is. It does not spawn the piece, does not spend the
+ * materials and does not play the build sound — all three wait on the server
+ * saying yes, because a placement that gets refused should leave no trace of
+ * having been tried.
+ *
+ * The RPCs are shaped so that the illegal placements cannot be described rather
+ * than merely rejected. A snapped piece is named by the piece it attaches to and
+ * the socket it takes, and the server derives the transform from its own copy of
+ * that parent — there is no field in which a client can say "put this wall a
+ * hundred metres away". Only a foundation carries a position at all, and that is
+ * the one path that gets the full geometric check.
+ */
+UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
+class COOPSURVIVAL_API UPlacementComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UPlacementComponent();
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type _Reason) override;
+	virtual void TickComponent(float _DeltaTime, ELevelTick _TickType,
+	                           FActorComponentTickFunction* _ThisTickFunction) override;
+
+	// Holding a plan is what puts the ghost up — there is no build mode to
+	// toggle, and no way to be in one without the tool for it in hand. Null
+	// puts the ghost away.
+	void SetActivePlan(UBuildingPlanItemData* _Plan);
+
+	// Walks the held plan's piece list. Wraps both ways.
+	void CyclePiece(int32 _Delta);
+
+	// Traces for a piece in front of the player and asks the server to move it
+	// one rung up its tier chain. The hammer's whole behaviour.
+	bool UpgradeTarget(float _Reach);
+
+	// What the building plan currently has selected. Null puts the ghost away.
+	void SetSelectedAsset(UBuildingPieceAsset* _Asset);
+
+	UBuildingPieceAsset* GetSelectedAsset() const { return SelectedAsset; }
+
+	// Build mode swallows the primary click, so the caller has to know before
+	// deciding whether that click was a swing or a wall
+	bool IsPlacing() const { return SelectedAsset != nullptr; }
+
+	// Turns the current solution into a request. Returns false when there is
+	// nothing valid under the cursor, which is a local check only — the server
+	// re-decides regardless.
+	bool CommitPlacement();
+
+	// Spins a free-placed foundation. Snapped pieces take their rotation from
+	// the socket, so this does nothing for them.
+	void RotateGhost(bool _bClockwise);
+
+	const FPlacementSolution& GetSolution() const { return Solution; }
+
+protected:
+	// The plan in the player's hands, and which of its pieces is up. Both live
+	// here rather than on the item, because an item data asset is one shared
+	// object that every player on the server is looking at.
+	UPROPERTY()
+	TObjectPtr<UBuildingPlanItemData> ActivePlan;
+
+	int32 SelectedPieceIndex = 0;
+
+	// Bound to the hotbar's active slot, which is what makes holding the plan
+	// and being in placement mode the same thing
+	UFUNCTION()
+	void HandleActiveSlotChanged(int32 _NewSlotIndex, int32 _OldSlotIndex);
+
+	UPROPERTY()
+	TObjectPtr<UBuildingPieceAsset> SelectedAsset;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> Ghost;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> GhostValidMaterial;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> GhostInvalidMaterial;
+
+	// Yaw the player has dialled in for free-placed foundations, quantised to
+	// the 256 steps the RPC carries so the ghost shows exactly what the server
+	// will be told
+	uint8 RootYawStep = 0;
+
+	FPlacementSolution Solution;
+
+	//
+	// Client-side solve
+	//
+
+	// Camera trace, socket search, occupancy test. Fills Solution.
+	void SolvePlacement();
+
+	// Best socket within reach that this piece's mount will take, or an invalid
+	// solution if there is none
+	bool SolveSnapped(const FVector& _TracePoint, const TArray<ABuildingPiece*>& _Nearby, FPlacementSolution& _Out) const;
+
+	bool SolveRooted(const FVector& _TraceStart, const FVector& _TraceEnd, FPlacementSolution& _Out) const;
+
+	// Every hydrated piece within the socket search radius of a point
+	void GatherNearbyPieces(const FVector& _Point, TArray<ABuildingPiece*>& _OutPieces) const;
+
+	// Whether some piece already has its mount on this spot. Answered from the
+	// actors the client can see, which is enough because a player can only
+	// build within a few metres of themselves and everything that close is
+	// hydrated.
+	bool IsPointOccupiedLocally(const FVector& _Point, const TArray<ABuildingPiece*>& _Nearby) const;
+
+	void UpdateGhost();
+	void DestroyGhost();
+
+	//
+	// Server
+	//
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_PlaceFoundation(uint16 _AssetIndex, FVector_NetQuantize _Location, uint8 _YawStep);
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_PlaceAttached(uint16 _AssetIndex, ABuildingPiece* _Parent, uint8 _SocketIndex);
+
+	// The client names a piece it can see; the server decides whether it is in
+	// reach, which tier it is going to, and whether the player can pay for it.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_UpgradePiece(ABuildingPiece* _Target);
+
+	// Shared gate for both paths: rate limit, piece budget, catalog membership
+	// and reach. Everything here is answered from the server's own state.
+	bool ServerCanPlace(const UBuildingPieceAsset* _Asset, const FVector& _Location) const;
+
+	// Whether the terrain under a foundation is flat enough and clear enough
+	bool ServerValidateGround(const UBuildingPieceAsset* _Asset, const FVector& _Location, float _Yaw) const;
+
+	// Checks every line of the cost, then spends every line. Separate passes so
+	// a player who cannot afford the last item is not charged for the first.
+	bool ServerTryPayCost(const TArray<FBuildingCost>& _Cost) const;
+
+	// Told to the owning client once the server has actually built something,
+	// which is when the sound plays
+	UFUNCTION(Client, Reliable)
+	void Client_PlacementConfirmed(FVector_NetQuantize _Location);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Placement")
+	TObjectPtr<USoundBase> PlaceSound;
+
+private:
+	UInventoryComponent* GetOwnerInventory() const;
+	UCameraComponent* GetOwnerCamera() const;
+	int32 GetOwnerPlayerId() const;
+
+	// Server side. Timestamps of recent placements, for the rate limit.
+	double RateWindowStart = 0.0;
+	int32 RateWindowCount = 0;
+};

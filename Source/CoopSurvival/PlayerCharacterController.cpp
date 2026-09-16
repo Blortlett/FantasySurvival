@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "PlayerCharacterController.h"
@@ -227,7 +227,7 @@ void APlayerCharacterController::SetupInputComponent()
         EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Started, this, &APlayerCharacterController::Interact);
 
         // Toggles build mode
-        EnhancedInputComponent->BindAction(ToggleBuildModeAction, ETriggerEvent::Started, this, &APlayerCharacterController::ToggleBuildMode);
+        EnhancedInputComponent->BindAction(CycleBuildPieceAction, ETriggerEvent::Started, this, &APlayerCharacterController::CycleBuildPiece);
 
         // Rotate building
         EnhancedInputComponent->BindAction(RotateBuildingAction, ETriggerEvent::Triggered, this, &APlayerCharacterController::RotateBuilding);
@@ -297,15 +297,6 @@ void APlayerCharacterController::Click(const FInputActionValue& _Value)
 
     // A menu owning the mouse means this click was aimed at a widget
     if (IsAnyPanelOpen()) { return; }
-
-    // Build mode takes the click for itself — putting a wall down shouldn't
-    // also swing whatever is in the player's hands
-    UBuildingComponent* BuildingComponent = PlayerCharacter->GetBuildingComponent();
-    if (IsValid(BuildingComponent) && BuildingComponent->GetIsInBuildMode())
-    {
-        BuildingComponent->PlaceBuilding();
-        return;
-    }
 
     PlayerCharacter->UsePrimary();
 }
@@ -708,16 +699,16 @@ void APlayerCharacterController::BindWidgetSources()
     }
 }
 
-void APlayerCharacterController::ToggleBuildMode(const FInputActionValue& _Value)
+void APlayerCharacterController::CycleBuildPiece(const FInputActionValue& _Value)
 {
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
-    if (IsValid(PlayerCharacter))
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    // Does nothing unless a building plan is in hand — holding the plan is
+    // what placement mode is, so there is no mode for this key to toggle
+    if (UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent())
     {
-        UBuildingComponent* BuildingComponent = PlayerCharacter->GetBuildingComponent();
-        if (BuildingComponent)
-        {
-            BuildingComponent->ToggleBuildMode();
-        }
+        Placement->CyclePiece(1);
     }
 }
 
@@ -729,7 +720,7 @@ void APlayerCharacterController::RotateBuilding(const FInputActionValue& _Value)
         float Value = _Value.Get<float>();
 
         // Value converts to bool
-        PlayerCharacter->GetBuildingComponent()->SnapRotateBuilding(Value > 0 ? true : false);
+        PlayerCharacter->GetPlacementComponent()->RotateGhost(Value > 0);
     }
 }
 

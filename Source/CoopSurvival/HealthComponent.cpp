@@ -86,6 +86,12 @@ void UHealthComponent::HealActor(float Amount)
 	Health = FMath::Min(MaxHealth, Health);
 }
 
+void UHealthComponent::InitialiseHealth(float _MaxHealth, float _CurrentHealth)
+{
+	MaxHealth = FMath::Max(1.0f, _MaxHealth);
+	Health = FMath::Clamp(_CurrentHealth, 0.0f, MaxHealth);
+}
+
 void UHealthComponent::SetDamageEnabled(bool _Enabled)
 {
 	IsDamageEnabled = _Enabled;

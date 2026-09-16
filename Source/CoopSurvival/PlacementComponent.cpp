@@ -1,0 +1,655 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+
+#include "PlacementComponent.h"
+
+#include "BuildingCatalog.h"
+#include "BuildingPiece.h"
+#include "BuildingPieceAsset.h"
+#include "BuildingPlanItemData.h"
+#include "BuildingSettings.h"
+#include "BuildingSubsystem.h"
+#include "HotbarComponent.h"
+#include "InventoryComponent.h"
+#include "PlayerCharacter.h"
+#include "SoundReplicationComponent.h"
+
+#include "Camera/CameraComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/OverlapResult.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Landscape.h"
+
+namespace
+{
+	// Yaw is carried as one byte, so a free-placed foundation can face any of
+	// 256 directions — 1.4 degrees apart, which reads as "any angle" in the
+	// hand and still costs nothing on the wire.
+	constexpr float YawStepDegrees = 360.0f / 256.0f;
+
+	float YawFromStep(uint8 _Step) { return _Step * YawStepDegrees; }
+}
+
+UPlacementComponent::UPlacementComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+
+	SetIsReplicatedByDefault(true);
+}
+
+void UPlacementComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+	GhostValidMaterial = Cast<UMaterialInterface>(Settings.GhostValidMaterial.TryLoad());
+	GhostInvalidMaterial = Cast<UMaterialInterface>(Settings.GhostInvalidMaterial.TryLoad());
+
+	if (APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner()))
+	{
+		if (UHotbarComponent* Hotbar = Player->GetHotbarComponent())
+		{
+			Hotbar->OnActiveSlotChanged.AddDynamic(this, &UPlacementComponent::HandleActiveSlotChanged);
+		}
+	}
+}
+
+void UPlacementComponent::HandleActiveSlotChanged(int32 _NewSlotIndex, int32 _OldSlotIndex)
+{
+	APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner());
+	UHotbarComponent* Hotbar = Player != nullptr ? Player->GetHotbarComponent() : nullptr;
+	if (Hotbar == nullptr) { return; }
+
+	// Anything that is not a plan takes the ghost down, so putting the plan
+	// away and leaving placement mode are the same action
+	SetActivePlan(Cast<UBuildingPlanItemData>(Hotbar->GetActiveItem()));
+}
+
+void UPlacementComponent::SetActivePlan(UBuildingPlanItemData* _Plan)
+{
+	ActivePlan = _Plan;
+	SelectedPieceIndex = 0;
+
+	if (ActivePlan == nullptr || ActivePlan->Pieces.Num() == 0)
+	{
+		SetSelectedAsset(nullptr);
+		return;
+	}
+
+	SetSelectedAsset(ActivePlan->Pieces[0]);
+}
+
+void UPlacementComponent::CyclePiece(int32 _Delta)
+{
+	if (ActivePlan == nullptr) { return; }
+
+	const int32 Count = ActivePlan->Pieces.Num();
+	if (Count == 0) { return; }
+
+	// Double modulo so a negative delta wraps to the end rather than to a
+	// negative index
+	SelectedPieceIndex = ((SelectedPieceIndex + _Delta) % Count + Count) % Count;
+	SetSelectedAsset(ActivePlan->Pieces[SelectedPieceIndex]);
+}
+
+void UPlacementComponent::EndPlay(const EEndPlayReason::Type _Reason)
+{
+	DestroyGhost();
+	Super::EndPlay(_Reason);
+}
+
+UInventoryComponent* UPlacementComponent::GetOwnerInventory() const
+{
+	APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner());
+	return Player != nullptr ? Player->GetInventoryComponent() : nullptr;
+}
+
+UCameraComponent* UPlacementComponent::GetOwnerCamera() const
+{
+	APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner());
+	return Player != nullptr ? Player->GetCamera() : nullptr;
+}
+
+int32 UPlacementComponent::GetOwnerPlayerId() const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerState* State = Pawn != nullptr ? Pawn->GetPlayerState() : nullptr;
+	return State != nullptr ? State->GetPlayerId() : INDEX_NONE;
+}
+
+//
+// Selection and ghost lifetime
+//
+
+void UPlacementComponent::SetSelectedAsset(UBuildingPieceAsset* _Asset)
+{
+	SelectedAsset = _Asset;
+
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const bool bLocal = Pawn != nullptr && Pawn->IsLocallyControlled();
+
+	// The ghost is a local preview, so it exists only on the machine whose
+	// player is aiming it. A server copy of it would be an invisible actor
+	// nobody looks at, and a copy on another client would be someone else's
+	// cursor rendered in your world.
+	if (!bLocal)
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
+
+	if (SelectedAsset == nullptr)
+	{
+		DestroyGhost();
+		SetComponentTickEnabled(false);
+		Solution = FPlacementSolution();
+		return;
+	}
+
+	if (Ghost == nullptr)
+	{
+		Ghost = NewObject<UStaticMeshComponent>(GetOwner(), TEXT("PlacementGhost"));
+		Ghost->SetupAttachment(GetOwner()->GetRootComponent());
+
+		// Absolute, so the ghost stays where the solve put it rather than being
+		// dragged around by the player it hangs off
+		Ghost->SetAbsolute(true, true, true);
+		Ghost->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Ghost->SetCastShadow(false);
+		Ghost->RegisterComponent();
+	}
+
+	if (const FBuildingTier* Tier = SelectedAsset->GetTier(0))
+	{
+		Ghost->SetStaticMesh(Tier->Mesh);
+	}
+
+	SetComponentTickEnabled(true);
+}
+
+void UPlacementComponent::DestroyGhost()
+{
+	if (Ghost != nullptr)
+	{
+		Ghost->DestroyComponent();
+		Ghost = nullptr;
+	}
+}
+
+void UPlacementComponent::RotateGhost(bool _bClockwise)
+{
+	// Wraps on its own, being a byte, which is exactly the behaviour wanted
+	RootYawStep += _bClockwise ? 1 : -1;
+}
+
+void UPlacementComponent::TickComponent(float _DeltaTime, ELevelTick _TickType,
+                                        FActorComponentTickFunction* _ThisTickFunction)
+{
+	Super::TickComponent(_DeltaTime, _TickType, _ThisTickFunction);
+
+	if (SelectedAsset == nullptr) { return; }
+
+	SolvePlacement();
+	UpdateGhost();
+}
+
+//
+// Client-side solve
+//
+
+void UPlacementComponent::GatherNearbyPieces(const FVector& _Point, TArray<ABuildingPiece*>& _OutPieces) const
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr) { return; }
+
+	const float Radius = UBuildingSettings::Get().SocketSearchRadius;
+
+	// The engine's broadphase is the spatial index. Everything a player can
+	// build against is within a few metres of them and therefore hydrated, so
+	// there is nothing here a second hand-written grid would find.
+	TArray<FOverlapResult> Overlaps;
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_Building);
+
+	World->OverlapMultiByObjectType(
+		Overlaps, _Point, FQuat::Identity, ObjectParams, FCollisionShape::MakeSphere(Radius));
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		if (ABuildingPiece* Piece = Cast<ABuildingPiece>(Overlap.GetActor()))
+		{
+			_OutPieces.AddUnique(Piece);
+		}
+	}
+}
+
+bool UPlacementComponent::IsPointOccupiedLocally(const FVector& _Point, const TArray<ABuildingPiece*>& _Nearby) const
+{
+	const float Tolerance = UBuildingSettings::Get().SocketMergeTolerance;
+
+	for (const ABuildingPiece* Piece : _Nearby)
+	{
+		const UBuildingPieceAsset* Asset = Piece->GetAsset();
+		if (Asset == nullptr || Asset->IsRooted()) { continue; }
+
+		const FVector MountLocation =
+			(Asset->Mount.LocalTransform * Piece->GetActorTransform()).GetLocation();
+
+		if (FVector::DistSquared(MountLocation, _Point) <= Tolerance * Tolerance)
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool UPlacementComponent::SolveSnapped(const FVector& _TracePoint, const TArray<ABuildingPiece*>& _Nearby,
+                                       FPlacementSolution& _Out) const
+{
+	float BestDistanceSq = TNumericLimits<float>::Max();
+
+	for (ABuildingPiece* Piece : _Nearby)
+	{
+		const UBuildingPieceAsset* Asset = Piece->GetAsset();
+		if (Asset == nullptr) { continue; }
+
+		const FTransform PieceTransform = Piece->GetActorTransform();
+
+		for (int32 SocketIndex = 0; SocketIndex < Asset->Sockets.Num(); ++SocketIndex)
+		{
+			const FBuildSocket& Socket = Asset->Sockets[SocketIndex];
+
+			// The mount decides what it will attach to, so a wall never
+			// considers a socket meant for a floor
+			if (!SelectedAsset->AcceptsSocket(Socket.SocketType)) { continue; }
+
+			const FTransform SocketWorld = Socket.LocalTransform * PieceTransform;
+			const FVector SocketLocation = SocketWorld.GetLocation();
+
+			const float DistanceSq = FVector::DistSquared(SocketLocation, _TracePoint);
+			if (DistanceSq >= BestDistanceSq) { continue; }
+
+			// The piece's mount is about to land exactly here, so this is the
+			// point that has to be free
+			if (IsPointOccupiedLocally(SocketLocation, _Nearby)) { continue; }
+
+			BestDistanceSq = DistanceSq;
+
+			_Out.bValid = true;
+			_Out.bRooted = false;
+			_Out.Parent = Piece;
+			_Out.SocketIndex = SocketIndex;
+			_Out.Transform = SelectedAsset->Mount.LocalTransform.Inverse() * SocketWorld;
+		}
+	}
+
+	return _Out.bValid;
+}
+
+bool UPlacementComponent::SolveRooted(const FVector& _TraceStart, const FVector& _TraceEnd,
+                                      FPlacementSolution& _Out) const
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr) { return false; }
+
+	FHitResult Hit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(GetOwner());
+
+	if (!World->LineTraceSingleByChannel(Hit, _TraceStart, _TraceEnd, ECC_Visibility, Params)) { return false; }
+
+	// A foundation starts a base, so it goes on the ground and nowhere else
+	if (!Hit.GetActor()->IsA<ALandscape>()) { return false; }
+
+	const float SlopeDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Hit.ImpactNormal.Z, -1.0f, 1.0f)));
+	if (SlopeDegrees > SelectedAsset->MaxGroundSlopeDegrees) { return false; }
+
+	_Out.bValid = true;
+	_Out.bRooted = true;
+	_Out.Transform = FTransform(FRotator(0.0f, YawFromStep(RootYawStep), 0.0f), Hit.ImpactPoint);
+	return true;
+}
+
+void UPlacementComponent::SolvePlacement()
+{
+	Solution = FPlacementSolution();
+
+	const UCameraComponent* Camera = GetOwnerCamera();
+	if (Camera == nullptr || SelectedAsset == nullptr) { return; }
+
+	const float MaxDistance = UBuildingSettings::Get().MaxBuildDistance;
+	const FVector Start = Camera->GetComponentLocation();
+	const FVector End = Start + Camera->GetForwardVector() * MaxDistance;
+
+	// Where the player is pointing, whether or not anything is there. Aiming
+	// into the empty gap a wall should fill is the normal way to place one, so
+	// a miss is not a failure — it is just a point in the air.
+	const UWorld* World = GetWorld();
+	FHitResult Hit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(GetOwner());
+
+	const FVector TracePoint =
+		(World != nullptr && World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+			? Hit.ImpactPoint
+			: End;
+
+	Solution.FallbackTransform = FTransform(FRotator(0.0f, YawFromStep(RootYawStep), 0.0f), TracePoint);
+
+	if (SelectedAsset->IsRooted())
+	{
+		SolveRooted(Start, End, Solution);
+		return;
+	}
+
+	TArray<ABuildingPiece*> Nearby;
+	GatherNearbyPieces(TracePoint, Nearby);
+
+	SolveSnapped(TracePoint, Nearby, Solution);
+}
+
+void UPlacementComponent::UpdateGhost()
+{
+	if (Ghost == nullptr || SelectedAsset == nullptr) { return; }
+
+	// The same offset the placed piece will use, so what the ghost shows is
+	// where the art actually lands rather than where the piece's origin is
+	const FBuildingTier* Tier = SelectedAsset->GetTier(0);
+	const FTransform MeshOffset = Tier != nullptr ? Tier->MeshOffset : FTransform::Identity;
+
+	Ghost->SetVisibility(true);
+	Ghost->SetWorldTransform(MeshOffset * (Solution.bValid ? Solution.Transform : Solution.FallbackTransform));
+	Ghost->SetOverlayMaterial(Solution.bValid ? GhostValidMaterial : GhostInvalidMaterial);
+}
+
+//
+// Commit
+//
+
+bool UPlacementComponent::CommitPlacement()
+{
+	if (SelectedAsset == nullptr || !Solution.bValid) { return false; }
+
+	const UWorld* World = GetWorld();
+	const UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	const UBuildingCatalog* Catalog = Subsystem != nullptr ? Subsystem->GetCatalog() : nullptr;
+	if (Catalog == nullptr) { return false; }
+
+	const int32 AssetIndex = Catalog->IndexOf(SelectedAsset);
+	if (AssetIndex == INDEX_NONE) { return false; }
+
+	if (Solution.bRooted)
+	{
+		Server_PlaceFoundation(static_cast<uint16>(AssetIndex),
+		                       Solution.Transform.GetLocation(), RootYawStep);
+		return true;
+	}
+
+	ABuildingPiece* Parent = Solution.Parent.Get();
+	if (Parent == nullptr) { return false; }
+
+	Server_PlaceAttached(static_cast<uint16>(AssetIndex), Parent,
+	                     static_cast<uint8>(Solution.SocketIndex));
+	return true;
+}
+
+//
+// Server
+//
+
+bool UPlacementComponent::ServerCanPlace(const UBuildingPieceAsset* _Asset, const FVector& _Location) const
+{
+	if (_Asset == nullptr) { return false; }
+
+	const UWorld* World = GetWorld();
+	const AActor* Owner = GetOwner();
+	if (World == nullptr || Owner == nullptr) { return false; }
+
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+
+	// Measured against where the server has the player standing, never against
+	// anything the client said about itself
+	const float Reach = Settings.MaxBuildDistance + Settings.ServerDistanceSlack;
+	if (FVector::DistSquared(Owner->GetActorLocation(), _Location) > Reach * Reach) { return false; }
+
+	const UBuildingSubsystem* Subsystem = World->GetSubsystem<UBuildingSubsystem>();
+	if (Subsystem == nullptr) { return false; }
+
+	// One group cannot make the map unplayable with a million twig foundations
+	const int32 PlayerId = GetOwnerPlayerId();
+	if (Subsystem->CountPiecesOwnedBy(PlayerId) >= Settings.MaxPiecesPerPlayer) { return false; }
+
+	return true;
+}
+
+bool UPlacementComponent::ServerValidateGround(const UBuildingPieceAsset* _Asset, const FVector& _Location,
+                                               float _Yaw) const
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr) { return false; }
+
+	// The client sent a point it claims is on the ground. Re-trace it: a short
+	// probe from just above to just below, which finds the terrain if the point
+	// is honest and finds nothing if it was invented.
+	FHitResult Hit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(GetOwner());
+
+	const FVector Start = _Location + FVector(0.0f, 0.0f, 100.0f);
+	const FVector End = _Location - FVector(0.0f, 0.0f, 100.0f);
+
+	if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)) { return false; }
+	if (!Hit.GetActor()->IsA<ALandscape>()) { return false; }
+
+	const float SlopeDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Hit.ImpactNormal.Z, -1.0f, 1.0f)));
+	if (SlopeDegrees > _Asset->MaxGroundSlopeDegrees) { return false; }
+
+	// Clipping a foundation into a rock to make a base nothing can be raided
+	// through is the standard exploit here, so the space the piece will occupy
+	// has to actually be empty
+	const FTransform Transform(FRotator(0.0f, _Yaw, 0.0f), Hit.ImpactPoint);
+	const FVector BoxCentre = Transform.TransformPosition(FVector(0.0f, 0.0f, _Asset->ClearanceExtent.Z));
+
+	TArray<FOverlapResult> Overlaps;
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
+	ObjectParams.AddObjectTypesToQuery(ECC_Building);
+
+	World->OverlapMultiByObjectType(
+		Overlaps, BoxCentre, Transform.GetRotation(), ObjectParams,
+		FCollisionShape::MakeBox(_Asset->ClearanceExtent));
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const AActor* Other = Overlap.GetActor();
+		if (Other == nullptr || Other->IsA<ALandscape>()) { continue; }
+
+		return false;
+	}
+
+	return true;
+}
+
+bool UPlacementComponent::ServerTryPayCost(const TArray<FBuildingCost>& _Cost) const
+{
+	UInventoryComponent* Inventory = GetOwnerInventory();
+	if (Inventory == nullptr) { return false; }
+
+	// Checked in full before anything is spent, so a player who can afford the
+	// wood but not the stone keeps both
+	for (const FBuildingCost& Line : _Cost)
+	{
+		if (Line.Item == nullptr) { continue; }
+		if (Inventory->GetItemCount(Line.Item) < Line.Count) { return false; }
+	}
+
+	for (const FBuildingCost& Line : _Cost)
+	{
+		if (Line.Item == nullptr) { continue; }
+		Inventory->ConsumeItem(Line.Item, Line.Count);
+	}
+
+	return true;
+}
+
+bool UPlacementComponent::Server_PlaceFoundation_Validate(uint16 _AssetIndex, FVector_NetQuantize _Location,
+                                                          uint8 _YawStep)
+{
+	return !_Location.ContainsNaN();
+}
+
+void UPlacementComponent::Server_PlaceFoundation_Implementation(uint16 _AssetIndex, FVector_NetQuantize _Location,
+                                                                uint8 _YawStep)
+{
+	UWorld* World = GetWorld();
+	UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	if (Subsystem == nullptr) { return; }
+
+	// A scripted client spam-placing is a denial of service against the
+	// stability walk and the save system at once, so the gate is here before
+	// any work is done
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+	const double Now = World->GetTimeSeconds();
+	if (Now - RateWindowStart >= 1.0)
+	{
+		RateWindowStart = Now;
+		RateWindowCount = 0;
+	}
+	if (++RateWindowCount > Settings.MaxPlacementsPerSecond) { return; }
+
+	const UBuildingPieceAsset* Asset = Subsystem->GetAsset(_AssetIndex);
+	if (Asset == nullptr || !Asset->IsRooted()) { return; }
+
+	const FBuildingTier* Tier = Asset->GetTier(0);
+	if (Tier == nullptr) { return; }
+
+	const float Yaw = YawFromStep(_YawStep);
+
+	if (!ServerCanPlace(Asset, _Location)) { return; }
+	if (!ServerValidateGround(Asset, _Location, Yaw)) { return; }
+	if (!ServerTryPayCost(Tier->Cost)) { return; }
+
+	const uint32 PieceId = Subsystem->PlaceRooted(_AssetIndex, _Location, Yaw, GetOwnerPlayerId());
+	if (PieceId == InvalidPieceId) { return; }
+
+	Client_PlacementConfirmed(_Location);
+}
+
+bool UPlacementComponent::Server_PlaceAttached_Validate(uint16 _AssetIndex, ABuildingPiece* _Parent,
+                                                        uint8 _SocketIndex)
+{
+	return true;
+}
+
+void UPlacementComponent::Server_PlaceAttached_Implementation(uint16 _AssetIndex, ABuildingPiece* _Parent,
+                                                              uint8 _SocketIndex)
+{
+	UWorld* World = GetWorld();
+	UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	if (Subsystem == nullptr || !IsValid(_Parent)) { return; }
+
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+	const double Now = World->GetTimeSeconds();
+	if (Now - RateWindowStart >= 1.0)
+	{
+		RateWindowStart = Now;
+		RateWindowCount = 0;
+	}
+	if (++RateWindowCount > Settings.MaxPlacementsPerSecond) { return; }
+
+	const UBuildingPieceAsset* Asset = Subsystem->GetAsset(_AssetIndex);
+	if (Asset == nullptr || Asset->IsRooted()) { return; }
+
+	const FBuildingTier* Tier = Asset->GetTier(0);
+	if (Tier == nullptr) { return; }
+
+	// Derived from the server's own copy of the parent. The client named a
+	// piece and a socket; where that puts the wall is not its decision.
+	FTransform Transform;
+	if (!Subsystem->SolveAttachedTransform(Asset, _Parent->GetPieceId(), _SocketIndex, Transform)) { return; }
+
+	if (!ServerCanPlace(Asset, Transform.GetLocation())) { return; }
+	if (!ServerTryPayCost(Tier->Cost)) { return; }
+
+	// Occupancy is rechecked inside PlaceAttached against the record index,
+	// which sees pieces the client's overlap could not
+	const uint32 PieceId = Subsystem->PlaceAttached(
+		_AssetIndex, _Parent->GetPieceId(), _SocketIndex, GetOwnerPlayerId());
+	if (PieceId == InvalidPieceId) { return; }
+
+	Client_PlacementConfirmed(Transform.GetLocation());
+}
+
+bool UPlacementComponent::UpgradeTarget(float _Reach)
+{
+	const UCameraComponent* Camera = GetOwnerCamera();
+	const UWorld* World = GetWorld();
+	if (Camera == nullptr || World == nullptr) { return false; }
+
+	FHitResult Hit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(GetOwner());
+
+	const FVector Start = Camera->GetComponentLocation();
+	const FVector End = Start + Camera->GetForwardVector() * _Reach;
+
+	if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)) { return false; }
+
+	ABuildingPiece* Target = Cast<ABuildingPiece>(Hit.GetActor());
+	if (Target == nullptr) { return false; }
+
+	Server_UpgradePiece(Target);
+	return true;
+}
+
+bool UPlacementComponent::Server_UpgradePiece_Validate(ABuildingPiece* _Target)
+{
+	return true;
+}
+
+void UPlacementComponent::Server_UpgradePiece_Implementation(ABuildingPiece* _Target)
+{
+	UWorld* World = GetWorld();
+	UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	const AActor* Owner = GetOwner();
+	if (Subsystem == nullptr || Owner == nullptr || !IsValid(_Target)) { return; }
+
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+
+	// Reach measured from where the server has the player, so naming a piece
+	// across the map is worth nothing
+	const float Reach = Settings.MaxBuildDistance + Settings.ServerDistanceSlack;
+	if (FVector::DistSquared(Owner->GetActorLocation(), _Target->GetActorLocation()) > Reach * Reach) { return; }
+
+	const FBuildingPieceRecord* Record = Subsystem->FindRecord(_Target->GetPieceId());
+	if (Record == nullptr) { return; }
+
+	const UBuildingPieceAsset* Asset = Subsystem->GetAsset(Record->AssetIndex);
+	if (Asset == nullptr) { return; }
+
+	// One rung, decided from the record rather than from anything the client
+	// said about which tier it wanted
+	const int32 NextTier = Record->Tier + 1;
+	const FBuildingTier* Tier = Asset->GetTier(NextTier);
+	if (Tier == nullptr) { return; }
+
+	if (!ServerTryPayCost(Tier->Cost)) { return; }
+
+	Subsystem->UpgradePiece(_Target->GetPieceId(), NextTier);
+}
+
+void UPlacementComponent::Client_PlacementConfirmed_Implementation(FVector_NetQuantize _Location)
+{
+	APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner());
+	if (Player == nullptr || PlaceSound == nullptr) { return; }
+
+	// Only now, because a refused placement should leave no trace of having
+	// been tried — including the sound of one being built
+	if (USoundReplicationComponent* Sound = Player->GetSoundComponent())
+	{
+		Sound->PlaySoundAtLocation(PlaceSound, _Location);
+	}
+}

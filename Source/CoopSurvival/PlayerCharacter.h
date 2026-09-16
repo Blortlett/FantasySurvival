@@ -1,4 +1,4 @@
-// Fill out your copyright notice in the Description page of Project Settings.
+﻿// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -11,7 +11,7 @@
 #include "VitalsComponent.h"
 #include "PlayerCharacterAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "BuildingComponent.h"
+#include "PlacementComponent.h"
 #include "InventoryComponent.h"
 #include "HotbarComponent.h"
 #include "EquipmentComponent.h"
@@ -238,9 +238,9 @@ protected:
 
 
 
-	// Building component
+	// Puts building pieces and deployables into the world
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Building")
-	TObjectPtr<UBuildingComponent> BuildingComponent;
+	TObjectPtr<UPlacementComponent> PlacementComponent;
 
 	//
 	// Proximity voice
@@ -697,7 +697,7 @@ public:
 	USoundAttenuation* GetVoiceAttenuationSettings();
 	UVitalsComponent* GetVitalsComponent();
 
-	UBuildingComponent* GetBuildingComponent();
+	UPlacementComponent* GetPlacementComponent();
 	USoundReplicationComponent* GetSoundComponent();
 
 	FVector GetSoundLocation();

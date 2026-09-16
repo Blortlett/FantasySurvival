@@ -59,6 +59,12 @@ public:
 
 	void SetDamageEnabled(bool _Enabled);
 
+	// Sets the pool's size and its current level together, for an actor whose
+	// durability is not a class default — a building piece takes both from
+	// whichever tier it is currently built in, and takes its current health
+	// from the record it was spawned to represent.
+	void InitialiseHealth(float _MaxHealth, float _CurrentHealth);
+
 	float GetHealth();
 
 	// What the pool started at. Needed by anything measuring how far through
