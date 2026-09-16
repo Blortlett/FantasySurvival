@@ -168,6 +168,29 @@ void APlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Applied here rather than in the constructor. Both of these are properties
+	// of the capsule itself, so a Blueprint saved against the old values keeps
+	// serializing them over any C++ default — the same way the arms' parent does
+	// below. Doing it on load also means HeadStandSlopeAngle is read after the
+	// Blueprint's own value has been applied, so editing it there takes effect.
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		// ACharacter turns this off on its own capsule, which is what makes a
+		// player who walks into another one slide along them. The step itself
+		// still has to fit inside MaxStepHeight, so this doesn't let anyone
+		// climb a player from the ground — a standing capsule is far too tall.
+		Capsule->CanCharacterStepUpOn = ECB_Yes;
+
+		// The floor test refuses any hit whose normal leans further from
+		// vertical than the walkable angle, and a capsule's dome only points
+		// straight up at the single point on top — so a landing arrives on a
+		// surface the mover has already decided isn't floor, and slides off.
+		// Relaxing the limit for this component widens the standable region to
+		// most of the dome; every other surface keeps the default angle.
+		Capsule->SetWalkableSlopeOverride(
+			FWalkableSlopeOverride(WalkableSlope_Increase, HeadStandSlopeAngle));
+	}
+
 	// Set up anim instance
 	PlayerAnimInstance = Cast<UPlayerCharacterAnimInstance>(GetMesh()->GetAnimInstance());
 

@@ -663,6 +663,19 @@ protected:
 
 	float ViewPitch = 0.0f;
 
+	//
+	// Standing on other players
+	//
+
+	// How far off vertical the capsule's dome still counts as floor, degrees.
+	// Measured from the top of the dome, so this is the half angle of the cap
+	// another player can stand on: at 70 the landing sticks anywhere inside
+	// sin(70) of the radius, which is most of the shoulders. Pushing it to 90
+	// would take in the near vertical band at the dome's edge and let players
+	// scramble up each other's sides.
+	UPROPERTY(EditDefaultsOnly, Category = "Collision")
+	float HeadStandSlopeAngle = 70.0f;
+
 	virtual void Landed(const FHitResult& Hit) override;
 
 	UPROPERTY()
