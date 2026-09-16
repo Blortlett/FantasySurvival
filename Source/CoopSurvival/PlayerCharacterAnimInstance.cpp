@@ -83,6 +83,9 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 
 	LocomotionSpace = IsValid(Stance) ? Stance->Locomotion : nullptr;
 	HoldPose = IsValid(Stance) ? Stance->HoldPose : nullptr;
+	AimOffsetSpace = IsValid(Stance) ? Stance->AimOffset : nullptr;
+
+	HasAimOffset = AimOffsetSpace != nullptr;
 
 	// UAnimMontage derives from UAnimSequenceBase, so the stance's pose field
 	// accepts one in the editor. The Sequence Evaluator this feeds calls

@@ -7,6 +7,7 @@
 #include "PlayerCharacterAnimInstance.generated.h"
 
 class APlayerCharacter;
+class UAimOffsetBlendSpace;
 class UAnimMontage;
 class UAnimSequenceBase;
 class UAnimStanceData;
@@ -109,6 +110,18 @@ protected:
 	// Near zero while the capsule yaws with the view, which it does today.
 	UPROPERTY(BlueprintReadOnly, Category = "Aim")
 	float AimYaw = 0.0f;
+
+	// The aim offset the current stance leans through, from UAnimStanceData.
+	// Bind the Aim Offset node's exposed Blend Space pin to this — the Yaw and
+	// Pitch pins stay wired to AimYaw and AimPitch, which is why every stance's
+	// aim offset has to share one pair of axes.
+	UPROPERTY(BlueprintReadOnly, Category = "Aim")
+	TObjectPtr<UAimOffsetBlendSpace> AimOffsetSpace;
+
+	// Blend weight for that offset. A stance naming none leaves this false and
+	// the rig holds whatever pose locomotion and the hold pose produced.
+	UPROPERTY(BlueprintReadOnly, Category = "Aim")
+	bool HasAimOffset = false;
 
 	//
 	// Equipment

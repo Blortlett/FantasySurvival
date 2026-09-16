@@ -78,14 +78,24 @@ public:
 	float HandIKAlpha = 0.0f;
 
 	//
-	// Not yet read by either anim graph
+	// Aim
 	//
 
-	// Where the aim offset comes from once the graph has one. AO_Rifle and
-	// AO_Pistol already ship with the mannequin set; the graph poses from
-	// AimPitch directly today and ignores this.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stance|Unwired")
+	// How the rig leans to follow the view up and down, applied over the pose
+	// Locomotion produced. AO_Rifle and AO_Pistol ship with the mannequin set.
+	//
+	// The anim graph wires the yaw and pitch pins once, so every stance's aim
+	// offset has to use the same axes over the same ranges — the same
+	// constraint Locomotion carries, for the same reason.
+	//
+	// Left empty, the rig does not lean at all: the body stays upright however
+	// far the view pitches, and so do the first person arms that copy it.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stance|Aim")
 	TObjectPtr<UAimOffsetBlendSpace> AimOffset;
+
+	//
+	// Not yet read by either anim graph
+	//
 
 	// The jump states are still hardcoded in both graphs. These are here so the
 	// stance owns them when those states are built out, rather than the item
