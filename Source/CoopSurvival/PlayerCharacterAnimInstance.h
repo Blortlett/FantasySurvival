@@ -111,10 +111,28 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Aim")
 	float AimYaw = 0.0f;
 
+	// The look angle that reaches the end of the aim offset's axis, in degrees.
+	// AO_Rifle and AO_Pistol are authored over -1 to 1 rather than in degrees,
+	// so the look angles are divided by this to land on that range. The default
+	// is ACoopPlayerCameraManager's pitch clamp, which puts the far end of the
+	// look range exactly on the offset's last pose.
+	UPROPERTY(EditDefaultsOnly, Category = "Aim")
+	float AimOffsetAxisRange = 89.0f;
+
+	// AimPitch and AimYaw mapped onto -1 to 1 by AimOffsetAxisRange, and clamped
+	// there. Wire the aim offset's pitch and yaw pins to these rather than to
+	// the raw degrees, which saturate a normalised axis within a degree of
+	// centre and pin the rig at full deflection.
+	UPROPERTY(BlueprintReadOnly, Category = "Aim")
+	float AimPitchNormalised = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Aim")
+	float AimYawNormalised = 0.0f;
+
 	// The aim offset the current stance leans through, from UAnimStanceData.
-	// Bind the Aim Offset node's exposed Blend Space pin to this — the Yaw and
-	// Pitch pins stay wired to AimYaw and AimPitch, which is why every stance's
-	// aim offset has to share one pair of axes.
+	// Bind the Aim Offset node's exposed Blend Space pin to this — the yaw and
+	// pitch pins stay wired to AimYawNormalised and AimPitchNormalised, which is
+	// why every stance's aim offset has to share one pair of axes.
 	UPROPERTY(BlueprintReadOnly, Category = "Aim")
 	TObjectPtr<UAimOffsetBlendSpace> AimOffsetSpace;
 

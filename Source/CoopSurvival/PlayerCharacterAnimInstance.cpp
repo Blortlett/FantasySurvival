@@ -63,6 +63,13 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 		(OwningCharacter->GetBaseAimRotation() - OwningCharacter->GetActorRotation()).GetNormalized();
 	AimYaw = AimDelta.Yaw;
 
+	// A zero range would divide the look angles by nothing, so the floor keeps
+	// the result finite and simply pins the offset at full deflection
+	const float AxisRange = FMath::Max(AimOffsetAxisRange, KINDA_SMALL_NUMBER);
+
+	AimPitchNormalised = FMath::Clamp(AimPitch / AxisRange, -1.0f, 1.0f);
+	AimYawNormalised = FMath::Clamp(AimYaw / AxisRange, -1.0f, 1.0f);
+
 	EquippedCategory = OwningCharacter->GetEquippedCategory();
 
 	const UAnimStanceData* Stance = ResolveStance(OwningCharacter->GetEquippedItem());
