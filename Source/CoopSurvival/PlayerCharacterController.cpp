@@ -12,6 +12,7 @@
 #include "PickupNotificationListWidget.h"
 #include "QuestPanelWidget.h"
 #include "Campfire.h"
+#include "RuneAltar.h"
 #include "InteractableContainer.h"
 #include "NetworkedGameInstance.h"
 #include "Blueprint/UserWidget.h"
@@ -615,6 +616,21 @@ void APlayerCharacterController::Server_SetCampfireLit_Implementation(ACampfire*
     if (!FireInventory->CanBeAccessedBy(GetPawn())) { return; }
 
     _Campfire->SetLit(_bNewLit);
+}
+
+void APlayerCharacterController::Server_SetRuneAltarInfusing_Implementation(ARuneAltar* _Altar, bool _bNewInfusing)
+{
+    if (!IsValid(_Altar)) { return; }
+
+    UContainerInventoryComponent* AltarInventory = _Altar->GetInventory();
+    if (!IsValid(AltarInventory)) { return; }
+
+    // The same question that decides whether we may drag items in or out of it:
+    // registered as a viewer, and still standing close enough. A client naming
+    // an altar on the far side of the map gets nothing.
+    if (!AltarInventory->CanBeAccessedBy(GetPawn())) { return; }
+
+    _Altar->SetInfusing(_bNewInfusing);
 }
 
 void APlayerCharacterController::Client_ShowPickupNotification_Implementation(UItemDefinition* _ItemDef, int32 _Quantity, int32 _NewTotal)

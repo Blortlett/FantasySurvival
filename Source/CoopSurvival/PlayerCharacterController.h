@@ -22,6 +22,7 @@ class UQuestPanelWidget;
 class UItemDefinition;
 class AInteractableContainer;
 class ACampfire;
+class ARuneAltar;
 class URadialMenuComponent;
 
 /**
@@ -371,6 +372,12 @@ public:
 	// on it would never reach the server.
 	UFUNCTION(Server, Reliable)
 	void Server_SetCampfireLit(ACampfire* _Campfire, bool _bNewLit);
+
+	// Asks the server to start or stop a rune altar. Routed through here for the
+	// same reason as the campfire: the client doesn't own the altar, so an RPC
+	// sent on it would never reach the server.
+	UFUNCTION(Server, Reliable)
+	void Server_SetRuneAltarInfusing(ARuneAltar* _Altar, bool _bNewInfusing);
 
 	// Sent to the dying player only. Everyone else keeps playing — one player
 	// going down is not the end of anybody else's session.

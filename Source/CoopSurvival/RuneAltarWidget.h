@@ -1,0 +1,71 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "InventoryWidget.h"
+
+#include "RuneAltarWidget.generated.h"
+
+class ARuneAltar;
+class UButton;
+class UPanelWidget;
+class UTextBlock;
+
+/**
+ * The altar's panel: raw rune on the left, infused rune on the right, and the
+ * button that sets it going.
+ *
+ * Nothing here changes any state. The button sends a request through the
+ * player's controller and the panel repaints when the altar's own replicated
+ * state comes back, the same way the slots repaint when the inventory does.
+ */
+UCLASS()
+class COOPSURVIVAL_API URuneAltarWidget : public UInventoryWidget
+{
+    GENERATED_BODY()
+
+public:
+    virtual void SetContainerActor(AActor* _Container) override;
+
+protected:
+    virtual void NativeOnInitialized() override;
+    virtual void NativeDestruct() override;
+
+    // Slot 0 goes in the first, everything after it in the second
+    UPROPERTY(meta = (BindWidget))
+    UPanelWidget* InputSlotBox;
+
+    UPROPERTY(meta = (BindWidget))
+    UPanelWidget* OutputSlotBox;
+
+    UPROPERTY(meta = (BindWidget))
+    UButton* StartInfusionButton;
+
+    UPROPERTY(meta = (BindWidgetOptional))
+    UTextBlock* StartInfusionLabel;
+
+    UPROPERTY(EditDefaultsOnly, Category = "Rune Altar")
+    FText StartText = NSLOCTEXT("RuneAltar", "Start", "START");
+
+    UPROPERTY(EditDefaultsOnly, Category = "Rune Altar")
+    FText StopText = NSLOCTEXT("RuneAltar", "Stop", "STOP");
+
+    virtual void BuildSlotGrid(int32 NumSlots) override;
+
+    // Repaints the slot and then the button, which greys out on an empty input
+    // slot or a full output one and so has to follow both
+    virtual void HandleSlotChanged(int32 SlotIndex) override;
+
+    UFUNCTION()
+    void HandleStartInfusionClicked();
+
+    UFUNCTION()
+    void HandleInfusingChanged(bool _bIsInfusing);
+
+    // Label and enabled state, both read off the altar and its slots
+    void RefreshInfusionControls();
+
+    // Weak — the altar can be destroyed while its panel is still on screen
+    TWeakObjectPtr<ARuneAltar> Altar;
+};
