@@ -18,6 +18,7 @@
 
 #include "CoopPlayerState.h"
 #include "CoopPlayerCameraManager.h"
+#include "RadialMenuComponent.h"
 
 APlayerCharacterController::APlayerCharacterController()
 {
@@ -25,6 +26,11 @@ APlayerCharacterController::APlayerCharacterController()
 	// the pitch clamp, including ones spawned by a game mode that forgot to
 	// name a camera manager.
 	PlayerCameraManagerClass = ACoopPlayerCameraManager::StaticClass();
+
+	// On the controller rather than the pawn: the ring is a piece of this
+	// player's screen, and it has to survive a respawn swapping the pawn out
+	// from under it.
+	RadialMenu = CreateDefaultSubobject<URadialMenuComponent>(TEXT("RadialMenu"));
 }
 
 void APlayerCharacterController::BeginPlay()
@@ -48,6 +54,11 @@ void APlayerCharacterController::BeginPlay()
     }
 
     ConsoleCommand(TEXT("ToggleSpeaking 1"));
+
+    if (IsValid(RadialMenu))
+    {
+        RadialMenu->OnOptionChosen.AddUniqueDynamic(this, &APlayerCharacterController::HandleRadialOptionChosen);
+    }
 
     //
     // Sets input mode and locks mouse to screen
@@ -243,6 +254,11 @@ void APlayerCharacterController::SetupInputComponent()
         // Rotate building
         EnhancedInputComponent->BindAction(RotateBuildingAction, ETriggerEvent::Triggered, this, &APlayerCharacterController::RotateBuilding);
 
+        // Radial menu. Both ends of the press — the ring is held open, and the
+        // release is what chooses.
+        EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Started, this, &APlayerCharacterController::RadialMenuStarted);
+        EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Completed, this, &APlayerCharacterController::RadialMenuCompleted);
+
         // Hotbar number keys. The slot index rides along as a payload argument,
         // so the six actions can all land on the same handler.
         for (int32 SlotIndex = 0; SlotIndex < HotbarSlotActions.Num(); ++SlotIndex)
@@ -278,6 +294,10 @@ void APlayerCharacterController::Move(const FInputActionValue& _Value)
 void APlayerCharacterController::Look(const FInputActionValue& _Value)
 {
     const FVector2D AxisValue = _Value.Get<FVector2D>();
+
+    // While the ring is up this movement steers the pointer round it and the
+    // camera stays where the player left it
+    if (IsValid(RadialMenu) && RadialMenu->ConsumeLookInput(AxisValue)) { return; }
 
     // No frame time in here. Mouse input arrives as a distance already — how far
     // the mouse moved since the last frame — so scaling it by delta time would
@@ -733,6 +753,42 @@ void APlayerCharacterController::RotateBuilding(const FInputActionValue& _Value)
         // Value converts to bool
         PlayerCharacter->GetPlacementComponent()->RotateGhost(Value > 0);
     }
+}
+
+void APlayerCharacterController::RadialMenuStarted(const FInputActionValue& _Value)
+{
+    if (!IsValid(RadialMenu)) { return; }
+
+    // A panel owning the mouse means the player is not looking at the world,
+    // and the ring is steered by the look axis
+    if (IsAnyPanelOpen()) { return; }
+
+    TArray<FRadialMenuOption> MenuOptions;
+    GatherRadialMenuOptions(MenuOptions);
+
+    // Refused when the array came back empty, which leaves the release below
+    // with nothing to close
+    RadialMenu->OpenMenu(MenuOptions);
+}
+
+void APlayerCharacterController::RadialMenuCompleted(const FInputActionValue& _Value)
+{
+    if (!IsValid(RadialMenu)) { return; }
+
+    // Commits whatever the pointer is over. In the dead zone that is nothing,
+    // so a tap of the key just puts the ring away.
+    RadialMenu->CloseMenu(true);
+}
+
+void APlayerCharacterController::GatherRadialMenuOptions_Implementation(TArray<FRadialMenuOption>& _OutOptions)
+{
+    // Nothing here. Override in the controller Blueprint, or in a subclass, and
+    // fill the array with whatever the ring is listing.
+}
+
+void APlayerCharacterController::HandleRadialOptionChosen(int32 _OptionIndex, const FRadialMenuOption& _Option)
+{
+    OnRadialOptionChosen(_OptionIndex, _Option);
 }
 
 void APlayerCharacterController::Tick(float DeltaTime)

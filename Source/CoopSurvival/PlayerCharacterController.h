@@ -10,6 +10,8 @@
 #include "EnhancedInputSubsystems.h"
 #include "Blueprint/UserWidget.h"
 
+#include "RadialMenuTypes.h"
+
 #include "PlayerCharacterController.generated.h"
 
 class UInventoryWidget;
@@ -20,6 +22,7 @@ class UQuestPanelWidget;
 class UItemDefinition;
 class AInteractableContainer;
 class ACampfire;
+class URadialMenuComponent;
 
 /**
  * Which full-screen panel currently owns the mouse.
@@ -108,6 +111,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> RotateBuildingAction;
 
+	// Held rather than tapped. The ring comes up on the press and the choice
+	// is made on the release.
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> RadialMenuAction;
+
 	//
 	// Input event functions
 	//
@@ -159,6 +167,18 @@ protected:
 
 	// For pause menu
 	void RotateBuilding(const FInputActionValue& _Value);
+
+	// Gathers the options and raises the ring
+	void RadialMenuStarted(const FInputActionValue& _Value);
+
+	// Chooses whatever the pointer is over. Released in the middle, nothing is
+	// chosen.
+	void RadialMenuCompleted(const FInputActionValue& _Value);
+
+	// Bound to the component's delegate, so that the Blueprint event fires
+	// without every controller Blueprint having to bind for itself
+	UFUNCTION()
+	void HandleRadialOptionChosen(int32 _OptionIndex, const FRadialMenuOption& _Option);
 
 
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
@@ -364,4 +384,30 @@ public:
 	// win screen and nothing has to be sent for it.
 	UFUNCTION(BlueprintCallable, Category = "UI")
 	void ShowWinScreen();
+
+	//
+	// Radial menu
+	//
+
+	// Fills the ring when the radial key goes down. Empty here — the menu has
+	// no idea what it is listing, so override this in the controller Blueprint
+	// or a subclass and hand it what the player is picking between. No options
+	// means no menu.
+	UFUNCTION(BlueprintNativeEvent, Category = "Radial Menu")
+	void GatherRadialMenuOptions(TArray<FRadialMenuOption>& _OutOptions);
+
+	// The radial key was released over a live option. Nothing fires for a
+	// release inside the dead zone.
+	UFUNCTION(BlueprintImplementableEvent, Category = "Radial Menu")
+	void OnRadialOptionChosen(int32 _OptionIndex, const FRadialMenuOption& _Option);
+
+	UFUNCTION(BlueprintPure, Category = "Radial Menu")
+	URadialMenuComponent* GetRadialMenu() const { return RadialMenu; }
+
+protected:
+	// Owns the ring widget and the virtual pointer
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Radial Menu")
+	TObjectPtr<URadialMenuComponent> RadialMenu;
+
+public:
 };
