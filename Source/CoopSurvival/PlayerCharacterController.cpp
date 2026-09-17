@@ -31,6 +31,17 @@ void APlayerCharacterController::BeginPlay()
 {
     Super::BeginPlay();
 
+    // Everything below belongs to one player's own screen and input. A listen
+    // server owns a controller for every remote client as well as its own, and
+    // those run BeginPlay here too — with no local player to read input from and
+    // no viewport of their own to put a widget in. CreateWidget says so out
+    // loud, logging "Only Local Player Controllers can be assigned to widgets"
+    // into the PIE message log, which is what surfaces when the session ends.
+    if (!IsLocalController())
+    {
+        return;
+    }
+
     if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
     {
         Subsystem->AddMappingContext(MappingContext, 0);
@@ -77,7 +88,7 @@ void APlayerCharacterController::BeginPlay()
     // up on the frame something killed the player, which is the worst possible
     // time to be constructing a widget.
 
-    if (IsLocalController() && IsValid(DeathScreenWidgetClass))
+    if (IsValid(DeathScreenWidgetClass))
     {
         DeathScreenWidget = CreateWidget<UUserWidget>(this, DeathScreenWidgetClass);
 
@@ -88,7 +99,7 @@ void APlayerCharacterController::BeginPlay()
         }
     }
 
-    if (IsLocalController() && IsValid(WinScreenWidgetClass))
+    if (IsValid(WinScreenWidgetClass))
     {
         WinScreenWidget = CreateWidget<UUserWidget>(this, WinScreenWidgetClass);
 
@@ -100,7 +111,7 @@ void APlayerCharacterController::BeginPlay()
     }
 
     // Only create inventory widget for local player & Validity check
-    if (IsLocalController() && IsValid(InventoryWidgetClass))
+    if (IsValid(InventoryWidgetClass))
     {
         PlayerInventoryWidget = CreateWidget<UInventoryWidget>(this, InventoryWidgetClass);
         if (IsValid(PlayerInventoryWidget))
@@ -115,7 +126,7 @@ void APlayerCharacterController::BeginPlay()
 
     // The hotbar stays up permanently, under the inventory so dragging an item
     // out of the backpack passes over the hotbar's slots rather than behind them
-    if (IsLocalController() && IsValid(HotbarWidgetClass))
+    if (IsValid(HotbarWidgetClass))
     {
         PlayerHotbarWidget = CreateWidget<UHotbarWidget>(this, HotbarWidgetClass);
         if (IsValid(PlayerHotbarWidget))
@@ -127,7 +138,7 @@ void APlayerCharacterController::BeginPlay()
     // Above the hotbar so a notification is never drawn behind a slot, below the
     // inventory so an open backpack covers the corner rather than the other way
     // round
-    if (IsLocalController() && IsValid(PickupNotificationWidgetClass))
+    if (IsValid(PickupNotificationWidgetClass))
     {
         PickupNotificationWidget = CreateWidget<UPickupNotificationListWidget>(this, PickupNotificationWidgetClass);
         if (IsValid(PickupNotificationWidget))
@@ -138,7 +149,7 @@ void APlayerCharacterController::BeginPlay()
 
     // Level with the pickup notifications it shares the bottom-right corner
     // with, and below the inventory for the same reason they are
-    if (IsLocalController() && IsValid(ColdIndicatorWidgetClass))
+    if (IsValid(ColdIndicatorWidgetClass))
     {
         ColdIndicatorWidget = CreateWidget<UColdIndicatorWidget>(this, ColdIndicatorWidgetClass);
         if (IsValid(ColdIndicatorWidget))
@@ -149,7 +160,7 @@ void APlayerCharacterController::BeginPlay()
 
     // Alongside the hotbar and below the inventory, so an open backpack covers
     // the quest panel rather than the panel sitting over the slots
-    if (IsLocalController() && IsValid(QuestPanelWidgetClass))
+    if (IsValid(QuestPanelWidgetClass))
     {
         QuestPanelWidget = CreateWidget<UQuestPanelWidget>(this, QuestPanelWidgetClass);
         if (IsValid(QuestPanelWidget))
@@ -162,7 +173,7 @@ void APlayerCharacterController::BeginPlay()
     // of the screen, and a panel that opens over it should cover it. Built here
     // rather than on the frame the player first looks at a chest, so the first
     // prompt of the session doesn't cost a widget construction.
-    if (IsLocalController() && IsValid(InteractablePromptWidgetClass))
+    if (IsValid(InteractablePromptWidgetClass))
     {
         InteractablePromptWidget = CreateWidget<UUserWidget>(this, InteractablePromptWidgetClass);
         if (IsValid(InteractablePromptWidget))

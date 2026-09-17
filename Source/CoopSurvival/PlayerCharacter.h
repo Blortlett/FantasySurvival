@@ -81,8 +81,12 @@ class COOPSURVIVAL_API APlayerCharacter : public ACharacter
 	GENERATED_BODY()
 
 public:
-	// Sets default values for this character's properties
-	APlayerCharacter();
+	// Sets default values for this character's properties.
+	//
+	// Takes the initializer because ACharacter builds its movement component in
+	// its own constructor, and swapping in a subclass of it means saying which
+	// class that named default subobject is before the base constructor runs.
+	APlayerCharacter(const FObjectInitializer& ObjectInitializer);
 
 protected:
 	// Called when the game starts or when spawned
@@ -287,8 +291,10 @@ protected:
 	//
 	// Sprint
 	//
-
-	bool IsSprinting = false;
+	// Both speeds are authored here and handed to the movement component in
+	// BeginPlay, which is the thing GetMaxSpeed reads on every machine. Nothing
+	// stores "the current speed" — sprint is a flag on the move, and the speed
+	// follows from it wherever that move is simulated.
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sprint")
 	float SprintSpeed = 600.0f;
@@ -626,7 +632,7 @@ public:
 	void StartAiming();
 	void StopAiming();
 
-	bool GetIsSprinting() const { return IsSprinting; }
+	bool GetIsSprinting() const;
 
 	//
 	// Getters — read by UPlayerCharacterAnimInstance every frame

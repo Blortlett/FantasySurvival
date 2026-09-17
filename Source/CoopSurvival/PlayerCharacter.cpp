@@ -16,6 +16,7 @@
 #include "WandItemData.h"
 #include "WeaponTypeData.h"
 #include "NiagaraSystem.h"
+#include "CoopCharacterMovementComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -25,7 +26,9 @@
 #include "Net/UnrealNetwork.h"
 
 // Sets default values
-APlayerCharacter::APlayerCharacter()
+APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UCoopCharacterMovementComponent>(
+		ACharacter::CharacterMovementComponentName))
 {
  	// Set this character to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = true;
@@ -189,6 +192,17 @@ void APlayerCharacter::BeginPlay()
 		// most of the dome; every other surface keeps the default angle.
 		Capsule->SetWalkableSlopeOverride(
 			FWalkableSlopeOverride(WalkableSlope_Increase, HeadStandSlopeAngle));
+	}
+
+	// Both speeds live on the movement component, because GetMaxSpeed is what the
+	// simulation asks and it runs on the server and on the owning client alike.
+	// Applied here rather than in the constructor for the same reason as the
+	// capsule above: a Blueprint's own WalkSpeed and SprintSpeed are in place by
+	// now, and the constructor would only ever see the C++ defaults.
+	if (UCoopCharacterMovementComponent* Movement = Cast<UCoopCharacterMovementComponent>(GetCharacterMovement()))
+	{
+		Movement->MaxWalkSpeed = WalkSpeed;
+		Movement->MaxSprintSpeed = SprintSpeed;
 	}
 
 	// Set up anim instance
@@ -627,14 +641,43 @@ void APlayerCharacter::Server_RequestRespawn_Implementation()
 
 void APlayerCharacter::StartSprinting()
 {
-	IsSprinting = true;
-	GetCharacterMovement()->MaxWalkSpeed = SprintSpeed;
+	// Raises an intent, not a speed. The flag is packed into every move this
+	// client sends from here on, so the server applies it to the same moves the
+	// client already applied it to and the two positions agree.
+	if (UCoopCharacterMovementComponent* Movement = Cast<UCoopCharacterMovementComponent>(GetCharacterMovement()))
+	{
+		Movement->SetWantsToSprint(true);
+	}
 }
 
 void APlayerCharacter::StopSprinting()
 {
-	IsSprinting = false;
-	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+	if (UCoopCharacterMovementComponent* Movement = Cast<UCoopCharacterMovementComponent>(GetCharacterMovement()))
+	{
+		Movement->SetWantsToSprint(false);
+	}
+}
+
+bool APlayerCharacter::GetIsSprinting() const
+{
+	const UCoopCharacterMovementComponent* Movement = Cast<UCoopCharacterMovementComponent>(GetCharacterMovement());
+	if (Movement == nullptr)
+	{
+		return false;
+	}
+
+	// The flag only means anything where the move it belongs to is simulated: the
+	// owning client, which sets it, and the server, which unpacks it. A simulated
+	// proxy is handed positions instead of moves, so the pace it is drawn at is
+	// read back out of the velocity those positions imply — the midpoint between
+	// the two speeds is the only threshold that can't be reached by the other.
+	if (GetLocalRole() == ROLE_SimulatedProxy)
+	{
+		const FVector GroundVelocity(GetVelocity().X, GetVelocity().Y, 0.0f);
+		return GroundVelocity.Size() > (WalkSpeed + SprintSpeed) * 0.5f;
+	}
+
+	return Movement->GetWantsToSprint();
 }
 
 void APlayerCharacter::MulticastPlayMontage_Implementation(UAnimMontage* _Montage)
