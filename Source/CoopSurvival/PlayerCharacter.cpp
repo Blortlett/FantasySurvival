@@ -1693,6 +1693,24 @@ void APlayerCharacter::DrawADSDebug() const
 				CameraComponent->GetRelativeRotation().Pitch));
 	}
 
+	// The same camera expressed in the body mesh's space, which is the space the
+	// warp rig's controls are authored in. Both components hang off the capsule
+	// at fixed offsets, so this location is the same on every frame and in every
+	// pose — it is the one place Ctrl_CameraLock belongs. Copy it across.
+	//
+	// The rotation moves with the look and is printed only to confirm the pitch
+	// reaching the rig matches the pitch on the CAM line above.
+	if (IsValid(CameraComponent) && IsValid(GetMesh()))
+	{
+		const FTransform CameraInMeshSpace = CameraComponent->GetComponentTransform()
+			.GetRelativeTransform(GetMesh()->GetComponentTransform());
+
+		GEngine->AddOnScreenDebugMessage(KeyBase + 11, Duration, FColor::Yellow,
+			FString::Printf(TEXT("  WARP  camera in mesh space  loc %s   (pitch %.1f)"),
+				*CameraInMeshSpace.GetLocation().ToCompactString(),
+				CameraInMeshSpace.Rotator().Pitch));
+	}
+
 	const UWeaponTypeData* Weapon = GetEquippedWeapon();
 
 	// Where the arms actually ended up. The pose owns this now, so it moving
