@@ -111,8 +111,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> RotateBuildingAction;
 
-	// Held rather than tapped. The ring comes up on the press and the choice
-	// is made on the release.
+	// Optional second key for the ring, for a menu that is not the building
+	// plan's. The plan's own ring rides on AimAction instead — see AimStarted.
+	// Left unset, nothing is bound.
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> RadialMenuAction;
 
@@ -132,6 +133,10 @@ protected:
 	// Aim down sights. Held, not toggled, so it needs both ends of the press.
 	void AimStarted(const FInputActionValue& _Value);
 	void AimCompleted(const FInputActionValue& _Value);
+
+	// Whether the aim press currently down opened the ring instead of the
+	// sights. The release has to go back to whichever one took the press.
+	bool bAimOpenedRadialMenu = false;
 
 	// Sprint started
 	void SprintStarted(const FInputActionValue& _Value);
@@ -179,6 +184,11 @@ protected:
 	// without every controller Blueprint having to bind for itself
 	UFUNCTION()
 	void HandleRadialOptionChosen(int32 _OptionIndex, const FRadialMenuOption& _Option);
+
+	// Gathers the options and raises the ring. False when there was nothing to
+	// list, or a panel already owns the mouse — in which case the press that
+	// asked for it is still free to mean something else.
+	bool OpenRadialMenu();
 
 
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
@@ -389,10 +399,10 @@ public:
 	// Radial menu
 	//
 
-	// Fills the ring when the radial key goes down. Empty here — the menu has
-	// no idea what it is listing, so override this in the controller Blueprint
-	// or a subclass and hand it what the player is picking between. No options
-	// means no menu.
+	// Fills the ring when the radial key goes down. Lists the held building
+	// plan's pieces, and nothing at all for a player holding anything else —
+	// an empty array is what keeps the ring down. Override in the controller
+	// Blueprint to list something other than pieces.
 	UFUNCTION(BlueprintNativeEvent, Category = "Radial Menu")
 	void GatherRadialMenuOptions(TArray<FRadialMenuOption>& _OutOptions);
 

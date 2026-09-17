@@ -19,6 +19,8 @@
 #include "CoopPlayerState.h"
 #include "CoopPlayerCameraManager.h"
 #include "RadialMenuComponent.h"
+#include "BuildingPlanItemData.h"
+#include "BuildingPieceAsset.h"
 
 APlayerCharacterController::APlayerCharacterController()
 {
@@ -254,10 +256,13 @@ void APlayerCharacterController::SetupInputComponent()
         // Rotate building
         EnhancedInputComponent->BindAction(RotateBuildingAction, ETriggerEvent::Triggered, this, &APlayerCharacterController::RotateBuilding);
 
-        // Radial menu. Both ends of the press — the ring is held open, and the
-        // release is what chooses.
-        EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Started, this, &APlayerCharacterController::RadialMenuStarted);
-        EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Completed, this, &APlayerCharacterController::RadialMenuCompleted);
+        // The building plan's ring rides on AimAction. This one is spare, for a
+        // menu that is not the plan's, and stays unbound unless it is assigned.
+        if (IsValid(RadialMenuAction))
+        {
+            EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Started, this, &APlayerCharacterController::RadialMenuStarted);
+            EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Completed, this, &APlayerCharacterController::RadialMenuCompleted);
+        }
 
         // Hotbar number keys. The slot index rides along as a payload argument,
         // so the six actions can all land on the same handler.
@@ -333,6 +338,13 @@ void APlayerCharacterController::Click(const FInputActionValue& _Value)
 }
 void APlayerCharacterController::AimStarted(const FInputActionValue & _Value)
 {
+    // Right click is the piece ring while a building plan is in hand and the
+    // sights the rest of the time. What is held decides, and the two can never
+    // both want the press: StartAiming refuses anything that is not a weapon,
+    // and the ring gathers nothing unless a plan is out.
+    bAimOpenedRadialMenu = OpenRadialMenu();
+    if (bAimOpenedRadialMenu) { return; }
+
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (IsValid(PlayerCharacter))
     {
@@ -342,6 +354,20 @@ void APlayerCharacterController::AimStarted(const FInputActionValue & _Value)
 
 void APlayerCharacterController::AimCompleted(const FInputActionValue & _Value)
 {
+    // This press never reached StartAiming, so the release must not reach
+    // StopAiming either — it belongs to the ring that the press opened
+    if (bAimOpenedRadialMenu)
+    {
+        bAimOpenedRadialMenu = false;
+
+        if (IsValid(RadialMenu))
+        {
+            RadialMenu->CloseMenu(true);
+        }
+
+        return;
+    }
+
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (IsValid(PlayerCharacter))
     {
@@ -659,6 +685,14 @@ void APlayerCharacterController::ReturnToMainMenu()
 
 void APlayerCharacterController::SetUIInputEnabled(bool _Enabled)
 {
+    // A panel taking the mouse puts the ring away rather than leaving it up
+    // behind the cursor still eating the look axis. Cancelled and not
+    // committed — the player reached for a menu, not for a piece.
+    if (_Enabled && IsValid(RadialMenu))
+    {
+        RadialMenu->CloseMenu(false);
+    }
+
     bShowMouseCursor = _Enabled;
 
     if (_Enabled)
@@ -755,20 +789,27 @@ void APlayerCharacterController::RotateBuilding(const FInputActionValue& _Value)
     }
 }
 
-void APlayerCharacterController::RadialMenuStarted(const FInputActionValue& _Value)
+bool APlayerCharacterController::OpenRadialMenu()
 {
-    if (!IsValid(RadialMenu)) { return; }
+    if (!IsValid(RadialMenu)) { return false; }
 
     // A panel owning the mouse means the player is not looking at the world,
     // and the ring is steered by the look axis
-    if (IsAnyPanelOpen()) { return; }
+    if (IsAnyPanelOpen()) { return false; }
 
     TArray<FRadialMenuOption> MenuOptions;
     GatherRadialMenuOptions(MenuOptions);
 
-    // Refused when the array came back empty, which leaves the release below
-    // with nothing to close
     RadialMenu->OpenMenu(MenuOptions);
+
+    // Asked of the menu rather than taken from OpenMenu, so that a ring already
+    // up counts as open and the press that found it that way is still swallowed
+    return RadialMenu->IsOpen();
+}
+
+void APlayerCharacterController::RadialMenuStarted(const FInputActionValue& _Value)
+{
+    OpenRadialMenu();
 }
 
 void APlayerCharacterController::RadialMenuCompleted(const FInputActionValue& _Value)
@@ -782,12 +823,57 @@ void APlayerCharacterController::RadialMenuCompleted(const FInputActionValue& _V
 
 void APlayerCharacterController::GatherRadialMenuOptions_Implementation(TArray<FRadialMenuOption>& _OutOptions)
 {
-    // Nothing here. Override in the controller Blueprint, or in a subclass, and
-    // fill the array with whatever the ring is listing.
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent();
+    if (!IsValid(Placement)) { return; }
+
+    // Holding a plan is what placement mode is, so a player holding anything
+    // else gathers nothing and the ring never comes up
+    UBuildingPlanItemData* Plan = Placement->GetActivePlan();
+    if (Plan == nullptr) { return; }
+
+    _OutOptions.Reserve(Plan->Pieces.Num());
+
+    for (UBuildingPieceAsset* Piece : Plan->Pieces)
+    {
+        if (!IsValid(Piece)) { continue; }
+
+        FRadialMenuOption& Option = _OutOptions.AddDefaulted_GetRef();
+
+        Option.Id = Piece->GetFName();
+
+        // The asset's own name stands in for a piece nobody has authored a
+        // display name for, so an unfinished data asset still reads as something
+        Option.Label = Piece->DisplayName.IsEmpty()
+            ? FText::FromName(Piece->GetFName())
+            : Piece->DisplayName;
+
+        // Pulled in rather than left soft — the ring is about to draw it, and a
+        // plan's piece list is a handful of icons
+        Option.Icon = Piece->Icon.LoadSynchronous();
+
+        Option.Payload = Piece;
+    }
 }
 
 void APlayerCharacterController::HandleRadialOptionChosen(int32 _OptionIndex, const FRadialMenuOption& _Option)
 {
+    // Only a building piece is acted on here. The index is not used to find it —
+    // a Blueprint that overrides the gather puts its own things in the ring, and
+    // those are for the event below to deal with.
+    if (UBuildingPieceAsset* Piece = Cast<UBuildingPieceAsset>(_Option.Payload.Get()))
+    {
+        if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()))
+        {
+            if (UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent())
+            {
+                Placement->SelectPiece(Piece);
+            }
+        }
+    }
+
     OnRadialOptionChosen(_OptionIndex, _Option);
 }
 

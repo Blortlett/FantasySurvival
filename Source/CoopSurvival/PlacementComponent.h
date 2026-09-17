@@ -83,6 +83,22 @@ public:
 	// Walks the held plan's piece list. Wraps both ways.
 	void CyclePiece(int32 _Delta);
 
+	// Picks a piece outright rather than stepping to it. Moves the cycle key's
+	// position with it, so cycling after a pick carries on from what was
+	// picked rather than from wherever the key had got to. False for a piece
+	// the held plan does not list.
+	bool SelectPiece(UBuildingPieceAsset* _Asset);
+
+	// As above, by position in the held plan's piece list
+	bool SelectPieceByIndex(int32 _Index);
+
+	// The plan in the player's hands, or null when they are holding anything
+	// else
+	UBuildingPlanItemData* GetActivePlan() const { return ActivePlan; }
+
+	// Where the selected piece sits in that plan's list
+	int32 GetSelectedPieceIndex() const { return SelectedPieceIndex; }
+
 	// Traces for a piece in front of the player and asks the server to move it
 	// one rung up its tier chain. The hammer's whole behaviour.
 	bool UpgradeTarget(float _Reach);

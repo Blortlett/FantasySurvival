@@ -84,11 +84,13 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Radial Menu", meta = (ClampMin = "0.01"))
 	float PointerSensitivity = 1.f;
 
-	// For a look axis that is negated on its way in, which the mapping context
-	// usually does for mouse Y. Flip this if pushing the mouse forward drives
-	// the pointer down instead of up.
+	// Screen Y grows downwards while a look axis usually grows upwards, so the
+	// two disagree and one of them has to be flipped. True suits this project,
+	// whose look Y is positive when the mouse moves forward — see
+	// APlayerCharacterController::Look. Untick it for a mapping context that
+	// negates the mouse Y on its way in.
 	UPROPERTY(EditDefaultsOnly, Category = "Radial Menu")
-	bool bInvertPointerY = false;
+	bool bInvertPointerY = true;
 
 	// Built on the first open and kept for the rest of the session — the ring
 	// goes up and down often enough that rebuilding it each time is waste

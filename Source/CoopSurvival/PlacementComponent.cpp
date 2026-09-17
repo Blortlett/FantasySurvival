@@ -94,6 +94,27 @@ void UPlacementComponent::CyclePiece(int32 _Delta)
 	SetSelectedAsset(ActivePlan->Pieces[SelectedPieceIndex]);
 }
 
+bool UPlacementComponent::SelectPiece(UBuildingPieceAsset* _Asset)
+{
+	if (ActivePlan == nullptr) { return false; }
+
+	// Found by identity rather than trusted from the caller, so a piece that is
+	// not in the held plan selects nothing instead of desyncing the index
+	return SelectPieceByIndex(ActivePlan->Pieces.IndexOfByKey(_Asset));
+}
+
+bool UPlacementComponent::SelectPieceByIndex(int32 _Index)
+{
+	if (ActivePlan == nullptr) { return false; }
+
+	if (!ActivePlan->Pieces.IsValidIndex(_Index)) { return false; }
+
+	SelectedPieceIndex = _Index;
+	SetSelectedAsset(ActivePlan->Pieces[_Index]);
+
+	return true;
+}
+
 void UPlacementComponent::EndPlay(const EEndPlayReason::Type _Reason)
 {
 	DestroyGhost();
