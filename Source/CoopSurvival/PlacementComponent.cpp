@@ -94,6 +94,53 @@ void UPlacementComponent::CyclePiece(int32 _Delta)
 	SetSelectedAsset(ActivePlan->Pieces[SelectedPieceIndex]);
 }
 
+//
+// Menu
+//
+
+void UPlacementComponent::GetBuildMenu(TArray<FBuildMenuCategory>& _OutCategories) const
+{
+	_OutCategories.Reset();
+	if (ActivePlan == nullptr) { return; }
+
+	// Rings first, in the order the plan lists them, so an empty category still
+	// holds its place rather than the rings reshuffling as pieces are unlocked
+	for (const FBuildPlanCategory& Authored : ActivePlan->Categories)
+	{
+		FBuildMenuCategory& Ring = _OutCategories.AddDefaulted_GetRef();
+		Ring.Category = Authored.Category;
+		Ring.DisplayName = Authored.DisplayName;
+		Ring.Icon = Authored.Icon;
+	}
+
+	for (const TObjectPtr<UBuildingPieceAsset>& Piece : ActivePlan->Pieces)
+	{
+		if (Piece == nullptr) { continue; }
+
+		int32 RingIndex = _OutCategories.IndexOfByPredicate(
+			[&Piece](const FBuildMenuCategory& _Ring) { return _Ring.Category == Piece->Category; });
+
+		if (RingIndex == INDEX_NONE)
+		{
+			// Untagged or unlisted pieces are visible rather than dropped, so a
+			// kit half-way through being authored is obviously half-way through
+			// rather than quietly short a piece. Searching the rings built so
+			// far rather than only the last one keeps two unlisted pieces of the
+			// same category together, and copes with a plan that lists no
+			// categories at all.
+			UE_LOG(LogTemp, Warning,
+				TEXT("UPlacementComponent: building piece %s has category %s, which the held plan does not list. ")
+				TEXT("Showing it in a trailing ring."),
+				*Piece->GetName(), *Piece->Category.ToString());
+
+			RingIndex = _OutCategories.AddDefaulted();
+			_OutCategories[RingIndex].Category = Piece->Category;
+		}
+
+		_OutCategories[RingIndex].Pieces.Add(Piece);
+	}
+}
+
 bool UPlacementComponent::SelectPiece(UBuildingPieceAsset* _Asset)
 {
 	if (ActivePlan == nullptr) { return false; }
@@ -115,11 +162,28 @@ bool UPlacementComponent::SelectPieceByIndex(int32 _Index)
 	return true;
 }
 
-void UPlacementComponent::EndPlay(const EEndPlayReason::Type _Reason)
+bool UPlacementComponent::CanAfford(const UBuildingPieceAsset* _Piece) const
 {
-	DestroyGhost();
-	Super::EndPlay(_Reason);
+	if (_Piece == nullptr) { return false; }
+
+	const FBuildingTier* Tier = _Piece->GetTier(0);
+	if (Tier == nullptr) { return false; }
+
+	const UInventoryComponent* Inventory = GetOwnerInventory();
+	if (Inventory == nullptr) { return false; }
+
+	for (const FBuildingCost& Line : Tier->Cost)
+	{
+		if (Line.Item == nullptr) { continue; }
+		if (Inventory->GetItemCount(Line.Item) < Line.Count) { return false; }
+	}
+
+	return true;
 }
+
+//
+// Owner accessors
+//
 
 UInventoryComponent* UPlacementComponent::GetOwnerInventory() const
 {
@@ -205,6 +269,12 @@ void UPlacementComponent::RotateGhost(bool _bClockwise)
 	RootYawStep += _bClockwise ? 1 : -1;
 }
 
+void UPlacementComponent::EndPlay(const EEndPlayReason::Type _Reason)
+{
+	DestroyGhost();
+	Super::EndPlay(_Reason);
+}
+
 void UPlacementComponent::TickComponent(float _DeltaTime, ELevelTick _TickType,
                                         FActorComponentTickFunction* _ThisTickFunction)
 {
@@ -246,19 +316,27 @@ void UPlacementComponent::GatherNearbyPieces(const FVector& _Point, TArray<ABuil
 	}
 }
 
-bool UPlacementComponent::IsPointOccupiedLocally(const FVector& _Point, const TArray<ABuildingPiece*>& _Nearby) const
+bool UPlacementComponent::IsSocketTakenLocally(const FVector& _SocketLocation, const FGameplayTag& _SocketType,
+                                               const TArray<ABuildingPiece*>& _Nearby) const
 {
 	const float Tolerance = UBuildingSettings::Get().SocketMergeTolerance;
 
 	for (const ABuildingPiece* Piece : _Nearby)
 	{
 		const UBuildingPieceAsset* Asset = Piece->GetAsset();
-		if (Asset == nullptr || Asset->IsRooted()) { continue; }
+		if (Asset == nullptr) { continue; }
 
-		const FVector MountLocation =
-			(Asset->Mount.LocalTransform * Piece->GetActorTransform()).GetLocation();
+		// A free-placed piece hangs off nothing and so claims nothing
+		const FBuildMount* Mount = Asset->GetMount(Piece->GetMountIndex());
+		if (Mount == nullptr) { continue; }
 
-		if (FVector::DistSquared(MountLocation, _Point) <= Tolerance * Tolerance)
+		// Sitting at the same spot is not enough. A wall standing on a
+		// foundation's edge takes the wall socket; the join socket beside it is
+		// still free for the next foundation.
+		if (!Mount->AcceptedSockets.HasTag(_SocketType)) { continue; }
+
+		const FVector MountLocation = (Mount->LocalTransform * Piece->GetActorTransform()).GetLocation();
+		if (FVector::DistSquared(MountLocation, _SocketLocation) <= Tolerance * Tolerance)
 		{
 			return true;
 		}
@@ -272,6 +350,8 @@ bool UPlacementComponent::SolveSnapped(const FVector& _TracePoint, const TArray<
 {
 	float BestDistanceSq = TNumericLimits<float>::Max();
 
+	const int32 NumMounts = SelectedAsset->GetNumMounts();
+
 	for (ABuildingPiece* Piece : _Nearby)
 	{
 		const UBuildingPieceAsset* Asset = Piece->GetAsset();
@@ -282,28 +362,34 @@ bool UPlacementComponent::SolveSnapped(const FVector& _TracePoint, const TArray<
 		for (int32 SocketIndex = 0; SocketIndex < Asset->Sockets.Num(); ++SocketIndex)
 		{
 			const FBuildSocket& Socket = Asset->Sockets[SocketIndex];
-
-			// The mount decides what it will attach to, so a wall never
-			// considers a socket meant for a floor
-			if (!SelectedAsset->AcceptsSocket(Socket.SocketType)) { continue; }
-
 			const FTransform SocketWorld = Socket.LocalTransform * PieceTransform;
 			const FVector SocketLocation = SocketWorld.GetLocation();
 
-			const float DistanceSq = FVector::DistSquared(SocketLocation, _TracePoint);
-			if (DistanceSq >= BestDistanceSq) { continue; }
+			if (IsSocketTakenLocally(SocketLocation, Socket.SocketType, _Nearby)) { continue; }
 
-			// The piece's mount is about to land exactly here, so this is the
-			// point that has to be free
-			if (IsPointOccupiedLocally(SocketLocation, _Nearby)) { continue; }
+			for (int32 MountIndex = 0; MountIndex < NumMounts; ++MountIndex)
+			{
+				if (!SelectedAsset->MountAcceptsSocket(MountIndex, Socket.SocketType)) { continue; }
 
-			BestDistanceSq = DistanceSq;
+				const FBuildMount* Mount = SelectedAsset->GetMount(MountIndex);
+				const FTransform Candidate = Mount->LocalTransform.Inverse() * SocketWorld;
 
-			_Out.bValid = true;
-			_Out.bRooted = false;
-			_Out.Parent = Piece;
-			_Out.SocketIndex = SocketIndex;
-			_Out.Transform = SelectedAsset->Mount.LocalTransform.Inverse() * SocketWorld;
+				// Scored on where the piece itself lands rather than on where
+				// the socket is. With several mounts one socket yields several
+				// different results, and the one the player wants is the one
+				// nearest where they are pointing.
+				const float DistanceSq = FVector::DistSquared(Candidate.GetLocation(), _TracePoint);
+				if (DistanceSq >= BestDistanceSq) { continue; }
+
+				BestDistanceSq = DistanceSq;
+
+				_Out.bValid = true;
+				_Out.bRooted = false;
+				_Out.Parent = Piece;
+				_Out.SocketIndex = SocketIndex;
+				_Out.MountIndex = MountIndex;
+				_Out.Transform = Candidate;
+			}
 		}
 	}
 
@@ -322,7 +408,8 @@ bool UPlacementComponent::SolveRooted(const FVector& _TraceStart, const FVector&
 
 	if (!World->LineTraceSingleByChannel(Hit, _TraceStart, _TraceEnd, ECC_Visibility, Params)) { return false; }
 
-	// A foundation starts a base, so it goes on the ground and nowhere else
+	// A free-placed piece starts a base, so it goes on the ground and nowhere
+	// else
 	if (!Hit.GetActor()->IsA<ALandscape>()) { return false; }
 
 	const float SlopeDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Hit.ImpactNormal.Z, -1.0f, 1.0f)));
@@ -360,16 +447,21 @@ void UPlacementComponent::SolvePlacement()
 
 	Solution.FallbackTransform = FTransform(FRotator(0.0f, YawFromStep(RootYawStep), 0.0f), TracePoint);
 
-	if (SelectedAsset->IsRooted())
+	// A snap wins wherever one is on offer. Walking up to a standing base and
+	// having the next foundation click into place is the whole feel of it, and
+	// open ground is the fallback rather than the other way round.
+	if (SelectedAsset->CanSnap())
 	{
-		SolveRooted(Start, End, Solution);
-		return;
+		TArray<ABuildingPiece*> Nearby;
+		GatherNearbyPieces(TracePoint, Nearby);
+
+		if (SolveSnapped(TracePoint, Nearby, Solution)) { return; }
 	}
 
-	TArray<ABuildingPiece*> Nearby;
-	GatherNearbyPieces(TracePoint, Nearby);
-
-	SolveSnapped(TracePoint, Nearby, Solution);
+	if (SelectedAsset->CanFreePlace())
+	{
+		SolveRooted(Start, End, Solution);
+	}
 }
 
 void UPlacementComponent::UpdateGhost()
@@ -413,7 +505,8 @@ bool UPlacementComponent::CommitPlacement()
 	if (Parent == nullptr) { return false; }
 
 	Server_PlaceAttached(static_cast<uint16>(AssetIndex), Parent,
-	                     static_cast<uint8>(Solution.SocketIndex));
+	                     static_cast<uint8>(Solution.SocketIndex),
+	                     static_cast<uint8>(Solution.MountIndex));
 	return true;
 }
 
@@ -444,6 +537,24 @@ bool UPlacementComponent::ServerCanPlace(const UBuildingPieceAsset* _Asset, cons
 	if (Subsystem->CountPiecesOwnedBy(PlayerId) >= Settings.MaxPiecesPerPlayer) { return false; }
 
 	return true;
+}
+
+bool UPlacementComponent::ServerCheckRateLimit()
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr) { return false; }
+
+	// A scripted client spam-placing is a denial of service against the
+	// stability walk and the save system at once, so the gate comes before any
+	// work is done
+	const double Now = World->GetTimeSeconds();
+	if (Now - RateWindowStart >= 1.0)
+	{
+		RateWindowStart = Now;
+		RateWindowCount = 0;
+	}
+
+	return ++RateWindowCount <= UBuildingSettings::Get().MaxPlacementsPerSecond;
 }
 
 bool UPlacementComponent::ServerValidateGround(const UBuildingPieceAsset* _Asset, const FVector& _Location,
@@ -529,20 +640,10 @@ void UPlacementComponent::Server_PlaceFoundation_Implementation(uint16 _AssetInd
 	UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
 	if (Subsystem == nullptr) { return; }
 
-	// A scripted client spam-placing is a denial of service against the
-	// stability walk and the save system at once, so the gate is here before
-	// any work is done
-	const UBuildingSettings& Settings = UBuildingSettings::Get();
-	const double Now = World->GetTimeSeconds();
-	if (Now - RateWindowStart >= 1.0)
-	{
-		RateWindowStart = Now;
-		RateWindowCount = 0;
-	}
-	if (++RateWindowCount > Settings.MaxPlacementsPerSecond) { return; }
+	if (!ServerCheckRateLimit()) { return; }
 
 	const UBuildingPieceAsset* Asset = Subsystem->GetAsset(_AssetIndex);
-	if (Asset == nullptr || !Asset->IsRooted()) { return; }
+	if (Asset == nullptr || !Asset->CanFreePlace()) { return; }
 
 	const FBuildingTier* Tier = Asset->GetTier(0);
 	if (Tier == nullptr) { return; }
@@ -560,45 +661,42 @@ void UPlacementComponent::Server_PlaceFoundation_Implementation(uint16 _AssetInd
 }
 
 bool UPlacementComponent::Server_PlaceAttached_Validate(uint16 _AssetIndex, ABuildingPiece* _Parent,
-                                                        uint8 _SocketIndex)
+                                                        uint8 _SocketIndex, uint8 _MountIndex)
 {
 	return true;
 }
 
 void UPlacementComponent::Server_PlaceAttached_Implementation(uint16 _AssetIndex, ABuildingPiece* _Parent,
-                                                              uint8 _SocketIndex)
+                                                              uint8 _SocketIndex, uint8 _MountIndex)
 {
 	UWorld* World = GetWorld();
 	UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
 	if (Subsystem == nullptr || !IsValid(_Parent)) { return; }
 
-	const UBuildingSettings& Settings = UBuildingSettings::Get();
-	const double Now = World->GetTimeSeconds();
-	if (Now - RateWindowStart >= 1.0)
-	{
-		RateWindowStart = Now;
-		RateWindowCount = 0;
-	}
-	if (++RateWindowCount > Settings.MaxPlacementsPerSecond) { return; }
+	if (!ServerCheckRateLimit()) { return; }
 
 	const UBuildingPieceAsset* Asset = Subsystem->GetAsset(_AssetIndex);
-	if (Asset == nullptr || Asset->IsRooted()) { return; }
+	if (Asset == nullptr || !Asset->CanSnap()) { return; }
 
 	const FBuildingTier* Tier = Asset->GetTier(0);
 	if (Tier == nullptr) { return; }
 
 	// Derived from the server's own copy of the parent. The client named a
-	// piece and a socket; where that puts the wall is not its decision.
+	// piece, one of its sockets and one of its own mounts; where that puts the
+	// wall is not its decision.
 	FTransform Transform;
-	if (!Subsystem->SolveAttachedTransform(Asset, _Parent->GetPieceId(), _SocketIndex, Transform)) { return; }
+	if (!Subsystem->SolveAttachedTransform(Asset, _MountIndex, _Parent->GetPieceId(), _SocketIndex, Transform))
+	{
+		return;
+	}
 
 	if (!ServerCanPlace(Asset, Transform.GetLocation())) { return; }
 	if (!ServerTryPayCost(Tier->Cost)) { return; }
 
-	// Occupancy is rechecked inside PlaceAttached against the record index,
-	// which sees pieces the client's overlap could not
+	// Occupancy is rechecked inside PlaceAttached against the claim table,
+	// which knows about pieces the client's overlap could not see
 	const uint32 PieceId = Subsystem->PlaceAttached(
-		_AssetIndex, _Parent->GetPieceId(), _SocketIndex, GetOwnerPlayerId());
+		_AssetIndex, _Parent->GetPieceId(), _SocketIndex, _MountIndex, GetOwnerPlayerId());
 	if (PieceId == InvalidPieceId) { return; }
 
 	Client_PlacementConfirmed(Transform.GetLocation());

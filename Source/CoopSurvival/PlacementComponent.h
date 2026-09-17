@@ -6,6 +6,7 @@
 #include "Components/ActorComponent.h"
 
 #include "BuildingTypes.h"
+#include "BuildingPlanItemData.h"
 
 #include "PlacementComponent.generated.h"
 
@@ -41,6 +42,11 @@ struct FPlacementSolution
 
 	TWeakObjectPtr<ABuildingPiece> Parent;
 	int32 SocketIndex = INDEX_NONE;
+
+	// Which of the placed piece's own mounts took that socket. A piece with
+	// several connectors lands somewhere different depending on the answer, so
+	// it travels with the placement rather than being re-derived.
+	int32 MountIndex = INDEX_NONE;
 };
 
 /**
@@ -82,6 +88,26 @@ public:
 
 	// Walks the held plan's piece list. Wraps both ways.
 	void CyclePiece(int32 _Delta);
+
+	//
+	// Menu. The widget decides whether this is one ring, two, or a drill-down;
+	// all this promises is the grouping and an honest answer about what the
+	// player can currently afford.
+	//
+
+	// Pieces the held plan offers, grouped into the plan's category order.
+	// Empty when nothing is held.
+	UFUNCTION(BlueprintPure, Category = "Placement|Menu")
+	void GetBuildMenu(TArray<FBuildMenuCategory>& _OutCategories) const;
+
+	UFUNCTION(BlueprintPure, Category = "Placement|Menu")
+	UBuildingPieceAsset* GetSelectedPiece() const { return SelectedAsset; }
+
+	// Whether the player can pay for this piece at tier zero right now. Reads
+	// the replicated inventory, so it is answerable on the owning client and the
+	// menu can grey out what cannot be built.
+	UFUNCTION(BlueprintPure, Category = "Placement|Menu")
+	bool CanAfford(const UBuildingPieceAsset* _Piece) const;
 
 	// Picks a piece outright rather than stepping to it. Moves the cycle key's
 	// position with it, so cycling after a pick carries on from what was
@@ -176,7 +202,17 @@ protected:
 	// actors the client can see, which is enough because a player can only
 	// build within a few metres of themselves and everything that close is
 	// hydrated.
-	bool IsPointOccupiedLocally(const FVector& _Point, const TArray<ABuildingPiece*>& _Nearby) const;
+	// Whether some piece is already hanging off a socket at this point, of this
+	// type.
+	//
+	// The type matters as much as the position. A foundation edge offers a
+	// socket for the wall that stands on it and another for the foundation that
+	// joins to it, at the same spot, and a wall standing there must not make the
+	// join look taken. The client cannot read the server's claims, so it infers
+	// one from a neighbour whose used mount both sits here and accepts this kind
+	// of socket.
+	bool IsSocketTakenLocally(const FVector& _SocketLocation, const FGameplayTag& _SocketType,
+	                          const TArray<ABuildingPiece*>& _Nearby) const;
 
 	void UpdateGhost();
 	void DestroyGhost();
@@ -189,15 +225,20 @@ protected:
 	void Server_PlaceFoundation(uint16 _AssetIndex, FVector_NetQuantize _Location, uint8 _YawStep);
 
 	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_PlaceAttached(uint16 _AssetIndex, ABuildingPiece* _Parent, uint8 _SocketIndex);
+	void Server_PlaceAttached(uint16 _AssetIndex, ABuildingPiece* _Parent, uint8 _SocketIndex, uint8 _MountIndex);
 
 	// The client names a piece it can see; the server decides whether it is in
 	// reach, which tier it is going to, and whether the player can pay for it.
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_UpgradePiece(ABuildingPiece* _Target);
 
-	// Shared gate for both paths: rate limit, piece budget, catalog membership
-	// and reach. Everything here is answered from the server's own state.
+	// One second's worth of placements per player. Both placement paths pass
+	// through it before doing any work, so a scripted client cannot make the
+	// stability walk and the save system everyone else's problem.
+	bool ServerCheckRateLimit();
+
+	// Shared gate for both paths: piece budget and reach, answered from the
+	// server's own state rather than from anything the client asserted.
 	bool ServerCanPlace(const UBuildingPieceAsset* _Asset, const FVector& _Location) const;
 
 	// Whether the terrain under a foundation is flat enough and clear enough

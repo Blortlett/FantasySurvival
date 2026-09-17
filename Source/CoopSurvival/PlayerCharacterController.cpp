@@ -836,25 +836,43 @@ void APlayerCharacterController::GatherRadialMenuOptions_Implementation(TArray<F
 
     _OutOptions.Reserve(Plan->Pieces.Num());
 
-    for (UBuildingPieceAsset* Piece : Plan->Pieces)
+    // Gathered a ring at a time. Walking the grouped view rather than the flat
+    // piece list is what puts foundations next to foundations however the plan's
+    // Pieces array happens to be ordered, and it stamps each option with the
+    // band it belongs to for a menu drawn as more than one ring.
+    TArray<FBuildMenuCategory> Menu;
+    Placement->GetBuildMenu(Menu);
+
+    for (const FBuildMenuCategory& Ring : Menu)
     {
-        if (!IsValid(Piece)) { continue; }
+        for (UBuildingPieceAsset* Piece : Ring.Pieces)
+        {
+            if (!IsValid(Piece)) { continue; }
 
-        FRadialMenuOption& Option = _OutOptions.AddDefaulted_GetRef();
+            FRadialMenuOption& Option = _OutOptions.AddDefaulted_GetRef();
 
-        Option.Id = Piece->GetFName();
+            Option.Id = Piece->GetFName();
 
-        // The asset's own name stands in for a piece nobody has authored a
-        // display name for, so an unfinished data asset still reads as something
-        Option.Label = Piece->DisplayName.IsEmpty()
-            ? FText::FromName(Piece->GetFName())
-            : Piece->DisplayName;
+            // The asset's own name stands in for a piece nobody has authored a
+            // display name for, so an unfinished data asset still reads as
+            // something
+            Option.Label = Piece->DisplayName.IsEmpty()
+                ? FText::FromName(Piece->GetFName())
+                : Piece->DisplayName;
 
-        // Pulled in rather than left soft — the ring is about to draw it, and a
-        // plan's piece list is a handful of icons
-        Option.Icon = Piece->Icon.LoadSynchronous();
+            // Pulled in rather than left soft — the ring is about to draw it,
+            // and a plan's piece list is a handful of icons
+            Option.Icon = Piece->Icon.LoadSynchronous();
 
-        Option.Payload = Piece;
+            Option.Group = Ring.Category;
+            Option.GroupLabel = Ring.DisplayName;
+
+            // What the player cannot pay for is shown greyed rather than hidden,
+            // so the menu stays the same shape as their materials come and go
+            Option.bSelectable = Placement->CanAfford(Piece);
+
+            Option.Payload = Piece;
+        }
     }
 }
 

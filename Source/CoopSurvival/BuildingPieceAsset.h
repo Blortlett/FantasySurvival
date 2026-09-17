@@ -14,8 +14,13 @@
  *
  * One asset per shape rather than per shape-and-tier. The geometry does not
  * change when a wall is upgraded from twig to stone, so the sockets and the
- * mount are authored once here and the tiers underneath only carry the mesh,
+ * mounts are authored once here and the tiers underneath only carry the mesh,
  * the material, the health and the price.
+ *
+ * Free placement and snapping are separate permissions rather than opposites. A
+ * foundation is both: the first one goes down on open terrain and starts the
+ * base's lattice, and every one after snaps to a neighbour's join socket. A wall
+ * is only ever the second kind.
  */
 UCLASS(BlueprintType)
 class COOPSURVIVAL_API UBuildingPieceAsset : public UPlaceableAsset
@@ -23,18 +28,38 @@ class COOPSURVIVAL_API UBuildingPieceAsset : public UPlaceableAsset
 	GENERATED_BODY()
 
 public:
-	// How the building plan groups this piece for cycling. A Build.Category.*
-	// tag.
+	// How the building plan groups this piece into a menu ring. A
+	// Build.Category.* tag.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece", meta = (Categories = "Build.Category"))
 	FGameplayTag Category;
 
-	// Where this piece attaches, and to what. An empty AcceptedSockets makes it
-	// rooted — see IsRooted.
+	// Whether this piece may be put down on open terrain with no parent. True
+	// for foundations and nothing else — it is what starts a base, and what
+	// makes the piece count as standing on the ground for stability.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
-	FBuildMount Mount;
+	bool bCanFreePlace = false;
+
+	// Every connector this piece can attach by.
+	//
+	// Plural because which one is used depends on the direction of approach. A
+	// wall has one, at its bottom edge. A square foundation has four, one per
+	// edge, and the solve picks whichever puts the piece nearest where the
+	// player is pointing.
+	//
+	// **A join mount carries the yaw of the socket it will mate with**, which
+	// for an edge-to-edge join is the yaw of the *opposite* edge: the mount on
+	// the west edge carries the east socket's yaw. Get that backwards and the
+	// piece lands on top of the one it attached to.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
+	TArray<FBuildMount> Mounts;
 
 	// What this piece offers the next one. Positions are local, so a wall
 	// authored once works at any base orientation.
+	//
+	// Several sockets may share a position when they differ in type — a
+	// foundation edge offers one socket for the wall that stands on it and
+	// another for the foundation that joins to it, and the two are claimed
+	// independently.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
 	TArray<FBuildSocket> Sockets;
 
@@ -42,22 +67,37 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
 	TArray<FBuildingTier> Tiers;
 
-	// Steepest ground a rooted piece will sit on. Ignored by pieces that snap,
-	// since their transform comes from a socket rather than the terrain.
+	// Steepest ground a free-placed piece will sit on. Ignored by a piece that
+	// snapped, which takes its height from the socket — that is why a base steps
+	// up a slope in flat jumps rather than following it.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece", meta = (ClampMin = "0.0", ClampMax = "90.0"))
 	float MaxGroundSlopeDegrees = 30.0f;
 
-	// Half-extent of the box used to test whether the piece would be placed
+	// Half-extent of the box used to test whether a free-placed piece would sit
 	// inside world geometry. Deliberately a little smaller than the mesh, so
 	// pieces that legitimately touch terrain are not rejected for it.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
 	FVector ClearanceExtent = FVector(140.0f, 140.0f, 20.0f);
 
-	// A rooted piece free-places on terrain at any position and any yaw and is
-	// where a base's lattice comes from. Everything else derives its transform
-	// from the socket it lands on, so a base can face any direction without a
-	// world grid existing anywhere.
-	bool IsRooted() const { return Mount.AcceptedSockets.IsEmpty(); }
+	virtual void PostLoad() override;
+
+	bool CanFreePlace() const { return bCanFreePlace; }
+
+	bool CanSnap() const { return Mounts.Num() > 0; }
+
+	int32 GetNumMounts() const { return Mounts.Num(); }
+
+	const FBuildMount* GetMount(int32 _MountIndex) const
+	{
+		return Mounts.IsValidIndex(_MountIndex) ? &Mounts[_MountIndex] : nullptr;
+	}
+
+	// Whether one named mount will attach to a socket of the given type
+	bool MountAcceptsSocket(int32 _MountIndex, const FGameplayTag& _SocketType) const
+	{
+		const FBuildMount* Mount = GetMount(_MountIndex);
+		return Mount != nullptr && Mount->AcceptedSockets.HasTag(_SocketType);
+	}
 
 	// Null for a tier index this piece does not have
 	const FBuildingTier* GetTier(int32 _TierIndex) const
@@ -67,9 +107,11 @@ public:
 
 	int32 GetNumTiers() const { return Tiers.Num(); }
 
-	// Whether this piece's mount will attach to a socket of the given type
-	bool AcceptsSocket(const FGameplayTag& _SocketType) const
-	{
-		return Mount.AcceptedSockets.HasTag(_SocketType);
-	}
+private:
+	// The single-mount era, when a piece had one connector and an empty
+	// AcceptedSockets was what marked a foundation. The _DEPRECATED suffix makes
+	// the serializer load the old tag into this without ever writing it back
+	// out; PostLoad turns it into the pair of fields above.
+	UPROPERTY()
+	FBuildMount Mount_DEPRECATED;
 };

@@ -47,13 +47,16 @@ void ABuildingPiece::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 
 	DOREPLIFETIME(ABuildingPiece, AssetIndex);
 	DOREPLIFETIME(ABuildingPiece, Tier);
+	DOREPLIFETIME(ABuildingPiece, MountIndex);
 }
 
-void ABuildingPiece::InitialiseFromRecord(uint32 _PieceId, int32 _AssetIndex, int32 _Tier, float _Health)
+void ABuildingPiece::InitialiseFromRecord(uint32 _PieceId, int32 _AssetIndex, int32 _Tier,
+                                          int32 _MountIndex, float _Health)
 {
 	PieceId = _PieceId;
 	AssetIndex = _AssetIndex;
 	Tier = _Tier;
+	MountIndex = _MountIndex;
 
 	RefreshVisuals();
 

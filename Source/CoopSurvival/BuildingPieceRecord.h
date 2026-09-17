@@ -41,10 +41,16 @@ struct FBuildingPieceRecord
 	// Whole hitpoints. The asset clamps MaxHealth to what this holds.
 	uint16 Health = 0;
 
-	// The piece this one hangs off, and which of its sockets was taken.
-	// InvalidPieceId means rooted, and the two root fields below apply instead.
+	// The piece this one hangs off, which of its sockets was taken, and which of
+	// this piece's own mounts took it. InvalidPieceId means free-placed, and the
+	// two root fields below apply instead.
+	//
+	// The mount index matters because a piece with several connectors lands
+	// somewhere different depending on which one was used, so the transform
+	// cannot be re-derived from the parent and socket alone.
 	uint32 ParentId = InvalidPieceId;
 	int32 ParentSocket = INDEX_NONE;
+	int32 MountIndex = INDEX_NONE;
 
 	// Rooted pieces only — a foundation's freely chosen spot on the terrain.
 	// Every other piece leaves these at their defaults.

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
 
 #include "RadialMenuTypes.generated.h"
 
@@ -37,6 +38,19 @@ struct COOPSURVIVAL_API FRadialMenuOption
 	// over it chooses nothing
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Radial Menu")
 	bool bSelectable = true;
+
+	// Which band of the menu this option belongs to, for a menu drawn as more
+	// than one ring. Options arrive already sorted into groups, so a widget that
+	// ignores these still gets a sensibly ordered single ring and a widget that
+	// reads them can put each group on its own band.
+	//
+	// Left unset the menu is one ring, which is what a caller with nothing to
+	// group by should do.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Radial Menu")
+	FGameplayTag Group;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Radial Menu")
+	FText GroupLabel;
 
 	// Whatever the caller wants back with the choice — the item, the building
 	// piece, the spell. Never read by the menu.

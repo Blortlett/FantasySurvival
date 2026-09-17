@@ -75,6 +75,7 @@ void UBuildingSubsystem::Deinitialize()
 	ChunkPieces.Empty();
 	HydratedChunks.Empty();
 	PieceCountByOwner.Empty();
+	SocketClaims.Empty();
 
 	Super::Deinitialize();
 }
@@ -111,10 +112,14 @@ bool UBuildingSubsystem::GetSocketWorldTransform(uint32 _PieceId, int32 _SocketI
 	return true;
 }
 
-bool UBuildingSubsystem::SolveAttachedTransform(const UBuildingPieceAsset* _Asset, uint32 _ParentId,
-                                                int32 _SocketIndex, FTransform& _OutTransform) const
+bool UBuildingSubsystem::SolveAttachedTransform(const UBuildingPieceAsset* _Asset, int32 _MountIndex,
+                                                uint32 _ParentId, int32 _SocketIndex,
+                                                FTransform& _OutTransform) const
 {
-	if (_Asset == nullptr || _Asset->IsRooted()) { return false; }
+	if (_Asset == nullptr) { return false; }
+
+	const FBuildMount* Mount = _Asset->GetMount(_MountIndex);
+	if (Mount == nullptr) { return false; }
 
 	const FBuildingPieceRecord* Parent = Records.Find(_ParentId);
 	if (Parent == nullptr) { return false; }
@@ -126,13 +131,13 @@ bool UBuildingSubsystem::SolveAttachedTransform(const UBuildingPieceAsset* _Asse
 	// here rather than at the call site because every path that produces a
 	// snapped transform — the ghost, the placement RPC — comes through this one
 	// function, and a check in here cannot be forgotten by one of them.
-	if (!_Asset->AcceptsSocket(ParentAsset->Sockets[_SocketIndex].SocketType)) { return false; }
+	if (!_Asset->MountAcceptsSocket(_MountIndex, ParentAsset->Sockets[_SocketIndex].SocketType)) { return false; }
 
 	FTransform SocketWorld;
 	if (!GetSocketWorldTransform(_ParentId, _SocketIndex, SocketWorld)) { return false; }
 
-	// Solve for the transform that puts the piece's mount exactly on the socket
-	_OutTransform = _Asset->Mount.LocalTransform.Inverse() * SocketWorld;
+	// Solve for the transform that puts this mount exactly on the socket
+	_OutTransform = Mount->LocalTransform.Inverse() * SocketWorld;
 	return true;
 }
 
@@ -162,7 +167,10 @@ bool UBuildingSubsystem::GetConnectionWorldLocation(const FBuildConnection& _Con
 
 	if (_Connection.IsMount())
 	{
-		_OutLocation = (Asset->Mount.LocalTransform * Record->WorldTransform).GetLocation();
+		const FBuildMount* Mount = Asset->GetMount(Record->MountIndex);
+		if (Mount == nullptr) { return false; }
+
+		_OutLocation = (Mount->LocalTransform * Record->WorldTransform).GetLocation();
 		return true;
 	}
 
@@ -184,10 +192,12 @@ void UBuildingSubsystem::GatherConnectionPoints(const FBuildingPieceRecord& _Rec
 		_OutPoints.Emplace(FBuildConnection{ _Record.PieceId, SocketIndex }, Location);
 	}
 
-	// A rooted piece has no mount to consume anything with
-	if (!Asset->IsRooted())
+	// Only the mount actually used, not every mount the piece offers. The
+	// unused ones are places something could have attached, not places anything
+	// is attached, and indexing them would invent adjacency that is not there.
+	if (const FBuildMount* Mount = Asset->GetMount(_Record.MountIndex))
 	{
-		const FVector Location = (Asset->Mount.LocalTransform * _Record.WorldTransform).GetLocation();
+		const FVector Location = (Mount->LocalTransform * _Record.WorldTransform).GetLocation();
 		_OutPoints.Emplace(FBuildConnection{ _Record.PieceId, INDEX_NONE }, Location);
 	}
 }
@@ -214,40 +224,9 @@ void UBuildingSubsystem::UnindexConnections(const FBuildingPieceRecord& _Record)
 	}
 }
 
-bool UBuildingSubsystem::IsPointOccupied(const FVector& _WorldLocation) const
+bool UBuildingSubsystem::IsSocketClaimed(uint32 _ParentId, int32 _SocketIndex) const
 {
-	const float Tolerance = UBuildingSettings::Get().SocketMergeTolerance;
-	const FIntVector Centre = QuantisePoint(_WorldLocation);
-
-	TArray<FBuildConnection> Found;
-	for (int32 X = -1; X <= 1; ++X)
-	{
-		for (int32 Y = -1; Y <= 1; ++Y)
-		{
-			for (int32 Z = -1; Z <= 1; ++Z)
-			{
-				Found.Reset();
-				ConnectionGrid.MultiFind(Centre + FIntVector(X, Y, Z), Found);
-
-				for (const FBuildConnection& Connection : Found)
-				{
-					// Only a mount consumes a point. Two sockets meeting is
-					// two pieces agreeing on a corner, not a collision.
-					if (!Connection.IsMount()) { continue; }
-
-					FVector OtherLocation;
-					if (!GetConnectionWorldLocation(Connection, OtherLocation)) { continue; }
-
-					if (FVector::DistSquared(OtherLocation, _WorldLocation) <= Tolerance * Tolerance)
-					{
-						return true;
-					}
-				}
-			}
-		}
-	}
-
-	return false;
+	return SocketClaims.Contains(MakeSocketKey(_ParentId, _SocketIndex));
 }
 
 void UBuildingSubsystem::LinkNeighbours(FBuildingPieceRecord& _Record)
@@ -310,8 +289,12 @@ void UBuildingSubsystem::UnlinkNeighbours(FBuildingPieceRecord& _Record)
 
 bool UBuildingSubsystem::IsGroundSupported(const FBuildingPieceRecord& _Record) const
 {
+	// Being able to free-place is what makes a piece a foundation, and a
+	// foundation stands on the ground whether it was put down on open terrain or
+	// snapped to a neighbour. Not the same question as whether the record
+	// currently has a parent.
 	const UBuildingPieceAsset* Asset = GetAsset(_Record.AssetIndex);
-	return Asset != nullptr && Asset->IsRooted();
+	return Asset != nullptr && Asset->CanFreePlace();
 }
 
 void UBuildingSubsystem::RecomputeSupport(const TArray<uint32>& _Seeds)
@@ -377,8 +360,25 @@ uint32 UBuildingSubsystem::CommitPiece(FBuildingPieceRecord&& _Record)
 		++PieceCountByOwner.FindOrAdd(Record.OwnerPlayerId);
 	}
 
+	// The socket this piece took is now spoken for. Recorded against the named
+	// socket, so the other socket sharing that same edge position — the one a
+	// wall would stand on — stays free.
+	if (Record.ParentId != InvalidPieceId && Record.ParentSocket != INDEX_NONE)
+	{
+		SocketClaims.Add(MakeSocketKey(Record.ParentId, Record.ParentSocket), PieceId);
+	}
+
 	IndexConnections(Record);
 	LinkNeighbours(Record);
+
+	// Parent and child are attached whatever the geometry says. Linking it
+	// explicitly rather than leaving it to coincident points means a mount that
+	// sits a hair off its socket still produces the edge.
+	if (FBuildingPieceRecord* Parent = Records.Find(Record.ParentId))
+	{
+		Record.Neighbours.AddUnique(Record.ParentId);
+		Parent->Neighbours.AddUnique(PieceId);
+	}
 
 	RecomputeSupport({ PieceId });
 
@@ -397,7 +397,7 @@ uint32 UBuildingSubsystem::PlaceRooted(int32 _AssetIndex, const FVector& _Locati
 	if (!HasAuthority()) { return InvalidPieceId; }
 
 	const UBuildingPieceAsset* Asset = GetAsset(_AssetIndex);
-	if (Asset == nullptr || !Asset->IsRooted()) { return InvalidPieceId; }
+	if (Asset == nullptr || !Asset->CanFreePlace()) { return InvalidPieceId; }
 
 	const FBuildingTier* Tier = Asset->GetTier(0);
 	if (Tier == nullptr) { return InvalidPieceId; }
@@ -416,7 +416,8 @@ uint32 UBuildingSubsystem::PlaceRooted(int32 _AssetIndex, const FVector& _Locati
 	return CommitPiece(MoveTemp(Record));
 }
 
-uint32 UBuildingSubsystem::PlaceAttached(int32 _AssetIndex, uint32 _ParentId, int32 _SocketIndex, int32 _OwnerPlayerId)
+uint32 UBuildingSubsystem::PlaceAttached(int32 _AssetIndex, uint32 _ParentId, int32 _SocketIndex, int32 _MountIndex,
+                                        int32 _OwnerPlayerId)
 {
 	if (!HasAuthority()) { return InvalidPieceId; }
 
@@ -426,15 +427,17 @@ uint32 UBuildingSubsystem::PlaceAttached(int32 _AssetIndex, uint32 _ParentId, in
 	const FBuildingTier* Tier = Asset->GetTier(0);
 	if (Tier == nullptr) { return InvalidPieceId; }
 
-	// Derived here, from the server's own copy of the parent. The client named
-	// a piece and a socket and nothing else, so this is the only number that
-	// can decide where the piece ends up.
-	FTransform WorldTransform;
-	if (!SolveAttachedTransform(Asset, _ParentId, _SocketIndex, WorldTransform)) { return InvalidPieceId; }
+	// Nothing else may already be hanging off that socket
+	if (IsSocketClaimed(_ParentId, _SocketIndex)) { return InvalidPieceId; }
 
-	// The mount is about to sit on that socket, so nothing else may already be
-	const FVector MountLocation = (Asset->Mount.LocalTransform * WorldTransform).GetLocation();
-	if (IsPointOccupied(MountLocation)) { return InvalidPieceId; }
+	// Derived here, from the server's own copy of the parent. The client named
+	// a piece, a socket and one of its own mounts, so this is the only number
+	// that can decide where the piece ends up.
+	FTransform WorldTransform;
+	if (!SolveAttachedTransform(Asset, _MountIndex, _ParentId, _SocketIndex, WorldTransform))
+	{
+		return InvalidPieceId;
+	}
 
 	FBuildingPieceRecord Record;
 	Record.AssetIndex = static_cast<uint16>(_AssetIndex);
@@ -442,6 +445,7 @@ uint32 UBuildingSubsystem::PlaceAttached(int32 _AssetIndex, uint32 _ParentId, in
 	Record.SetHealth(Tier->MaxHealth);
 	Record.ParentId = _ParentId;
 	Record.ParentSocket = _SocketIndex;
+	Record.MountIndex = _MountIndex;
 	Record.OwnerPlayerId = _OwnerPlayerId;
 	Record.WorldTransform = WorldTransform;
 
@@ -540,8 +544,22 @@ void UBuildingSubsystem::RemovePiece(uint32 _PieceId)
 
 		Child->ParentId = InvalidPieceId;
 		Child->ParentSocket = INDEX_NONE;
+		Child->MountIndex = INDEX_NONE;
 		Child->RootLocation = Child->WorldTransform.GetLocation();
 		Child->RootYaw = Child->WorldTransform.Rotator().Yaw;
+	}
+
+	// Both directions of claim go with the piece: the socket it was hanging off
+	// is free again, and its own sockets stop being claimed by the children just
+	// re-rooted above.
+	SocketClaims.Remove(MakeSocketKey(Record->ParentId, Record->ParentSocket));
+
+	if (const UBuildingPieceAsset* Asset = GetAsset(Record->AssetIndex))
+	{
+		for (int32 SocketIndex = 0; SocketIndex < Asset->Sockets.Num(); ++SocketIndex)
+		{
+			SocketClaims.Remove(MakeSocketKey(_PieceId, SocketIndex));
+		}
 	}
 
 	if (ABuildingPiece* Actor = Record->LiveActor.Get())
@@ -596,7 +614,8 @@ void UBuildingSubsystem::HydratePiece(FBuildingPieceRecord& _Record)
 		PieceActorClass, _Record.WorldTransform, Params);
 	if (Actor == nullptr) { return; }
 
-	Actor->InitialiseFromRecord(_Record.PieceId, _Record.AssetIndex, _Record.Tier, _Record.GetHealth());
+	Actor->InitialiseFromRecord(_Record.PieceId, _Record.AssetIndex, _Record.Tier, _Record.MountIndex,
+	                            _Record.GetHealth());
 	_Record.LiveActor = Actor;
 }
 

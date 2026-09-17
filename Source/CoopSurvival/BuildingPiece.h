@@ -41,7 +41,14 @@ public:
 
 	// Called by the subsystem immediately after spawning. Drives the mesh on
 	// the server and, through OnRep_PieceState, on every client.
-	void InitialiseFromRecord(uint32 _PieceId, int32 _AssetIndex, int32 _Tier, float _Health);
+	void InitialiseFromRecord(uint32 _PieceId, int32 _AssetIndex, int32 _Tier, int32 _MountIndex, float _Health);
+
+	// Which of the asset's mounts this piece hangs by, or INDEX_NONE if it was
+	// free-placed. Replicated because the ghost needs it: a client works out
+	// where a piece's used mount sits to tell whether a socket is already
+	// spoken for, and it cannot see the server's claims.
+	UFUNCTION(BlueprintPure, Category = "Building")
+	int32 GetMountIndex() const { return MountIndex; }
 
 	uint32 GetPieceId() const { return PieceId; }
 
@@ -65,6 +72,9 @@ protected:
 
 	UPROPERTY(ReplicatedUsing = OnRep_PieceState)
 	int32 Tier = 0;
+
+	UPROPERTY(Replicated)
+	int32 MountIndex = INDEX_NONE;
 
 	UFUNCTION()
 	void OnRep_PieceState();

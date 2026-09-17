@@ -64,13 +64,19 @@ public:
 	bool GetSocketWorldTransform(uint32 _PieceId, int32 _SocketIndex, FTransform& _OutTransform) const;
 
 	// The transform a piece of the given asset would take if it attached to
-	// that socket. This is the only place a snapped transform is ever produced,
-	// on the server and on the client's ghost alike, so the two cannot disagree.
-	bool SolveAttachedTransform(const UBuildingPieceAsset* _Asset, uint32 _ParentId, int32 _SocketIndex,
-	                            FTransform& _OutTransform) const;
+	// that socket by that mount. This is the only place a snapped transform is
+	// ever produced, on the server and on the client's ghost alike, so the two
+	// cannot disagree.
+	bool SolveAttachedTransform(const UBuildingPieceAsset* _Asset, int32 _MountIndex, uint32 _ParentId,
+	                            int32 _SocketIndex, FTransform& _OutTransform) const;
 
-	// Whether some piece's mount is already sitting on this point
-	bool IsPointOccupied(const FVector& _WorldLocation) const;
+	// Whether a named socket already has a piece hanging off it.
+	//
+	// Asked of the socket rather than of the point it sits at. Several sockets
+	// share a position where a foundation edge offers one connector for the wall
+	// that stands on it and another for the foundation that joins to it, and
+	// those have to be claimable independently.
+	bool IsSocketClaimed(uint32 _ParentId, int32 _SocketIndex) const;
 
 	// How many pieces a player currently has standing, for the budget check
 	int32 CountPiecesOwnedBy(int32 _PlayerId) const;
@@ -81,7 +87,8 @@ public:
 
 	// InvalidPieceId if the placement was refused
 	uint32 PlaceRooted(int32 _AssetIndex, const FVector& _Location, float _Yaw, int32 _OwnerPlayerId);
-	uint32 PlaceAttached(int32 _AssetIndex, uint32 _ParentId, int32 _SocketIndex, int32 _OwnerPlayerId);
+	uint32 PlaceAttached(int32 _AssetIndex, uint32 _ParentId, int32 _SocketIndex, int32 _MountIndex,
+	                     int32 _OwnerPlayerId);
 
 	bool UpgradePiece(uint32 _PieceId, int32 _NewTier);
 
@@ -128,6 +135,17 @@ protected:
 
 	// Running tally behind CountPiecesOwnedBy, maintained on place and remove
 	TMap<int32, int32> PieceCountByOwner;
+
+	// Which piece is hanging off which socket, keyed on the owning piece and
+	// the socket index packed together. Exact rather than positional: occupancy
+	// is a fact about a named socket, and answering it by distance would make
+	// correctness depend on a tolerance.
+	TMap<uint64, uint32> SocketClaims;
+
+	static uint64 MakeSocketKey(uint32 _PieceId, int32 _SocketIndex)
+	{
+		return (static_cast<uint64>(_PieceId) << 32) | static_cast<uint32>(_SocketIndex);
+	}
 
 	UPROPERTY()
 	TObjectPtr<UBuildingCatalog> Catalog;
