@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "EquippableItemData.h"
+#include "GameplayTagContainer.h"
 #include "Sound/SoundBase.h"
 
 #include "ToolItemData.generated.h"
@@ -15,6 +16,11 @@
  * this adds is what a swing costs the thing it lands on, and the sounds that
  * sell the hit. Those used to sit on APlayerCharacter, which meant one damage
  * number and one set of sounds no matter what the player was holding.
+ *
+ * Both of those are keyed by what was struck rather than being one number. A
+ * swing resolves the target to a Harvest.* tag and looks it up here twice: once
+ * for how fast this tool works that material, once for what it sounds like. An
+ * axe is an axe because of what its two maps say, not because of its class.
  */
 UCLASS(BlueprintType)
 class COOPSURVIVAL_API UToolItemData : public UEquippableItemData
@@ -25,8 +31,9 @@ public:
 	// A click swings this at whatever is in front of the player
 	virtual void UsePrimary(APlayerCharacter* _User) override;
 
-	// Taken off a tree's health per landed swing, and the size of a corpse's
-	// payout per swing when butchering
+	// Taken off a node's health per landed swing before the gather rate for what
+	// was struck is applied, and the size of a corpse's payout per swing when
+	// butchering
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool")
 	float Damage = 25.0f;
 
@@ -42,15 +49,65 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool")
 	float Reach = 60.0f;
 
+	//
+	// Gathering
+	//
+
+	// Damage multiplier per material struck, keyed by the node's ResourceType.
+	// An axe lists Harvest.Wood at 1.0; a pickaxe lists Harvest.Stone at 1.0.
+	//
+	// This only changes how many swings a node takes. A node pays out against
+	// how far through its health pool is, so a pickaxe sees a tree through in
+	// seven times the swings and walks away with exactly the same wood — the
+	// yield belongs to the tree, not to what was swung at it.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool|Gathering")
+	TMap<FGameplayTag, float> GatherRates;
+
+	// Applied to a named material this tool has no entry for. Low rather than
+	// zero, so the wrong tool is slow rather than useless.
+	//
+	// Not applied to a node with no ResourceType set at all — see GetGatherRate.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool|Gathering",
+		meta = (ClampMin = "0.0"))
+	float DefaultGatherRate = 0.15f;
+
+	// How fast this tool works the named material. Exact matches only — the tags
+	// are leaves, and a tool that listed Harvest and expected it to cover both
+	// wood and stone would be saying it works everything at one rate, which is
+	// what DefaultGatherRate already says more clearly.
+	UFUNCTION(BlueprintPure, Category = "Tool|Gathering")
+	float GetGatherRate(FGameplayTag _ResourceType) const;
+
 	// Played on every swing, hit or miss
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool|Sounds")
 	TObjectPtr<USoundBase> SwingSound;
 
-	// Played when a swing lands on a tree that survives it
+	// Played when a swing lands on something that survives it, for any material
+	// the map below does not name
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool|Sounds")
 	TObjectPtr<USoundBase> HitSound;
 
-	// Played instead of HitSound on the swing that brings the tree down
+	// Played instead of HitSound on the swing that empties a node — the tree
+	// coming down, the last of a rock breaking up.
+	//
+	// Still called FellingSound now that rocks deplete too. The name is the one
+	// DA_Axe already stores its value under, and renaming the property would
+	// orphan that value without a CoreRedirects entry to carry it across.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool|Sounds")
 	TObjectPtr<USoundBase> FellingSound;
+
+	// What this tool sounds like hitting each material, keyed the same way as
+	// GatherRates so one tag drives both.
+	//
+	// On the tool rather than on the node because there are a handful of tools
+	// and tens of thousands of nodes, and because the tool is the half that
+	// varies interestingly — a stone axe and a steel one hitting the same trunk
+	// should not sound alike, and only the tool knows which it is.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool|Sounds")
+	TMap<FGameplayTag, TObjectPtr<USoundBase>> ImpactSounds;
+
+	// The sound for landing on the named material, falling back to HitSound.
+	// Left empty, the map costs nothing and every hit sounds as it does today.
+	UFUNCTION(BlueprintPure, Category = "Tool|Sounds")
+	USoundBase* GetImpactSound(FGameplayTag _ResourceType) const;
 };

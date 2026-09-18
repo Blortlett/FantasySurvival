@@ -15,6 +15,8 @@ class COOPSURVIVAL_API UVitalsComponent : public UHealthComponent
 	GENERATED_BODY()
 
 public:
+	UVitalsComponent();
+
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:

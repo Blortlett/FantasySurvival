@@ -7,7 +7,6 @@
 
 #include "Corpse.generated.h"
 
-class APlayerCharacter;
 class UHarvestableComponent;
 class UHealthComponent;
 class USkeletalMeshComponent;
@@ -34,10 +33,6 @@ class COOPSURVIVAL_API ACorpse : public AActor
 public:
 	ACorpse();
 
-	// Takes a swing out of the body and pays the harvester whatever that blow was
-	// worth. Server only; ignored anywhere else.
-	void Harvest(APlayerCharacter* _Harvester, float _Damage);
-
 	// Whether there is anything left to cut off. False once the last blow has
 	// landed and the body is on its way out.
 	UFUNCTION(BlueprintPure, Category = "Corpse")
@@ -49,6 +44,17 @@ protected:
 	// Reports the content mistakes that make a corpse look like broken code —
 	// no physics asset to be hit on, nothing to pay out. Runs on every machine.
 	void ValidateSetup() const;
+
+	// Bound to the health component's delegates. Swinging at a corpse is
+	// ordinary tool damage now — APlayerCharacter routes every landed swing
+	// through one path and does not know a corpse from a tree — so what is left
+	// here is what the body does about being cut, which is to stay a while
+	// longer and then to go.
+	UFUNCTION()
+	void HandleHarvested(AActor* _Harvester);
+
+	UFUNCTION()
+	void HandleStripped(AActor* _Harvester);
 
 	// The body. Root component, so physics settles the whole actor into a heap,
 	// and blocks ECC_Visibility because that is the channel the axe traces on.

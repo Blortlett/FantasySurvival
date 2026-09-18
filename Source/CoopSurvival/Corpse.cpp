@@ -4,7 +4,6 @@
 #include "Corpse.h"
 #include "HarvestableComponent.h"
 #include "HealthComponent.h"
-#include "PlayerCharacter.h"
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -50,6 +49,12 @@ void ACorpse::BeginPlay()
 
 	if (!HasAuthority()) { return; }
 
+	if (IsValid(HealthComponent))
+	{
+		HealthComponent->OnHit.AddDynamic(this, &ACorpse::HandleHarvested);
+		HealthComponent->OnDeath.AddDynamic(this, &ACorpse::HandleStripped);
+	}
+
 	// Set on the server only, so the body goes when the server says it does and
 	// the destruction replicates down. Zero is the engine's "never expire", which
 	// is what Lifetime means at zero too.
@@ -89,32 +94,23 @@ bool ACorpse::IsStripped() const
 	return !IsValid(HealthComponent) || HealthComponent->GetHealth() <= 0.0f;
 }
 
-void ACorpse::Harvest(APlayerCharacter* _Harvester, float _Damage)
+void ACorpse::HandleHarvested(AActor* _Harvester)
 {
-	// The yield is the server's to hand out. A client running this would only
-	// move its own copy of numbers nobody replicates.
-	if (!HasAuthority()) { return; }
+	// Somebody is working on this body, so it is not the untouched one Lifetime
+	// is about. The meat itself is UHarvestableComponent's to hand over, off the
+	// same delegate.
+	SetLifeSpan(Lifetime);
+}
 
-	if (!IsValid(_Harvester) || _Damage <= 0.0f) { return; }
-
-	// The last blow destroys the body, but a second swing already in flight can
-	// still arrive after that. Also covers a corpse with no health component,
-	// which has nothing left to cut by definition.
-	if (IsStripped()) { return; }
-
-	// The meat is UHarvestableComponent's to hand over, off the back of this.
-	// Overkill on the final blow buys nothing — the pool clamps at zero, which
-	// is what puts the harvest's progress on exactly 1 and makes the total land
-	// on HarvestYield.
-	HealthComponent->DamageActor(_Damage, _Harvester);
-
-	if (IsStripped())
+void ACorpse::HandleStripped(AActor* _Harvester)
+{
+	// The last blow. Destroyed rather than left as a husk, and on the next tick
+	// rather than now: this runs inside the health component's OnDeath
+	// broadcast, where UHarvestableComponent is another listener owed the last
+	// of the meat, and tearing the actor down from under it would make that
+	// payout depend on which handler was bound first.
+	GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
 		Destroy();
-		return;
-	}
-
-	// Somebody is working on this body, so it is not the untouched one Lifetime
-	// is about
-	SetLifeSpan(Lifetime);
+	}));
 }

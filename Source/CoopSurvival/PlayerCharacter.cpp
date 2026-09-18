@@ -4,7 +4,6 @@
 #include "PlayerCharacter.h"
 #include "CoopGameState.h"
 #include "CoopPlayerState.h"
-#include "Corpse.h"
 #include "QuestComponent.h"
 #include "EquippableItemData.h"
 #include "InteractionInterface.h"
@@ -12,6 +11,9 @@
 #include "PlayerCharacterController.h"
 #include "AttackTypeData.h"
 #include "RuneItemData.h"
+#include "HarvestableComponent.h"
+#include "ResourceNode.h"
+#include "ResourceRespawnSubsystem.h"
 #include "ToolItemData.h"
 #include "WandItemData.h"
 #include "WeaponTypeData.h"
@@ -20,6 +22,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Kismet/GameplayStatics.h"
@@ -433,69 +436,6 @@ void APlayerCharacter::OnRep_PlayerState()
 	}
 }
 
-void APlayerCharacter::ServerReplaceFoliageTree_Implementation(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex)
-{
-	// Just in case this function gets called directly
-	if (!HasAuthority()) return;
-
-	UE_LOG(LogTemp, Warning, TEXT("Server Replace call"));
-
-	// Calls on all clients and host
-	MulticastReplaceFoliageTree(_FoliageComponent, _FoliageInstanceIndex);
-
-	UE_LOG(LogTemp, Warning, TEXT("Server Replace call success"));
-}
-
-void APlayerCharacter::MulticastReplaceFoliageTree_Implementation(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex)
-{
-
-	UE_LOG(LogTemp, Warning, TEXT("Multicast Replace call"));
-
-	//
-	// Gets foliage instance
-	//
-
-	// Gets foliage instance for whole level
-	AInstancedFoliageActor* LevelInstancedFoliageActor = AInstancedFoliageActor::GetInstancedFoliageActorForLevel(GetWorld()->GetCurrentLevel());
-
-	FTransform FoliageInstanceTransform;
-	if (!_FoliageComponent->GetInstanceTransform(_FoliageInstanceIndex, FoliageInstanceTransform, true))
-	{
-		UE_LOG(LogTemp, Error, TEXT("Foliage replacement fail! Could could not find transform"));
-		return;
-	}
-
-	//
-	// Spawns new tree
-	//
-
-	if (HasAuthority())
-	{
-		UE_LOG(LogTemp, Warning, TEXT("Spawn treeeeeeeee"));
-		// Creates new tree in same location as foliage instance
-		ATreeBase* NewTree = GetWorld()->SpawnActor<ATreeBase>(TreeBaseActor, FoliageInstanceTransform);
-
-		if (IsValid(NewTree))
-		{
-			// Sets scale
-			NewTree->SetActorScale3D(FVector(FoliageInstanceTransform.GetScale3D()));
-
-			UE_LOG(LogTemp, Error, TEXT("Spawn tree success"));
-			UE_LOG(LogTemp, Warning, TEXT("Actor Location: %s"), *NewTree->GetActorLocation().ToString());
-		}
-	}
-
-
-
-	//
-	// Remove the foliage instance
-	//
-
-	_FoliageComponent->RemoveInstance(_FoliageInstanceIndex);
-
-	UE_LOG(LogTemp, Error, TEXT("Multicast Replace call success"));
-}
-
 void APlayerCharacter::OnDeath(AActor* _Attacker)
 {
 	if (!HasAuthority() || bIsDead) { return; }
@@ -804,7 +744,7 @@ void APlayerCharacter::PerformToolHit()
 	if (!IsValid(Tool)) { return; }
 
 	//
-	// Linetrace for foliage
+	// Linetrace for whatever the swing reaches
 	//
 
 	FVector StartPosition = CameraComponent->GetComponentLocation();
@@ -841,70 +781,110 @@ void APlayerCharacter::PerformToolHit()
 		*GetNameSafe(HitResult.GetComponent()),
 		HitResult.Distance);
 
-	// Look for tree actor
-	if (ATreeBase* TreeActor = Cast<ATreeBase>(HitResult.GetActor()))
-	{
-		UE_LOG(LogTemp, Error, TEXT("Hit tree"));
+	AActor* HitActor = HitResult.GetActor();
 
-		if (!TreeActor->GetIsTreeDead())
+	// A spent node still stands for a few seconds while it falls. It is not
+	// hittable in that time and the server would refuse the swing anyway, so
+	// this is only here to keep it from making a sound.
+	if (const AResourceNode* Node = Cast<AResourceNode>(HitActor))
+	{
+		if (Node->IsDepleted()) { return; }
+	}
+
+	UHealthComponent* TargetHealth = IsValid(HitActor)
+		? HitActor->FindComponentByClass<UHealthComponent>()
+		: nullptr;
+
+	// Something that can be worked down or fought. Checked ahead of the foliage
+	// branch below, because plenty of things that are not foliage are drawn from
+	// instanced meshes — a building piece, a placed prop — and testing the
+	// component first would route swings at them into the swap and never damage
+	// anything.
+	if (IsValid(TargetHealth))
+	{
+		const UHarvestableComponent* Harvestable = HitActor->FindComponentByClass<UHarvestableComponent>();
+
+		// What was struck, as the tools understand it. Drives the impact sound
+		// here and the gather rate on the server, both off the one tag.
+		const FGameplayTag ResourceType = ResolveImpactTag(HitActor);
+
+		// Which of the two sounds, decided from this machine's copy of the pool.
+		// That copy can be a net update behind the server's, so worst case the
+		// last blow sounds like an ordinary one — not worth a round trip, and
+		// waiting for the server would put a delay on every swing.
+		//
+		// Scaled by the gather rate, or a pickaxe tapping at a tree would
+		// announce every swing as the one that fells it.
+		const bool bWillDeplete = Harvestable != nullptr
+			&& TargetHealth->GetHealth() <= Tool->Damage * Tool->GetGatherRate(ResourceType);
+
+		if (bWillDeplete && Tool->FellingSound)
 		{
-			// The sound is chosen from this machine's copy of the tree's health,
-			// which can be a net update behind the server's. Worst case the
-			// felling blow sounds like an ordinary one — not worth a round trip
-			// to get right, and waiting for the server would delay every chop.
-			if (UHealthComponent* TreeHealthComponent = TreeActor->GetHealthComponent())
-			{
-				const bool WillFell = TreeHealthComponent->GetHealth() <= Tool->Damage;
-
-				SoundReplicationComponent->PlaySoundAtLocation(
-					WillFell ? Tool->FellingSound : Tool->HitSound,
-					SoundPlayLocation->GetComponentLocation());
-			}
-
-			// The damage itself belongs to the server. Applying it here would
-			// only move this machine's copy of the health, which the next
-			// replication overwrites.
-			Server_ChopTree(TreeActor);
-		}
-	}
-	// Look for a body to butcher
-	else if (ACorpse* CorpseActor = Cast<ACorpse>(HitResult.GetActor()))
-	{
-		// The same hit sound a tree gets. Without it nothing tells the player the
-		// swing connected — the corpse doesn't change as it's stripped, and how
-		// far through it is never leaves the server.
-		SoundReplicationComponent->PlaySoundAtLocation(Tool->HitSound, SoundPlayLocation->GetComponentLocation());
-
-		Server_HarvestCorpse(CorpseActor);
-	}
-	// Anything else alive. Checked after the tree and the corpse rather than
-	// before them: a tree carries a health component too, and testing for one
-	// first would route every chop down here and never fell anything.
-	else if (IsValid(HitResult.GetActor())
-		&& HitResult.GetActor()->FindComponentByClass<UHealthComponent>())
-	{
-		SoundReplicationComponent->PlaySoundAtLocation(Tool->HitSound, SoundPlayLocation->GetComponentLocation());
-
-		Server_ToolHitActor(HitResult.GetActor());
-	}
-	// Look for foliage tree
-	else if (UInstancedStaticMeshComponent* FoliageComponent = Cast<UInstancedStaticMeshComponent>(HitResult.Component.Get()))
-	{
-		UE_LOG(LogTemp, Error, TEXT("Hit foliage"));
-
-		// Get the hit foliage instance index
-		int32 FoliageInstanceIndex = HitResult.Item;
-
-		if (HasAuthority())
-		{
-			MulticastReplaceFoliageTree(FoliageComponent, FoliageInstanceIndex);
+			SoundReplicationComponent->PlaySoundAtLocation(Tool->FellingSound,
+				SoundPlayLocation->GetComponentLocation());
 		}
 		else
 		{
-			ServerReplaceFoliageTree(FoliageComponent, FoliageInstanceIndex);
+			PlayToolImpactSound(Tool, ResourceType);
 		}
 
-		SoundReplicationComponent->PlaySoundAtLocation(Tool->HitSound, SoundPlayLocation->GetComponentLocation());
+		Server_ToolHit(HitActor);
+		return;
+	}
+
+	// A painted instance has no actor to hit yet, so the server is asked to
+	// stand one up and put this swing into it
+	if (UInstancedStaticMeshComponent* FoliageComponent =
+		Cast<UInstancedStaticMeshComponent>(HitResult.GetComponent()))
+	{
+		// The material is not known until the node exists, so the first swing at
+		// a painted tree gets the tool's plain hit sound and every swing after
+		// it gets the wood one
+		PlayToolImpactSound(Tool, FGameplayTag::EmptyTag);
+
+		Server_ToolHitFoliage(FoliageComponent, HitResult.Item);
+		return;
+	}
+
+	// Nothing to take down. The ground, a rock face that is only scenery, a wall
+	// somebody built — swinging at it is a sound and nothing more.
+	PlayToolImpactSound(Tool, ResolveImpactTag(HitActor));
+}
+
+FGameplayTag APlayerCharacter::ResolveImpactTag(const AActor* _Target)
+{
+	if (!IsValid(_Target)) { return FGameplayTag::EmptyTag; }
+
+	// A node names its own material, which is the case the tools actually tune
+	// against. Returned even when it is unset, because this has to agree with
+	// what ApplyToolHitToActor keys the gather rate off on the server — falling
+	// through to Flesh for an untagged node would have the two disagree about
+	// how many swings are left and pick the wrong sound for the last one.
+	if (const UHarvestableComponent* Harvestable = _Target->FindComponentByClass<UHarvestableComponent>())
+	{
+		return Harvestable->GetResourceType();
+	}
+
+	// Something alive but with nothing in it worth gathering. Only ever used for
+	// the sound — a swing at a player or a bear is combat, and combat damage is
+	// not scaled by a gather rate.
+	if (_Target->FindComponentByClass<UHealthComponent>())
+	{
+		return FGameplayTag::RequestGameplayTag(TEXT("Harvest.Flesh"), /*ErrorIfNotFound=*/ false);
+	}
+
+	return FGameplayTag::RequestGameplayTag(TEXT("Harvest.Ground"), /*ErrorIfNotFound=*/ false);
+}
+
+void APlayerCharacter::PlayToolImpactSound(const UToolItemData* _Tool, FGameplayTag _ResourceType)
+{
+	if (!IsValid(_Tool) || !IsValid(SoundReplicationComponent) || !IsValid(SoundPlayLocation)) { return; }
+
+	// Falls back to the tool's single hit sound, so a tool with an empty impact
+	// map sounds exactly as it does today
+	if (USoundBase* ImpactSound = _Tool->GetImpactSound(_ResourceType))
+	{
+		SoundReplicationComponent->PlaySoundAtLocation(ImpactSound, SoundPlayLocation->GetComponentLocation());
 	}
 }
 
@@ -1054,51 +1034,19 @@ void APlayerCharacter::Server_Interact_Implementation(AActor* _Target)
 	IInteractionInterface::Execute_OnInteract(_Target, this);
 }
 
-bool APlayerCharacter::Server_ChopTree_Validate(ATreeBase* _Tree)
+bool APlayerCharacter::Server_ToolHit_Validate(AActor* _Target)
 {
 	// Only structurally impossible requests are rejected here — a false return
 	// disconnects the client. Out of reach is an ordinary miss.
 	return true;
 }
 
-void APlayerCharacter::Server_ChopTree_Implementation(ATreeBase* _Tree)
+void APlayerCharacter::Server_ToolHit_Implementation(AActor* _Target)
 {
-	if (!IsValid(_Tree) || _Tree->GetIsTreeDead()) { return; }
-
-	// Read from the server's own hotbar. Trusting a tool sent up from the
-	// client would let it name any damage number it liked.
-	UToolItemData* Tool = IsValid(EquipmentComponent)
-		? Cast<UToolItemData>(EquipmentComponent->GetActiveEquippable())
-		: nullptr;
-
-	if (!Tool) { return; }
-
-	// The client chose the target a round trip ago, so the reach is measured
-	// again here — actor to actor rather than a repeat of the trace, since the
-	// server's camera lags the client's and would miss fair swings.
-	const float ReachSquared = FMath::Square(Tool->Reach + InteractionRangeTolerance);
-
-	if (FVector::DistSquared(GetActorLocation(), _Tree->GetActorLocation()) > ReachSquared) { return; }
-
-	if (UHealthComponent* TreeHealthComponent = _Tree->GetHealthComponent())
-	{
-		TreeHealthComponent->DamageActor(Tool->Damage, this);
-	}
-}
-
-bool APlayerCharacter::Server_HarvestCorpse_Validate(ACorpse* _Corpse)
-{
-	// Only structurally impossible requests are rejected here — a false return
-	// disconnects the client. Out of reach is an ordinary miss.
-	return true;
-}
-
-void APlayerCharacter::Server_HarvestCorpse_Implementation(ACorpse* _Corpse)
-{
-	if (!IsValid(_Corpse)) { return; }
+	if (!IsValid(_Target) || _Target == this) { return; }
 
 	// Read from the server's own hotbar. Trusting a tool sent up from the client
-	// would let it name any damage number it liked, and on a corpse the damage
+	// would let it name any damage number it liked — and on a node the damage
 	// number is the payout.
 	UToolItemData* Tool = IsValid(EquipmentComponent)
 		? Cast<UToolItemData>(EquipmentComponent->GetActiveEquippable())
@@ -1106,64 +1054,119 @@ void APlayerCharacter::Server_HarvestCorpse_Implementation(ACorpse* _Corpse)
 
 	if (!Tool) { return; }
 
-	// Not a repeat of the trace, for the same reason as Server_ChopTree — the
-	// server's camera lags the client's and would reject fair swings.
-	//
-	// Measured to the body's bounds rather than to its origin, which is where
-	// this differs from the tree. A tree's origin is at its base and the player
-	// is stood against it; a corpse's origin is on the ground under an animal
-	// that may be metres long, while the player's is at their waist. Origin to
-	// origin spends most of the allowance on the height difference alone, before
-	// the player has moved an inch — a bear can be visibly under the axe and
-	// still fail the check.
-	const float ReachSquared = FMath::Square(Tool->Reach + InteractionRangeTolerance);
-
-	// Non-colliding included: a corpse mesh missing its physics asset has no
-	// collision bodies, and an empty box here would reject every swing on top of
-	// the trace already passing through it.
-	const FBox CorpseBounds = _Corpse->GetComponentsBoundingBox(/*bNonColliding=*/ true);
-
-	if (CorpseBounds.ComputeSquaredDistanceToPoint(GetActorLocation()) > ReachSquared) { return; }
-
-	_Corpse->Harvest(this, Tool->Damage);
+	ApplyToolHitToActor(_Target, Tool);
 }
 
-bool APlayerCharacter::Server_ShootActor_Validate(AActor* _Target)
+bool APlayerCharacter::Server_ToolHitFoliage_Validate(UInstancedStaticMeshComponent* _FoliageComponent,
+	int32 _FoliageInstanceIndex)
 {
 	return true;
 }
 
-bool APlayerCharacter::Server_ToolHitActor_Validate(AActor* _Target)
+void APlayerCharacter::Server_ToolHitFoliage_Implementation(UInstancedStaticMeshComponent* _FoliageComponent,
+	int32 _FoliageInstanceIndex)
 {
-	return true;
-}
+	if (!IsValid(_FoliageComponent) || _FoliageInstanceIndex == INDEX_NONE) { return; }
 
-void APlayerCharacter::Server_ToolHitActor_Implementation(AActor* _Target)
-{
-	if (!IsValid(_Target) || _Target == this) { return; }
-
-	// Read from the server's own hotbar, on the same terms as Server_ChopTree —
-	// a client naming its own tool would be naming its own damage number.
 	UToolItemData* Tool = IsValid(EquipmentComponent)
 		? Cast<UToolItemData>(EquipmentComponent->GetActiveEquippable())
 		: nullptr;
 
 	if (!Tool) { return; }
 
-	// Measured to the target's bounds rather than its origin, for the reason
-	// spelled out in Server_HarvestCorpse: a standing player's origin is at
-	// their waist and an animal's is on the floor beneath a body that may be
-	// metres long, so origin to origin spends the allowance on the height
-	// difference before anyone has moved.
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) { return; }
+
+	UResourceRespawnSubsystem* Respawns = World->GetSubsystem<UResourceRespawnSubsystem>();
+	if (!IsValid(Respawns)) { return; }
+
+	// Anything painted and not named in the harvest settings is scenery. Grass
+	// and rubble take the swing and give nothing back.
+	const TSubclassOf<AResourceNode> NodeClass = Respawns->ResolveNodeClass(_FoliageComponent);
+	if (NodeClass == nullptr) { return; }
+
+	// The reach is checked against the instance, because the node it becomes
+	// does not exist yet. Measured to the instance's bounds rather than its
+	// origin, on the same terms as ApplyToolHitToActor: a painted tree's origin
+	// is at its base and the player's is at their waist, so origin to origin
+	// spends most of the allowance on the height difference alone.
+	FTransform InstanceTransform;
+	if (!_FoliageComponent->GetInstanceTransform(_FoliageInstanceIndex, InstanceTransform,
+		/*bWorldSpace=*/ true))
+	{
+		return;
+	}
+
+	const UStaticMesh* InstancedMesh = _FoliageComponent->GetStaticMesh();
+	if (InstancedMesh == nullptr) { return; }
+
 	const float ReachSquared = FMath::Square(Tool->Reach + InteractionRangeTolerance);
+	const FBox InstanceBounds = InstancedMesh->GetBounds().GetBox().TransformBy(InstanceTransform);
+
+	if (InstanceBounds.ComputeSquaredDistanceToPoint(GetActorLocation()) > ReachSquared) { return; }
+
+	AActor* SpawnedNode = Respawns->ReplaceFoliageInstance(_FoliageComponent, _FoliageInstanceIndex, NodeClass);
+
+	AResourceNode* Node = Cast<AResourceNode>(SpawnedNode);
+	if (!IsValid(Node)) { return; }
+
+	// So the node can hand the instance back when it goes, rather than leaving
+	// a hole in the foliage where it stood
+	Node->SetFoliageOrigin(_FoliageComponent, _FoliageInstanceIndex);
+
+	// The swing that stood it up counts. Without this the first blow on every
+	// painted tree does nothing but spawn it, and the player pays a swing for
+	// no wood.
+	ApplyToolHitToActor(Node, Tool);
+}
+
+void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool)
+{
+	if (!IsValid(_Target) || !IsValid(_Tool)) { return; }
+
+	// The client chose the target a round trip ago, so the reach is measured
+	// again here — actor to actor rather than a repeat of the trace, since the
+	// server's camera lags the client's and a re-traced swing would miss fair
+	// hits.
+	//
+	// Measured to the target's bounds rather than its origin. A standing
+	// player's origin is at their waist and an animal's is on the floor beneath
+	// a body that may be metres long, so origin to origin spends the whole
+	// allowance on the height difference before anyone has moved — a bear can be
+	// visibly under the axe and still fail the check.
+	const float ReachSquared = FMath::Square(_Tool->Reach + InteractionRangeTolerance);
 	const FBox TargetBounds = _Target->GetComponentsBoundingBox(/*bNonColliding=*/ true);
 
 	if (TargetBounds.ComputeSquaredDistanceToPoint(GetActorLocation()) > ReachSquared) { return; }
 
-	if (UHealthComponent* TargetHealth = _Target->FindComponentByClass<UHealthComponent>())
+	UHealthComponent* TargetHealth = _Target->FindComponentByClass<UHealthComponent>();
+	if (!IsValid(TargetHealth)) { return; }
+
+	// Branching on what the target carries rather than on what it is. A node is
+	// worked for what it is made of; anything else with a pool is fought. This
+	// is the whole of what the three separate chop, butcher and hit RPCs used to
+	// disagree about, and it is why a rock needed no code here to be minable.
+	if (const UHarvestableComponent* Harvestable = _Target->FindComponentByClass<UHarvestableComponent>())
 	{
-		TargetHealth->DamageActor(Tool->CombatDamage, this);
+		// A tool is deliberately good at one material and poor at the rest. The
+		// rate only changes how many swings this takes: the yield is paid out
+		// against how far down the pool has gone, so a pickaxe on a tree spends
+		// seven times the swings and collects exactly the same wood.
+		const float GatherRate = _Tool->GetGatherRate(Harvestable->GetResourceType());
+		if (GatherRate <= 0.0f) { return; }
+
+		TargetHealth->DamageActor(_Tool->Damage * GatherRate, this);
+		return;
 	}
+
+	// Separate from Damage because a tool is a poor weapon on purpose — it
+	// should fell a tree in a few swings and still lose a fight against magic
+	TargetHealth->DamageActor(_Tool->CombatDamage, this);
+}
+
+bool APlayerCharacter::Server_ShootActor_Validate(AActor* _Target)
+{
+	return true;
 }
 
 void APlayerCharacter::Server_ShootActor_Implementation(AActor* _Target)
@@ -1428,7 +1431,7 @@ void APlayerCharacter::Server_CastSpell_Implementation()
 	// The request named no spell, so there is nothing in it to trust. What gets
 	// cast is resolved from the server's own copy of this pawn — the wand from
 	// its equipment component, the rune and the delivery from its replicated
-	// selection and its own inventory — the same way Server_ChopTree reads the
+	// selection and its own inventory — the same way Server_ToolHit reads the
 	// axe from the server's own hotbar.
 	UWandItemData* Wand = GetEquippedWand();
 	if (!Wand) { return; }

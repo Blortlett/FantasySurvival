@@ -4,6 +4,8 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "GameplayTagContainer.h"
+
 #include "HarvestableComponent.generated.h"
 
 class UHealthComponent;
@@ -38,8 +40,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Harvest")
 	int32 GetRemainingYield() const { return FMath::Max(0, HarvestYield - GrantedYield); }
 
+	UFUNCTION(BlueprintPure, Category = "Harvest")
+	FGameplayTag GetResourceType() const { return ResourceType; }
+
 protected:
 	virtual void BeginPlay() override;
+
+	// What kind of material this is worked for — Harvest.Wood, Harvest.Stone.
+	//
+	// Names the node to the tool swinging at it rather than to this component,
+	// which never reads it. A tool looks the tag up to find how fast it works
+	// this material and what it sounds like hitting it, so one tag is what makes
+	// an axe good at trees and poor at rock.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Harvest")
+	FGameplayTag ResourceType;
 
 	// What this is worth, and what it is worth it in
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Harvest")

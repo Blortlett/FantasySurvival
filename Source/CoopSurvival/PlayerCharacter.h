@@ -8,6 +8,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Sound/SoundAttenuation.h"
+#include "GameplayTagContainer.h"
 #include "VitalsComponent.h"
 #include "PlayerCharacterAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -18,7 +19,6 @@
 #include "FoliageType.h"
 #include "FoliageType_InstancedStaticMesh.h"
 #include "InstancedFoliageActor.h"
-#include "TreeBase.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h" 
 #include "SoundReplicationComponent.h"
@@ -219,27 +219,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "ParticleFX")
 	TObjectPtr<UNiagaraSystem> HitParticleEffect;
 
-	//
-	// Tree cutting
-	//
-
-	// Damage and reach live on UToolItemData now, so a better axe can hit
-	// harder without the character knowing anything about it
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TreeCutting")
-	TObjectPtr<UFoliageType> TreeFoliageType;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TreeCutting")
-	TSubclassOf<ATreeBase> TreeBaseActor;
-
-	// Removes tree for everyone
-	// IMPORTANT index may not be the same if removal of foliage is not handled by server
-	UFUNCTION(Server, Reliable)
-	void ServerReplaceFoliageTree(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex);
-
-	UFUNCTION(NetMulticast, Reliable)
-	void MulticastReplaceFoliageTree(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex);
-
+	// Damage, reach and gather rates live on UToolItemData, and which node a
+	// painted instance stands up as lives in UHarvestSettings. The pawn swings
+	// and reports what it hit; nothing about trees or rock is known here.
 
 
 	// Puts building pieces and deployables into the world
@@ -387,28 +369,45 @@ protected:
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_Interact(AActor* _Target);
 
-	// Applies a swing's damage. The client picked the tree, so reach is
-	// measured again here, and the tool is read from the server's own hotbar
-	// rather than sent — a client can't claim to be swinging something it
-	// isn't holding.
+	// Applies a landed swing, whatever it landed on.
+	//
+	// One entry point for every target a tool can meet, because the checks in
+	// front of the damage are the same for all of them: the tool comes from the
+	// server's own hotbar rather than off the wire, so a client cannot name its
+	// own damage number, and the reach is measured again here because the trace
+	// that chose the target ran on the client.
+	//
+	// What differs is only which component the target carries, and that is read
+	// from the target rather than decided by the caller — a node is harvested,
+	// anything else with a health pool is damaged. Three RPCs that each
+	// re-derived the same preamble collapsed into this one.
 	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_ChopTree(ATreeBase* _Tree);
+	void Server_ToolHit(AActor* _Target);
 
-	// Takes a swing out of a carcass, on the same terms as Server_ChopTree — the
-	// client picked the body, the server reads the tool and re-checks the reach.
-	// A client that names its own damage number would be naming its own yield.
+	// A swing that landed on a painted foliage instance, which has no actor to
+	// hit yet. The server stands the node up in its place and puts this swing
+	// into it, so the first blow costs the same as every one after it.
 	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_HarvestCorpse(ACorpse* _Corpse);
+	void Server_ToolHitFoliage(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex);
 
-	// Applies a shot's damage, on the same terms as Server_ChopTree
+	// Applies a shot's damage, on the same terms as Server_ToolHit
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_ShootActor(AActor* _Target);
 
-	// A swing that landed on something alive rather than on a tree or a corpse.
-	// Same terms again — the client picked the target, the server reads the tool
-	// from its own hotbar and re-checks the reach.
-	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_ToolHitActor(AActor* _Target);
+	// Shared by both of the above: the reach check and the damage, once the
+	// target is an actor the server is holding.
+	void ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool);
+
+	// What a swing landed on, as a Harvest.* tag. A node names its own material;
+	// anything else is sorted into flesh or ground by whether it can be hurt.
+	//
+	// The one key both halves of a tool's tuning are looked up by — how fast it
+	// works the material, and what it sounds like doing so.
+	static FGameplayTag ResolveImpactTag(const AActor* _Target);
+
+	// Plays the tool's sound for the material struck, falling back to its
+	// single hit sound when the map names nothing for it.
+	void PlayToolImpactSound(const UToolItemData* _Tool, FGameplayTag _ResourceType);
 
 	//
 	// Magic
@@ -441,7 +440,7 @@ protected:
 
 	// Asks the server to cast. Carries nothing: the rune, the attack type and
 	// the wand are all read from the server's own copy of this pawn, the same
-	// way Server_ChopTree reads the axe from the server's own hotbar.
+	// way Server_ToolHit reads the axe from the server's own hotbar.
 	//
 	// Every check the client already made is made again here. A client that
 	// lies can fake the montage and the sound on its own screen and gets

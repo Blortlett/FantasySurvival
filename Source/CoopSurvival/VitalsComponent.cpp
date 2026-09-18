@@ -7,6 +7,14 @@
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
+UVitalsComponent::UVitalsComponent()
+{
+	// Turned back on. UHealthComponent leaves tick off for the thousands of
+	// pools that only move when something hits them; hunger and temperature
+	// drain continuously, so this subclass is the one that needs a frame.
+	PrimaryComponentTick.bCanEverTick = true;
+}
+
 void UVitalsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);

@@ -22,9 +22,6 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
-	// Called when the game starts
-	virtual void BeginPlay() override;
-
 	//
 	// Properties
 	//
@@ -32,16 +29,16 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Health")
 	float Health = 100.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Health")
+	// Replicated because anything showing a bar, or reading how far through
+	// something is, needs both ends of the pool. InitialiseHealth writes this on
+	// the server for actors whose durability is not a class default, and without
+	// replication a client keeps reading the default it was compiled with.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Replicated, Category = "Health")
 	float MaxHealth = 100.0f;
 
 	bool IsDamageEnabled = true;
 
 public:	
-	// Called every frame
-	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
-
-
 	// Damages actor and dies when health is 0 or bellow
 	UFUNCTION(BlueprintCallable, Category = "Health")
 	void DamageActor(float Damage, AActor* Attacker = nullptr);
@@ -71,4 +68,16 @@ public:
 	// something is rather than how much is left — see UHarvestableComponent.
 	UFUNCTION(BlueprintPure, Category = "Health")
 	float GetMaxHealth() const { return MaxHealth; }
+
+	// How far through the pool is, from 0 at full to 1 at empty.
+	//
+	// The one number two separate systems are driven by: UHarvestableComponent
+	// pays out against it, and ARockNode picks which mesh to show from it. Both
+	// reading the same fraction is what stops a rock's appearance and its payout
+	// from ever disagreeing.
+	UFUNCTION(BlueprintPure, Category = "Health")
+	float GetDepletionFraction() const
+	{
+		return MaxHealth > 0.0f ? FMath::Clamp(1.0f - (Health / MaxHealth), 0.0f, 1.0f) : 1.0f;
+	}
 };
