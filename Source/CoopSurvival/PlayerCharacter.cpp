@@ -287,20 +287,27 @@ void APlayerCharacter::BeginPlay()
 	}
 }
 
-void APlayerCharacter::GiveDebugItems()
+// Runs one debug loadout list into one container. Blank and zero-count lines
+// are skipped so a half-filled row in the editor doesn't stop the rest of the
+// list, and the remainder is dropped — what won't fit the slots isn't carried
+// anywhere else.
+static void ApplyDebugGrants(UInventoryComponent* _Target, const TArray<FDebugItemGrant>& _Grants)
 {
-	for (const FDebugItemGrant& Grant : TestItemGrants)
+	if (!IsValid(_Target)) { return; }
+
+	for (const FDebugItemGrant& Grant : _Grants)
 	{
 		if (!IsValid(Grant.ItemDef) || Grant.Count <= 0) { continue; }
 
-		int32 HotbarRemainder = 0;
-		const bool AddedToHotbar = IsValid(HotbarComponent)
-			&& HotbarComponent->AddItem(Grant.ItemDef, Grant.Count, HotbarRemainder);
-
-		int32 InventoryRemainder = 0;
-		const bool AddedToInventory = IsValid(InventoryComponent)
-			&& InventoryComponent->AddItem(Grant.ItemDef, Grant.Count, InventoryRemainder);
+		int32 Remainder = 0;
+		_Target->AddItem(Grant.ItemDef, Grant.Count, Remainder);
 	}
+}
+
+void APlayerCharacter::GiveDebugItems()
+{
+	ApplyDebugGrants(HotbarComponent, HotbarTestItemGrants);
+	ApplyDebugGrants(InventoryComponent, InventoryTestItemGrants);
 }
 
 // Called every frame

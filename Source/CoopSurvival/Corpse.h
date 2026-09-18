@@ -67,8 +67,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Corpse")
 	TObjectPtr<UHealthComponent> HealthComponent;
 
-	// What the animal is worth and what it is worth it in. Set HarvestItem and
-	// HarvestYield on this component.
+	// What the animal is worth and what it is worth it in. Fill in Yields on
+	// this component — one entry for a carcass that is only meat, more if
+	// something else comes off it.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Corpse")
 	TObjectPtr<UHarvestableComponent> HarvestableComponent;
 

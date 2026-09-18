@@ -340,14 +340,20 @@ protected:
 	// FPWeaponSocketName the arms skeleton doesn't actually have.
 	void ValidateFPRig(float _AuthoredCameraFOV) const;
 
-	// Handed to the player on spawn, into the hotbar and the backpack both.
-	// AddItem fills empty slots in order, so the list order is the hotbar order
-	// — put the axe first and it lands on key 1.
+	// Handed to the player on spawn, into the hotbar only. AddItem fills empty
+	// slots in order, so the list order is the hotbar order — put the axe first
+	// and it lands on key 1.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug")
-	TArray<FDebugItemGrant> TestItemGrants;
+	TArray<FDebugItemGrant> HotbarTestItemGrants;
 
-	// Fills the hotbar and inventory from TestItemGrants. Server only, since
-	// the slots replicate down from there.
+	// Handed to the player on spawn, into the backpack only. The two lists are
+	// filled independently, so an item wanted in both places is listed in both.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug")
+	TArray<FDebugItemGrant> InventoryTestItemGrants;
+
+	// Fills the hotbar from HotbarTestItemGrants and the backpack from
+	// InventoryTestItemGrants. Server only, since the slots replicate down from
+	// there.
 	void GiveDebugItems();
 
 	//
