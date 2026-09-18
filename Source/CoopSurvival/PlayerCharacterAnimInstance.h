@@ -113,11 +113,14 @@ protected:
 
 	// The look angle that reaches the end of the aim offset's axis, in degrees.
 	// AO_Rifle and AO_Pistol are authored over -1 to 1 rather than in degrees,
-	// so the look angles are divided by this to land on that range. The default
-	// is ACoopPlayerCameraManager's pitch clamp, which puts the far end of the
-	// look range exactly on the offset's last pose.
+	// so the look angles are divided by this to land on that range.
+	//
+	// The default is the wider half of ACoopPlayerCameraManager's pitch clamp,
+	// which is asymmetric — so looking fully up reaches the offset's last pose
+	// and looking fully down stops a little short of it. Split this into a pair
+	// if that reads wrong.
 	UPROPERTY(EditDefaultsOnly, Category = "Aim")
-	float AimOffsetAxisRange = 89.0f;
+	float AimOffsetAxisRange = 80.0f;
 
 	// AimPitch and AimYaw mapped onto -1 to 1 by AimOffsetAxisRange, and clamped
 	// there. Wire the aim offset's pitch and yaw pins to these rather than to

@@ -28,6 +28,14 @@
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 
+// Where the view sits inside the arms rig's head, taken from the UE first
+// person template. The rotation orients the component against the head bone's
+// axes; bUsePawnControlRotation overwrites the world rotation every frame, so
+// what survives to runtime is the location.
+static const FName CameraHeadSocket = TEXT("head");
+static const FVector CameraHeadOffset(-2.8f, 5.89f, 0.0f);
+static const FRotator CameraHeadRotation(0.0f, 90.0f, -90.0f);
+
 // Sets default values
 APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer.SetDefaultSubobjectClass<UCoopCharacterMovementComponent>(
@@ -39,29 +47,7 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	bReplicates = true;
 	SetReplicateMovement(true);
 
-	CameraComponent = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
-	CameraComponent->SetupAttachment(RootComponent);
-
-	// The camera takes its rotation from the controller rather than being aimed
-	// by hand. That makes the control rotation the single source of view
-	// direction, which is what ServerMove and RemoteViewPitch already carry
-	// between machines.
-	CameraComponent->bUsePawnControlRotation = true;
-
-	// Everything tagged EFirstPersonPrimitiveType::FirstPerson is rendered
-	// through these two instead of the world lens.
-	//
-	// The scale is what keeps the arms out of the walls: it shrinks the rig
-	// towards the camera on the GPU until it is small enough not to intersect
-	// the scene, while the field of view undoes the foreshortening that
-	// shrinking would otherwise cause. Neither works without the other — a
-	// scaled rig at the world FOV looks like a doll's hands, and an unscaled rig
-	// at any FOV still occupies the room it is standing in.
-	CameraComponent->bEnableFirstPersonFieldOfView = true;
-	CameraComponent->FirstPersonFieldOfView = HipFirstPersonFOV;
-
-	CameraComponent->bEnableFirstPersonScale = true;
-	CameraComponent->FirstPersonScale = 0.6f;
+	// The camera is built further down, once the arms rig it hangs off exists
 
 	VoiceLocation = CreateDefaultSubobject<USceneComponent>(TEXT("VoiceLocation"));
 	VoiceLocation->SetupAttachment(RootComponent);
@@ -110,6 +96,34 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	// Arms sit inches from the camera. Shadows from them are all artefact.
 	ArmsMesh->bCastDynamicShadow = false;
 	ArmsMesh->CastShadow = false;
+
+	// The view rides the arms rig's own head. That is what lets the warp rig
+	// frame the first person view: its job is to place the head, and the camera
+	// goes wherever the head goes, so the arms are framed by construction
+	// instead of by matching two things up by hand.
+	//
+	// Rotation still comes from the control rotation — bUsePawnControlRotation
+	// overwrites it every frame — so only the location is inherited from the
+	// bone, and look direction stays the value every machine already agrees on.
+	CameraComponent = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
+	CameraComponent->SetupAttachment(ArmsMesh, CameraHeadSocket);
+	CameraComponent->SetRelativeLocationAndRotation(CameraHeadOffset, CameraHeadRotation);
+	CameraComponent->bUsePawnControlRotation = true;
+
+	// Everything tagged EFirstPersonPrimitiveType::FirstPerson is rendered
+	// through these two instead of the world lens.
+	//
+	// The scale is what keeps the arms out of the walls: it shrinks the rig
+	// towards the camera on the GPU until it is small enough not to intersect
+	// the scene, while the field of view undoes the foreshortening that
+	// shrinking would otherwise cause. Neither works without the other — a
+	// scaled rig at the world FOV looks like a doll's hands, and an unscaled rig
+	// at any FOV still occupies the room it is standing in.
+	CameraComponent->bEnableFirstPersonFieldOfView = true;
+	CameraComponent->FirstPersonFieldOfView = HipFirstPersonFOV;
+
+	CameraComponent->bEnableFirstPersonScale = true;
+	CameraComponent->FirstPersonScale = 0.6f;
 
 	FPWeaponMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FPWeaponMesh"));
 	FPWeaponMesh->SetupAttachment(ArmsMesh, FPWeaponSocketName);
@@ -227,6 +241,18 @@ void APlayerCharacter::BeginPlay()
 		// already evaluated this frame. Without this the copy reads whatever was
 		// left from the previous frame and the first person rig trails by one.
 		ArmsMesh->AddTickPrerequisiteComponent(GetMesh());
+
+		// Re-attached for the same reason the arms are: SetupAttachment writes
+		// the C++ default and nothing else, and the Blueprint was saved while
+		// the camera hung off the capsule. Snapping clears the placement that
+		// came with it, and the offset then puts the view inside the rig's head.
+		if (IsValid(CameraComponent))
+		{
+			CameraComponent->AttachToComponent(ArmsMesh,
+				FAttachmentTransformRules::SnapToTargetIncludingScale, CameraHeadSocket);
+
+			CameraComponent->SetRelativeLocationAndRotation(CameraHeadOffset, CameraHeadRotation);
+		}
 	}
 
 	// Read this before the priming call below, which overwrites the camera's FOV
@@ -318,6 +344,7 @@ void APlayerCharacter::Tick(float DeltaTime)
 	UpdateViewPitch(DeltaTime);
 	UpdateFootsteps(DeltaTime);
 	UpdateAim(DeltaTime);
+
 
 	if (ShowADSDebug && IsLocallyControlled())
 	{
@@ -1703,6 +1730,18 @@ void APlayerCharacter::ValidateFPRig(float _AuthoredCameraFOV) const
 			*FPWeaponSocketName.ToString());
 	}
 
+	// The camera hangs off this socket, so a skeleton without it drops the view
+	// to the component root — down at the rig's feet — rather than leaving it
+	// somewhere merely wrong. Worth its own line from the weapon socket check,
+	// since this one takes the whole view with it.
+	if (!ArmsMesh->DoesSocketExist(CameraHeadSocket))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("APlayerCharacter: the arms skeleton has no socket named '%s', which is where ")
+			TEXT("the camera attaches. The view will sit at the rig's feet."),
+			*CameraHeadSocket.ToString());
+	}
+
 	// The sight socket isn't checked here: which one matters depends on the
 	// equipped weapon, and nothing is equipped this early. The ADS debug
 	// overlay reports it once a gun is actually in hand.
@@ -1712,16 +1751,28 @@ void APlayerCharacter::DrawADSDebug() const
 {
 	if (!GEngine) { return; }
 
+	// Every PIE client is locally controlled inside its own world, and GEngine's
+	// screen messages are one map shared by all of them — so a single set of
+	// keys has each client's pawn overwriting the last one to tick, and every
+	// viewport then draws whichever won. Spacing the keys by local player gives
+	// each client its own rows, and the heading names which is which.
+	int32 LocalPlayerIndex = 0;
+
+	if (APlayerController* OwningController = Cast<APlayerController>(GetController()))
+	{
+		LocalPlayerIndex = FMath::Max(0, UGameplayStatics::GetPlayerControllerID(OwningController));
+	}
+
 	// Fixed keys so each line rewrites itself in place instead of scrolling
-	constexpr int32 KeyBase = 8100;
+	const int32 KeyBase = 8100 + (LocalPlayerIndex * 100);
 	constexpr float Duration = 0.0f;
 
 	const FColor Heading = FColor::Yellow;
 	const FColor Value = FColor::Cyan;
 
 	GEngine->AddOnScreenDebugMessage(KeyBase + 0, Duration, Heading,
-		FString::Printf(TEXT("[ADS]  Aiming: %s   Alpha: %.3f"),
-			IsAiming ? TEXT("YES") : TEXT("no"), AimAlpha));
+		FString::Printf(TEXT("[ADS] P%d  Aiming: %s   Alpha: %.3f"),
+			LocalPlayerIndex, IsAiming ? TEXT("YES") : TEXT("no"), AimAlpha));
 
 	const float CurrentFOV = IsValid(CameraComponent) ? CameraComponent->FieldOfView : 0.0f;
 	GEngine->AddOnScreenDebugMessage(KeyBase + 1, Duration, Value,
@@ -1735,33 +1786,26 @@ void APlayerCharacter::DrawADSDebug() const
 		FString::Printf(TEXT("  FPFOV now %.1f    hip %.1f -> aim %.1f"),
 			CurrentFPFOV, HipFirstPersonFOV, AimFirstPersonFOV));
 
-	// The camera measured against the capsule. Nothing in the game writes this
-	// location, so it should never change — a view that sinks or rises while
-	// this line holds still is the rig moving, not the camera.
+	// The camera hangs off the arms rig's head, so its relative location is the
+	// fixed offset inside that bone and says nothing about where the player's
+	// eye ended up. Height above the capsule's bottom is the number that does:
+	// it is what the warp rig moves when it places the head, and what decides
+	// whether the character feels the right size standing in a doorway.
 	if (IsValid(CameraComponent))
 	{
+		float EyeHeight = 0.0f;
+
+		if (const UCapsuleComponent* Capsule = GetCapsuleComponent())
+		{
+			const float FeetZ = GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight();
+			EyeHeight = CameraComponent->GetComponentLocation().Z - FeetZ;
+		}
+
 		GEngine->AddOnScreenDebugMessage(KeyBase + 9, Duration, Value,
-			FString::Printf(TEXT("  CAM   loc %s from capsule   pitch %.1f"),
+			FString::Printf(TEXT("  CAM   eye %.1f above feet   in head %s   pitch %.1f"),
+				EyeHeight,
 				*CameraComponent->GetRelativeLocation().ToCompactString(),
 				CameraComponent->GetRelativeRotation().Pitch));
-	}
-
-	// The same camera expressed in the body mesh's space, which is the space the
-	// warp rig's controls are authored in. Both components hang off the capsule
-	// at fixed offsets, so this location is the same on every frame and in every
-	// pose — it is the one place Ctrl_CameraLock belongs. Copy it across.
-	//
-	// The rotation moves with the look and is printed only to confirm the pitch
-	// reaching the rig matches the pitch on the CAM line above.
-	if (IsValid(CameraComponent) && IsValid(GetMesh()))
-	{
-		const FTransform CameraInMeshSpace = CameraComponent->GetComponentTransform()
-			.GetRelativeTransform(GetMesh()->GetComponentTransform());
-
-		GEngine->AddOnScreenDebugMessage(KeyBase + 11, Duration, FColor::Yellow,
-			FString::Printf(TEXT("  WARP  camera in mesh space  loc %s   (pitch %.1f)"),
-				*CameraInMeshSpace.GetLocation().ToCompactString(),
-				CameraInMeshSpace.Rotator().Pitch));
 	}
 
 	const UWeaponTypeData* Weapon = GetEquippedWeapon();

@@ -71,6 +71,11 @@ struct FDebugItemGrant
  * depth-tested on their own range so they cannot punch through a wall, while the
  * body stays in world space where everyone else can see it.
  *
+ * The camera hangs off the arms rig's own head, so wherever the warp rig puts
+ * that head is where the view goes and the arms frame themselves. Its rotation
+ * still comes from the control rotation, so only the position is inherited from
+ * the animation.
+ *
  * Inventory, hotbar, equipment, building, vitals and proximity voice all hang
  * off this one class, so there is a single pawn for every Cast<APlayerCharacter>
  * in the controller, enemy spawner, quest component and player state to find.
@@ -153,6 +158,7 @@ protected:
 	// skeleton, so this can name the same socket the body uses.
 	UPROPERTY(EditDefaultsOnly, Category = "First Person")
 	FName FPWeaponSocketName = "WeaponSocket";
+
 
 	//
 	// Sound

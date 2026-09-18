@@ -5,8 +5,10 @@
 
 ACoopPlayerCameraManager::ACoopPlayerCameraManager()
 {
-	// Just short of straight up and straight down. Going the whole 90 lets the
-	// view roll over the pole, which flips the world upside down for a frame.
-	ViewPitchMin = -89.0f;
-	ViewPitchMax = 89.0f;
+	// The UE first person template's limits. Short of straight up and down —
+	// going the whole 90 lets the view roll over the pole and flip the world
+	// upside down for a frame — and tighter than that again because the warp
+	// rig the camera hangs off cannot frame the arms past these angles.
+	ViewPitchMin = -70.0f;
+	ViewPitchMax = 80.0f;
 }
