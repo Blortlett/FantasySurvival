@@ -175,6 +175,30 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Equipment")
 	bool HasHoldPose = false;
 
+	// Weights for the pair of layered blends that sit above the upper body one
+	// and put an arm back where it started: 1 is the arm on locomotion, 0 is the
+	// arm on the hold pose. Wire each to a Layered blend per bone whose base is
+	// the pose so far, whose blend pose is the cached locomotion output, and
+	// whose branch filter is that side's clavicle.
+	//
+	// Rooting them at the clavicle and running them after the montage slot is
+	// what makes an arm ignore the swing as well as the carry pose — there is
+	// one mask, not one per state, so nothing has to be tracked as a montage
+	// starts and stops.
+	//
+	// Floats rather than the stance's enum so a swap between two items that
+	// disagree about an arm settles over a few frames instead of snapping.
+	UPROPERTY(BlueprintReadOnly, Category = "Equipment")
+	float LeftArmLocomotionAlpha = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Equipment")
+	float RightArmLocomotionAlpha = 0.0f;
+
+	// Matches WeaponIKInterpSpeed, so every part of an equip swap lands over the
+	// same handful of frames rather than the arms arriving after the hands
+	UPROPERTY(EditDefaultsOnly, Category = "Equipment")
+	float ArmLayerInterpSpeed = 12.0f;
+
 	// Alpha for the two bone IK that pulls the hands onto the rifle's grips.
 	// Those solvers aim at a weapon that isn't in the hands once anything else
 	// is equipped, so they fade out with it rather than fighting the hold pose.

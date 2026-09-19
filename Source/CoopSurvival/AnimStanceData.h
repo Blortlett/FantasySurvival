@@ -12,12 +12,31 @@ class UAnimSequenceBase;
 class UBlendSpace;
 
 /**
+ * Where one arm's pose comes from while a stance's upper body layer is active.
+ *
+ * The layer is filtered at the spine, so it reaches both arms by default. An arm
+ * set to Locomotion is pulled back off it and onto the base — it keeps swinging
+ * with the walk cycle while the other one holds the item.
+ */
+UENUM(BlueprintType)
+enum class EStanceArmSource : uint8
+{
+	// The arm stays on the locomotion base. It ignores the hold pose and the
+	// action montage alike — the mask sits above the montage slot, so an arm
+	// held back from the carry pose is held back from the swing as well.
+	Locomotion,
+
+	// The arm takes the hold pose, and whatever montage plays over it.
+	Item
+};
+
+/**
  * How the rig stands, walks and runs while carrying one kind of thing.
  *
  * A stance is a locomotion base plus an optional upper body layer. The base is
  * the whole body — stance, hips, legs and arms — and the layer restyles the
- * torso and arms over the top of it from the spine up. Those two pieces cover
- * every case the character has:
+ * torso from the spine up, taking as many of the arms with it as RightArm and
+ * LeftArm allow. Those two pieces cover every case the character has:
  *
  *   Unarmed   unarmed locomotion,  no layer
  *   Rifle     rifle locomotion,    no layer — the base is already holding one
@@ -68,6 +87,25 @@ public:
 	// since its base is already posed around the weapon.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stance|Upper Body")
 	TObjectPtr<UAnimSequenceBase> HoldPose;
+
+	// Which arms the hold pose is allowed to keep. The layer is filtered at the
+	// spine and so arrives holding both; an arm named Locomotion here is blended
+	// back onto the base afterwards, at the clavicle.
+	//
+	// The default is one hand on the item and one hand free, which is what an
+	// animation posing a single arm wants — the arm it never posed stays out of
+	// the way instead of carrying whatever the source file left there. A pose
+	// authored for both hands sets LeftArm to Item; an item carried in the left
+	// hand swaps the pair over, and moves TPAttachSocket to match.
+	//
+	// Both arms on Locomotion leaves the layer dressing the torso alone. Neither
+	// field does anything without a HoldPose, since there is no layer to be held
+	// back from.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stance|Upper Body")
+	EStanceArmSource RightArm = EStanceArmSource::Item;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stance|Upper Body")
+	EStanceArmSource LeftArm = EStanceArmSource::Locomotion;
 
 	// Weight for the Two Bone IK that drags the hands onto the rifle's grips.
 	// Those solvers aim at a weapon that isn't in the hands once anything else

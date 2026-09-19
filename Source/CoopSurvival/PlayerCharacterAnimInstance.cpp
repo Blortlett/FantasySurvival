@@ -117,6 +117,23 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 
 	HasHoldPose = HoldPose != nullptr;
 
+	// An arm can only be pulled back off a layer that exists. Without one the
+	// targets are zero, which leaves the two blends weightless and lets the
+	// graph skip the branch rather than blending locomotion over itself.
+	const bool HasUpperBodyLayer = HasHoldPose && IsValid(Stance);
+
+	const float LeftArmTarget =
+		(HasUpperBodyLayer && Stance->LeftArm == EStanceArmSource::Locomotion) ? 1.0f : 0.0f;
+
+	const float RightArmTarget =
+		(HasUpperBodyLayer && Stance->RightArm == EStanceArmSource::Locomotion) ? 1.0f : 0.0f;
+
+	LeftArmLocomotionAlpha =
+		FMath::FInterpTo(LeftArmLocomotionAlpha, LeftArmTarget, _DeltaSeconds, ArmLayerInterpSpeed);
+
+	RightArmLocomotionAlpha =
+		FMath::FInterpTo(RightArmLocomotionAlpha, RightArmTarget, _DeltaSeconds, ArmLayerInterpSpeed);
+
 	const float WeaponIKTarget = IsValid(Stance) ? Stance->HandIKAlpha : 0.0f;
 	WeaponIKAlpha = FMath::FInterpTo(WeaponIKAlpha, WeaponIKTarget, _DeltaSeconds, WeaponIKInterpSpeed);
 }
