@@ -7,7 +7,7 @@
 #include "RuneItemData.h"
 #include "SpellProjectile.h"
 
-void UProjectileAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _Rune)
+void UProjectileAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _Rune, float _ChargeSeconds)
 {
 	if (!IsValid(_Caster) || !IsValid(_Rune) || !ProjectileClass) { return; }
 
@@ -45,7 +45,7 @@ void UProjectileAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _R
 
 	if (!IsValid(Projectile)) { return; }
 
-	Projectile->InitialiseFromCast(_Caster, _Rune);
+	Projectile->InitialiseFromCast(_Caster, _Rune, GetDamageMultiplier(_ChargeSeconds));
 
 	Projectile->FinishSpawning(FTransform(AimRotation, SpawnLocation));
 }

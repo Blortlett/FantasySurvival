@@ -51,9 +51,48 @@ public:
 	// shield. Damage and colour come off _Rune, everything about the shape of
 	// the delivery comes off this asset.
 	//
-	// Server only, and called only after APlayerCharacter::Server_CastSpell has
-	// re-read the selection from its own state, re-checked the cooldown and
-	// spent the runes. By the time this runs the cast has been paid for, so it
-	// has no refusing left to do.
-	virtual void Execute(APlayerCharacter* _Caster, URuneItemData* _Rune) {}
+	// _ChargeSeconds is how long the button was held before this fired, zero
+	// for a delivery that goes off on the press. It is measured by the server
+	// between Server_BeginCast and Server_EndCast and clamped to
+	// GetMaxChargeSeconds, never reported by the client, for the same reason
+	// the client names no spell: a client that could report its own charge
+	// could report a full one instantly.
+	//
+	// Server only, and called only after APlayerCharacter has re-read the
+	// weapon from its own state, re-checked the cooldown and spent the runes.
+	// By the time this runs the cast has been paid for, so it has no refusing
+	// left to do.
+	virtual void Execute(APlayerCharacter* _Caster, URuneItemData* _Rune, float _ChargeSeconds) {}
+
+	// The button coming back up, for a delivery that was still going. A shield
+	// comes down here. Server only, and it is called on every release whether
+	// or not anything was cast, so a delivery with no standing state ignores
+	// it.
+	virtual void OnRelease(APlayerCharacter* _Caster) {}
+
+	//
+	// How the button drives it
+	//
+
+	// Whether holding the button keeps casting. The Cooldown above then sets
+	// the rate and nothing else does, so automatic fire needs no timing of its
+	// own — it is the single-shot path asked again every frame, refused until
+	// the cooldown has run.
+	virtual bool RepeatsWhileHeld() const { return false; }
+
+	// Seconds of wind-up this delivery can be charged for, and the clamp on
+	// what a charge is worth.
+	//
+	// Zero means the delivery fires on the press and the release only reaches
+	// OnRelease. Above zero means the press starts a wind-up that costs
+	// nothing, and the release is what spends the runes and casts.
+	//
+	// A delivery cannot both repeat and charge: holding the button is the
+	// input for each, so RepeatsWhileHeld is ignored while this is above zero.
+	virtual float GetMaxChargeSeconds() const { return 0.0f; }
+
+	// The shortest wind-up worth throwing. A release below this spends nothing
+	// and casts nothing, so a charged delivery cannot be tapped like an instant
+	// one. Meaningless while GetMaxChargeSeconds is zero.
+	virtual float GetMinChargeSeconds() const { return 0.0f; }
 };

@@ -48,7 +48,11 @@ public:
 	// Called on the server between SpawnActorDeferred and FinishSpawning, so
 	// the colour is set before the actor first replicates and arrives on the
 	// other machines already tinted rather than white for a frame.
-	void InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData* _Rune);
+	//
+	// _DamageMultiplier scales the rune's number once, here, for a delivery
+	// that was charged. It is applied at spawn and never replicated, so the
+	// bolt carries a single damage figure however it was paid for.
+	void InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData* _Rune, float _DamageMultiplier = 1.0f);
 
 protected:
 	virtual void BeginPlay() override;
@@ -125,6 +129,20 @@ protected:
 	void OnProjectileHit(UPrimitiveComponent* _HitComponent, AActor* _OtherActor,
 	                     UPrimitiveComponent* _OtherComponent, FVector _NormalImpulse,
 	                     const FHitResult& _Hit);
+
+	// Shields, which overlap rather than block.
+	//
+	// A barrier cannot block: a 90 degree shield has to let through the bolts
+	// arriving outside its arc, and a hit that has already stopped the bolt
+	// cannot be taken back. So the bolt passes into the barrier and asks it
+	// whether this direction is covered — see AShieldBarrier::CoversLocation.
+	//
+	// The caster is not excluded here the way it is from a hit. You cannot cast
+	// out of your own shield, and that is what a full circle of one costs.
+	UFUNCTION()
+	void OnProjectileOverlap(UPrimitiveComponent* _OverlappedComponent, AActor* _OtherActor,
+	                         UPrimitiveComponent* _OtherComponent, int32 _OtherBodyIndex,
+	                         bool _FromSweep, const FHitResult& _Sweep);
 
 	// Cosmetics for the hit, run everywhere. The damage is applied on the
 	// server alone in OnProjectileHit; this is the half that has to reach the

@@ -442,7 +442,8 @@ void APlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	// needs it to cast, but Phase 2 wants the other players to be able to see
 	// which element is in your hand before it arrives in theirs.
 	DOREPLIFETIME(APlayerCharacter, SelectedRune);
-	DOREPLIFETIME(APlayerCharacter, SelectedAttackType);
+	DOREPLIFETIME(APlayerCharacter, bIsCharging);
+	DOREPLIFETIME(APlayerCharacter, ChargingSlot);
 }
 
 void APlayerCharacter::PossessedBy(AController* _Controller)
@@ -483,6 +484,10 @@ void APlayerCharacter::OnDeath(AActor* _Attacker)
 	{
 		VitalsComponent->SetDamageEnabled(false);
 	}
+
+	// Before the dead state, so a shield still up comes down with the player
+	// rather than standing over the body
+	CancelCasts();
 
 	ApplyDeadState();
 
@@ -675,6 +680,59 @@ void APlayerCharacter::UsePrimary()
 	{
 		Equipped->UsePrimary(this);
 	}
+}
+
+void APlayerCharacter::HoldPrimary()
+{
+	if (bIsDead) { return; }
+
+	if (!IsValid(EquipmentComponent)) { return; }
+
+	if (UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable())
+	{
+		Equipped->HoldPrimary(this);
+	}
+}
+
+void APlayerCharacter::ReleasePrimary()
+{
+	if (!IsValid(EquipmentComponent)) { return; }
+
+	if (UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable())
+	{
+		Equipped->ReleasePrimary(this);
+	}
+}
+
+void APlayerCharacter::UseSecondary()
+{
+	if (bIsDead) { return; }
+
+	if (!IsValid(EquipmentComponent)) { return; }
+
+	if (UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable())
+	{
+		Equipped->UseSecondary(this);
+	}
+}
+
+void APlayerCharacter::ReleaseSecondary()
+{
+	if (!IsValid(EquipmentComponent)) { return; }
+
+	if (UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable())
+	{
+		Equipped->ReleaseSecondary(this);
+	}
+}
+
+bool APlayerCharacter::HasSecondaryUse() const
+{
+	if (!IsValid(EquipmentComponent)) { return false; }
+
+	const UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable();
+
+	return Equipped && Equipped->HasSecondaryUse();
 }
 
 EEquippedCategory APlayerCharacter::GetEquippedCategory() const
@@ -1240,24 +1298,6 @@ UWandItemData* APlayerCharacter::GetEquippedWand() const
 		: nullptr;
 }
 
-TArray<UAttackTypeData*> APlayerCharacter::GetAllowedAttackTypes() const
-{
-	TArray<UAttackTypeData*> AttackTypes;
-
-	if (const UWandItemData* Wand = GetEquippedWand())
-	{
-		for (const TObjectPtr<UAttackTypeData>& AttackType : Wand->AllowedAttackTypes)
-		{
-			if (IsValid(AttackType))
-			{
-				AttackTypes.Add(AttackType);
-			}
-		}
-	}
-
-	return AttackTypes;
-}
-
 TArray<URuneItemData*> APlayerCharacter::GetCarriedRunes() const
 {
 	TArray<URuneItemData*> Runes;
@@ -1346,25 +1386,6 @@ URuneItemData* APlayerCharacter::ResolveCastRune() const
 	return Runes.Num() > 0 ? Runes[0] : nullptr;
 }
 
-UAttackTypeData* APlayerCharacter::ResolveCastAttackType(const UWandItemData* _Wand) const
-{
-	if (!IsValid(_Wand)) { return nullptr; }
-
-	// A choice made while holding a different wand may be one this wand does
-	// not grant, so what is in the player's hands decides either way
-	if (IsValid(SelectedAttackType) && _Wand->AllowsAttackType(SelectedAttackType))
-	{
-		return SelectedAttackType;
-	}
-
-	for (const TObjectPtr<UAttackTypeData>& AttackType : _Wand->AllowedAttackTypes)
-	{
-		if (IsValid(AttackType)) { return AttackType; }
-	}
-
-	return nullptr;
-}
-
 bool APlayerCharacter::IsCastOffCooldown(float _LastCastTime, float _Cooldown) const
 {
 	const UWorld* World = GetWorld();
@@ -1382,36 +1403,10 @@ void APlayerCharacter::PlayCastFizzle(UWandItemData* _Wand) const
 	UGameplayStatics::PlaySoundAtLocation(this, _Wand->FizzleSound, GetActorLocation());
 }
 
-void APlayerCharacter::CastSpell(UWandItemData* _Wand)
+void APlayerCharacter::PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune)
 {
-	if (bIsDead || !IsValid(_Wand)) { return; }
+	if (!IsValid(_Wand) || !IsValid(_Rune)) { return; }
 
-	URuneItemData* Rune = ResolveCastRune();
-	UAttackTypeData* AttackType = ResolveCastAttackType(_Wand);
-
-	// No runes at all, a wand that grants no delivery, the cooldown still
-	// running, or not enough of the rune being cast. They are one thing from
-	// where the player is standing — a cast that did not happen — and they all
-	// fizzle.
-	const bool CanCast =
-		IsValid(Rune)
-		&& IsValid(AttackType)
-		&& IsCastOffCooldown(LastLocalCastTime, AttackType->Cooldown)
-		&& CountCarriedRunes(Rune) >= AttackType->RuneCost;
-
-	if (!CanCast)
-	{
-		PlayCastFizzle(_Wand);
-		return;
-	}
-
-	LastLocalCastTime = GetWorld()->GetTimeSeconds();
-
-	// Everything between here and the RPC is feedback, played without waiting
-	// for the server's answer — the same way FireWeapon puts the muzzle flash
-	// and the report on screen and sends only the damage. The server decides
-	// what actually happens; this is what makes the click feel like it landed
-	// on the frame it was pressed.
 	PlayActionMontage(_Wand);
 
 	if (IsValid(_Wand->CastSound) && IsValid(SoundReplicationComponent))
@@ -1419,96 +1414,352 @@ void APlayerCharacter::CastSpell(UWandItemData* _Wand)
 		SoundReplicationComponent->PlaySoundAtLocation(_Wand->CastSound, GetSoundLocation());
 	}
 
-	if (IsValid(_Wand->CastEffect))
+	if (!IsValid(_Wand->CastEffect)) { return; }
+
+	// In front of the view rather than at a socket on the wand. The held mesh
+	// the caster sees is the first person copy and the one everyone else sees
+	// is the body's, and the two sit in different places; the view is the one
+	// thing both machines agree on.
+	const FVector EffectLocation =
+		GetPawnViewLocation() + (GetBaseAimRotation().Vector() * CastEffectDistance);
+
+	UNiagaraComponent* Burst = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+		GetWorld(),
+		_Wand->CastEffect,
+		EffectLocation,
+		GetBaseAimRotation(),
+		FVector(1.0f),
+		true,
+		true,
+		ENCPoolMethod::AutoRelease,
+		true
+	);
+
+	// Coloured by the element, so the caster sees what they are about to throw
+	// before it exists
+	if (IsValid(Burst))
 	{
-		// In front of the view rather than at a socket on the wand. The held
-		// mesh the caster sees is the first person copy and the one everyone
-		// else sees is the body's, and the two sit in different places; the
-		// view is the one thing both machines agree on.
-		const FVector EffectLocation =
-			GetPawnViewLocation() + (GetBaseAimRotation().Vector() * CastEffectDistance);
+		Burst->SetVariableLinearColor(_Wand->ColourParameterName, _Rune->ProjectileColour);
+	}
+}
 
-		UNiagaraComponent* Burst = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-			GetWorld(),
-			_Wand->CastEffect,
-			EffectLocation,
-			GetBaseAimRotation(),
-			FVector(1.0f),
-			true,
-			true,
-			ENCPoolMethod::AutoRelease,
-			true
-		);
+bool APlayerCharacter::TryCast(UWandItemData* _Wand, ECastSlot _Slot)
+{
+	UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
+	URuneItemData* Rune = ResolveCastRune();
 
-		// Coloured by the element, so the caster sees what they are about to
-		// throw before it exists
-		if (IsValid(Burst))
+	FCastSlotState& State = LocalState(_Slot);
+
+	// No runes at all, a button the weapon grants nothing on, the cooldown
+	// still running, or not enough of the rune being cast. They are one thing
+	// from where the player is standing — a cast that did not happen.
+	const bool CanCast =
+		IsValid(Rune)
+		&& IsValid(AttackType)
+		&& IsCastOffCooldown(State.LastCastTime, AttackType->Cooldown)
+		&& CountCarriedRunes(Rune) >= AttackType->RuneCost;
+
+	if (!CanCast) { return false; }
+
+	State.LastCastTime = GetWorld()->GetTimeSeconds();
+
+	// Everything from here to the message is feedback, played without waiting
+	// for the server's answer — the same way FireWeapon puts the muzzle flash
+	// and the report on screen and sends only the damage. The server decides
+	// what actually happens; this is what makes the click feel like it landed
+	// on the frame it was pressed.
+	PlayCastFeedback(_Wand, Rune);
+
+	Server_BeginCast(_Slot);
+
+	return true;
+}
+
+void APlayerCharacter::BeginCast(UWandItemData* _Wand, ECastSlot _Slot)
+{
+	if (bIsDead || !IsValid(_Wand)) { return; }
+
+	UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
+
+	if (!IsValid(AttackType))
+	{
+		PlayCastFizzle(_Wand);
+		return;
+	}
+
+	// A wind-up spends nothing on the press, so what is asked here is only
+	// whether it is worth starting. The runes and the cooldown are taken when
+	// the button comes back up.
+	if (AttackType->GetMaxChargeSeconds() > 0.0f)
+	{
+		FCastSlotState& State = LocalState(_Slot);
+
+		URuneItemData* Rune = ResolveCastRune();
+
+		const bool CanStart =
+			IsValid(Rune)
+			&& IsCastOffCooldown(State.LastCastTime, AttackType->Cooldown)
+			&& CountCarriedRunes(Rune) >= AttackType->RuneCost;
+
+		if (!CanStart)
 		{
-			Burst->SetVariableLinearColor(_Wand->ColourParameterName, Rune->ProjectileColour);
+			PlayCastFizzle(_Wand);
+			return;
+		}
+
+		State.bCharging = true;
+		State.ChargeStartTime = GetWorld()->GetTimeSeconds();
+
+		SetCharging(true, _Slot);
+
+		Server_BeginCast(_Slot);
+		return;
+	}
+
+	if (!TryCast(_Wand, _Slot))
+	{
+		PlayCastFizzle(_Wand);
+	}
+}
+
+void APlayerCharacter::HoldCast(UWandItemData* _Wand, ECastSlot _Slot)
+{
+	if (bIsDead || !IsValid(_Wand)) { return; }
+
+	const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
+	if (!IsValid(AttackType)) { return; }
+
+	// A wind-up started on the press and is running already. Holding the button
+	// is the wind-up, so there is nothing to do on the frames it lasts.
+	if (AttackType->GetMaxChargeSeconds() > 0.0f) { return; }
+
+	if (!AttackType->RepeatsWhileHeld()) { return; }
+
+	// No fizzle on a refusal. Most frames of holding the button are refused by
+	// the cooldown, and a fizzle on each of them would be the whole sound of
+	// automatic fire.
+	TryCast(_Wand, _Slot);
+}
+
+void APlayerCharacter::EndCast(UWandItemData* _Wand, ECastSlot _Slot)
+{
+	// No death check. A button held when the player died still has to be let
+	// go of, or the wind-up it started never ends.
+	if (!IsValid(_Wand)) { return; }
+
+	FCastSlotState& State = LocalState(_Slot);
+
+	if (State.bCharging)
+	{
+		State.bCharging = false;
+
+		SetCharging(false, _Slot);
+
+		const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
+		URuneItemData* Rune = ResolveCastRune();
+
+		// The local half of what the release throws. How long the wind-up
+		// actually ran is the server's measurement — this one only decides
+		// whether the caster hears a cast or a fizzle.
+		const float HeldSeconds = GetWorld()->GetTimeSeconds() - State.ChargeStartTime;
+
+		if (IsValid(AttackType) && IsValid(Rune) && HeldSeconds >= AttackType->GetMinChargeSeconds())
+		{
+			State.LastCastTime = GetWorld()->GetTimeSeconds();
+
+			PlayCastFeedback(_Wand, Rune);
+		}
+		else
+		{
+			PlayCastFizzle(_Wand);
 		}
 	}
 
-	Server_CastSpell();
+	Server_EndCast(_Slot);
 }
 
-bool APlayerCharacter::Server_CastSpell_Validate()
+bool APlayerCharacter::ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType, float _ChargeSeconds)
+{
+	if (!IsValid(_AttackType)) { return false; }
+
+	URuneItemData* Rune = ResolveCastRune();
+	if (!IsValid(Rune)) { return false; }
+
+	FCastSlotState& State = ServerState(_Slot);
+
+	if (!IsCastOffCooldown(State.LastCastTime, _AttackType->Cooldown)) { return false; }
+
+	// Paid for before it happens, and nothing is taken from a player who cannot
+	// afford the whole cost
+	if (!SpendRunes(Rune, _AttackType->RuneCost)) { return false; }
+
+	State.LastCastTime = GetWorld()->GetTimeSeconds();
+
+	_AttackType->Execute(this, Rune, _ChargeSeconds);
+
+	return true;
+}
+
+void APlayerCharacter::CancelCasts()
+{
+	if (!HasAuthority()) { return; }
+
+	UWandItemData* Wand = GetEquippedWand();
+
+	SetCharging(false, ChargingSlot);
+
+	for (uint8 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
+	{
+		const ECastSlot Slot = static_cast<ECastSlot>(SlotIndex);
+
+		ServerState(Slot).bCharging = false;
+
+		if (!Wand) { continue; }
+
+		if (UAttackTypeData* AttackType = Wand->GetAttackType(Slot))
+		{
+			AttackType->OnRelease(this);
+		}
+	}
+}
+
+bool APlayerCharacter::Server_BeginCast_Validate(ECastSlot _Slot)
 {
 	// Only structurally impossible requests are rejected here — a false return
 	// disconnects the client. An unaffordable or too-early cast is ordinary.
 	return true;
 }
 
-void APlayerCharacter::Server_CastSpell_Implementation()
+void APlayerCharacter::Server_BeginCast_Implementation(ECastSlot _Slot)
 {
 	if (bIsDead) { return; }
 
-	// The request named no spell, so there is nothing in it to trust. What gets
-	// cast is resolved from the server's own copy of this pawn — the wand from
-	// its equipment component, the rune and the delivery from its replicated
-	// selection and its own inventory — the same way Server_ToolHit reads the
-	// axe from the server's own hotbar.
+	// The request named no spell, so there is nothing in it to trust beyond
+	// which button was pressed. What that button means is resolved from the
+	// server's own copy of this pawn — the weapon from its equipment component,
+	// the element from its replicated selection and its own inventory — the
+	// same way Server_ToolHit reads the axe from the server's own hotbar.
 	UWandItemData* Wand = GetEquippedWand();
 	if (!Wand) { return; }
 
-	URuneItemData* Rune = ResolveCastRune();
-	UAttackTypeData* AttackType = ResolveCastAttackType(Wand);
+	UAttackTypeData* AttackType = Wand->GetAttackType(_Slot);
+	if (!IsValid(AttackType)) { return; }
 
-	if (!IsValid(Rune) || !IsValid(AttackType)) { return; }
+	// The wind-up is timed here and nowhere else. A client that could report
+	// how long it had charged could report a full charge on the frame it
+	// started.
+	if (AttackType->GetMaxChargeSeconds() > 0.0f)
+	{
+		FCastSlotState& State = ServerState(_Slot);
 
-	if (!IsCastOffCooldown(LastServerCastTime, AttackType->Cooldown)) { return; }
+		State.bCharging = true;
+		State.ChargeStartTime = GetWorld()->GetTimeSeconds();
 
-	// Paid for before it happens, and nothing is taken from a player who cannot
-	// afford the whole cost
-	if (!SpendRunes(Rune, AttackType->RuneCost)) { return; }
+		SetCharging(true, _Slot);
 
-	LastServerCastTime = GetWorld()->GetTimeSeconds();
+		return;
+	}
 
-	AttackType->Execute(this, Rune);
+	ServerCast(_Slot, AttackType, 0.0f);
 }
 
-bool APlayerCharacter::Server_SetSpellSelection_Validate(URuneItemData* _Rune, UAttackTypeData* _AttackType)
+bool APlayerCharacter::Server_EndCast_Validate(ECastSlot _Slot)
 {
 	return true;
 }
 
-void APlayerCharacter::Server_SetSpellSelection_Implementation(URuneItemData* _Rune, UAttackTypeData* _AttackType)
+void APlayerCharacter::Server_EndCast_Implementation(ECastSlot _Slot)
 {
-	// Which deliveries a player can reach is the whole of what a wand decides,
-	// so a requested attack type is checked against the wand the server sees in
-	// their hands. A null clears the selection and is always allowed.
-	if (IsValid(_AttackType))
-	{
-		const UWandItemData* Wand = GetEquippedWand();
+	UWandItemData* Wand = GetEquippedWand();
+	if (!Wand) { return; }
 
-		if (!Wand || !Wand->AllowsAttackType(_AttackType)) { return; }
+	UAttackTypeData* AttackType = Wand->GetAttackType(_Slot);
+	if (!IsValid(AttackType)) { return; }
+
+	FCastSlotState& State = ServerState(_Slot);
+
+	if (State.bCharging)
+	{
+		State.bCharging = false;
+
+		SetCharging(false, _Slot);
+
+		// Clamped, so holding the button past a full charge is worth exactly a
+		// full charge and no more
+		const float HeldSeconds = FMath::Min(
+			GetWorld()->GetTimeSeconds() - State.ChargeStartTime,
+			AttackType->GetMaxChargeSeconds());
+
+		if (!bIsDead && HeldSeconds >= AttackType->GetMinChargeSeconds())
+		{
+			ServerCast(_Slot, AttackType, HeldSeconds);
+		}
 	}
 
+	// Runs on every release, whether or not anything was cast: a shield comes
+	// down on the button coming up, and it was never a cast that was still
+	// pending.
+	AttackType->OnRelease(this);
+}
+
+bool APlayerCharacter::Server_SetSelectedRune_Validate(URuneItemData* _Rune)
+{
+	return true;
+}
+
+void APlayerCharacter::Server_SetSelectedRune_Implementation(URuneItemData* _Rune)
+{
 	SelectedRune = _Rune;
-	SelectedAttackType = _AttackType;
 
 	// An OnRep never runs on the machine that made the change, so the server's
 	// own listeners are told here. A listen server host is both.
 	OnSpellSelectionChanged.Broadcast();
+}
+
+void APlayerCharacter::SetCharging(bool _Charging, ECastSlot _Slot)
+{
+	if (bIsCharging == _Charging && ChargingSlot == _Slot) { return; }
+
+	bIsCharging = _Charging;
+	ChargingSlot = _Slot;
+
+	if (_Charging)
+	{
+		ChargingSinceTime = GetWorld()->GetTimeSeconds();
+	}
+
+	// An OnRep never runs on the machine that made the change, so the machine
+	// that did is told here. A listen server host is both.
+	OnChargingChanged.Broadcast();
+}
+
+void APlayerCharacter::OnRep_Charging()
+{
+	if (bIsCharging)
+	{
+		ChargingSinceTime = GetWorld()->GetTimeSeconds();
+	}
+
+	OnChargingChanged.Broadcast();
+}
+
+float APlayerCharacter::GetChargeAlpha() const
+{
+	if (!bIsCharging) { return 0.0f; }
+
+	const UWandItemData* Wand = GetEquippedWand();
+	if (!Wand) { return 0.0f; }
+
+	const UAttackTypeData* AttackType = Wand->GetAttackType(ChargingSlot);
+	if (!IsValid(AttackType)) { return 0.0f; }
+
+	const float MaxSeconds = AttackType->GetMaxChargeSeconds();
+	if (MaxSeconds <= 0.0f) { return 0.0f; }
+
+	const UWorld* World = GetWorld();
+	if (!World) { return 0.0f; }
+
+	return FMath::Clamp((World->GetTimeSeconds() - ChargingSinceTime) / MaxSeconds, 0.0f, 1.0f);
 }
 
 void APlayerCharacter::OnRep_SpellSelection()

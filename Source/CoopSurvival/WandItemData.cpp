@@ -10,12 +10,38 @@ void UWandItemData::UsePrimary(APlayerCharacter* _User)
 {
 	if (!IsValid(_User)) { return; }
 
-	_User->CastSpell(this);
+	_User->BeginCast(this, ECastSlot::Primary);
 }
 
-bool UWandItemData::AllowsAttackType(const UAttackTypeData* _AttackType) const
+void UWandItemData::HoldPrimary(APlayerCharacter* _User)
 {
-	if (!IsValid(_AttackType)) { return false; }
+	if (!IsValid(_User)) { return; }
 
-	return AllowedAttackTypes.Contains(_AttackType);
+	_User->HoldCast(this, ECastSlot::Primary);
+}
+
+void UWandItemData::ReleasePrimary(APlayerCharacter* _User)
+{
+	if (!IsValid(_User)) { return; }
+
+	_User->EndCast(this, ECastSlot::Primary);
+}
+
+void UWandItemData::UseSecondary(APlayerCharacter* _User)
+{
+	if (!IsValid(_User)) { return; }
+
+	_User->BeginCast(this, ECastSlot::Secondary);
+}
+
+void UWandItemData::ReleaseSecondary(APlayerCharacter* _User)
+{
+	if (!IsValid(_User)) { return; }
+
+	_User->EndCast(this, ECastSlot::Secondary);
+}
+
+UAttackTypeData* UWandItemData::GetAttackType(ECastSlot _Slot) const
+{
+	return _Slot == ECastSlot::Primary ? PrimaryAttackType : SecondaryAttackType;
 }

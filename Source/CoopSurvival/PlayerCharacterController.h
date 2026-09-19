@@ -131,13 +131,20 @@ protected:
 	// For interaction and combat
 	void Click(const FInputActionValue& _Value);
 
+	// The rest of the left button. Held runs every frame the button is down,
+	// which is what a wand firing on automatic and a staff winding up are
+	// driven off; released is the end of both.
+	void ClickHeld(const FInputActionValue& _Value);
+	void ClickReleased(const FInputActionValue& _Value);
+
 	// Aim down sights. Held, not toggled, so it needs both ends of the press.
 	void AimStarted(const FInputActionValue& _Value);
 	void AimCompleted(const FInputActionValue& _Value);
 
-	// Whether the aim press currently down opened the ring instead of the
-	// sights. The release has to go back to whichever one took the press.
+	// Which of the three things right click can mean took the press currently
+	// down. The release has to go back to whichever one did.
 	bool bAimOpenedRadialMenu = false;
+	bool bAimUsedSecondary = false;
 
 	// Sprint started
 	void SprintStarted(const FInputActionValue& _Value);

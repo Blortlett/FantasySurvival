@@ -121,6 +121,38 @@ public:
 	// looked at, not swung.
 	virtual void UsePrimary(APlayerCharacter* _User) {}
 
+	// The rest of that press: every frame the button stays down, then once as
+	// it comes back up.
+	//
+	// An item that keeps going while the button is held — a wand firing on
+	// automatic, a staff winding up, a shield being held out — works out of
+	// these two. An item whose use is over on the frame it starts leaves both
+	// alone and behaves as a single click.
+	//
+	// HoldPrimary runs on the tick, so an item that acts from it does its own
+	// rate limiting. It is not told how long the button has been down: the
+	// server times a charge itself, because a client that could report its own
+	// charge could report a full one instantly.
+	virtual void HoldPrimary(APlayerCharacter* _User) {}
+
+	virtual void ReleasePrimary(APlayerCharacter* _User) {}
+
+	// What a secondary click does while this item is held, and its release.
+	//
+	// Right click reaches here only for an item that claims it. The building
+	// ring and the sights want the same button, so
+	// APlayerCharacterController::AimStarted asks HasSecondaryUse before
+	// handing the press over.
+	virtual void UseSecondary(APlayerCharacter* _User) {}
+
+	virtual void ReleaseSecondary(APlayerCharacter* _User) {}
+
+	// Whether right click does anything while this item is held.
+	//
+	// Asked rather than inferred from the item's type, so the controller keeps
+	// no list of which classes have a utility ability.
+	virtual bool HasSecondaryUse() const { return false; }
+
 	// Migrates assets saved under the per-perspective names into the single
 	// fields above
 	virtual void PostLoad() override;

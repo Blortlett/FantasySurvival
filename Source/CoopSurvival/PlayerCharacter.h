@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "MagicTypes.h"
 #include "GameFramework/Character.h"
 
 #include "Camera/CameraComponent.h"
@@ -39,6 +40,32 @@ class UWeaponTypeData;
 // every client that receives the replicated change. Dynamic so the debug
 // readout and the Phase 2 radials can both bind to it.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSpellSelectionChanged);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnChargingChanged);
+
+/**
+ * The running state of one of a casting weapon's two abilities, on one machine.
+ *
+ * Kept twice over — once for the client, whose copy gates the local feedback so
+ * a spell that will be refused never plays its montage, and once for the
+ * server, whose copy is the one that decides. They are separate rather than
+ * shared because a listen server host runs both halves on the same object, and
+ * a single copy would have the client half setting the cooldown that the server
+ * half then tests.
+ */
+struct FCastSlotState
+{
+	// World seconds the last cast through this ability went out. Started far
+	// enough in the past that the first cast is never on cooldown.
+	float LastCastTime = -1000.0f;
+
+	// World seconds the wind-up currently running started. Meaningful only
+	// while bCharging.
+	float ChargeStartTime = 0.0f;
+
+	// Whether a wind-up is running. A charged delivery spends nothing on the
+	// press, so this is the whole record that a press happened at all.
+	bool bCharging = false;
+};
 
 /**
  * One line of the debug loadout. Count is per item because stack sizes differ —
@@ -425,7 +452,7 @@ protected:
 	// Magic
 	//
 
-	// What the next cast will be made of, and what shape it will arrive in.
+	// What the next cast will be made of.
 	//
 	// These live on the pawn rather than the player state because Respawn moves
 	// the pawn rather than replacing it, so a selection survives death either
@@ -436,46 +463,96 @@ protected:
 	// other players to be able to see which element you are holding before you
 	// throw it at them.
 	//
-	// Null means "no choice made", not "cannot cast" — see ResolveCastRune and
-	// ResolveCastAttackType for what an unmade choice falls back to.
+	// Null means "no choice made", not "cannot cast" — see ResolveCastRune for
+	// what an unmade choice falls back to.
 	//
-	// The server reads these two, never a spell named in a client's message. A
+	// The element is the whole of the selection. Which delivery a press means
+	// is decided by the weapon and the button, so there is nothing else to
+	// choose and nothing else to validate.
+	//
+	// The server reads this, never a spell named in a client's message. A
 	// client that could name its own spell could name its own damage.
 	UPROPERTY(ReplicatedUsing = OnRep_SpellSelection, BlueprintReadOnly, Category = "Magic")
 	TObjectPtr<URuneItemData> SelectedRune;
 
-	UPROPERTY(ReplicatedUsing = OnRep_SpellSelection, BlueprintReadOnly, Category = "Magic")
-	TObjectPtr<UAttackTypeData> SelectedAttackType;
+	// Whether a wind-up is running, and which button it belongs to.
+	//
+	// Replicated to everyone rather than to the owner alone. This is the tell
+	// for a staff about to throw a charged bolt, and at 64 players a charged
+	// bolt with no tell is a death nobody can explain.
+	//
+	// Set locally on the casting machine as well as by the server, the way
+	// IsAiming is, so the caster's own wind-up starts on the frame they pressed
+	// rather than a round trip later.
+	UPROPERTY(ReplicatedUsing = OnRep_Charging, BlueprintReadOnly, Category = "Magic")
+	bool bIsCharging = false;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Magic")
+	ECastSlot ChargingSlot = ECastSlot::Primary;
+
+	UFUNCTION()
+	void OnRep_Charging();
+
+	// When the wind-up now showing started, in world seconds on this machine.
+	//
+	// Not replicated. The owner stamps it on the press and everyone else stamps
+	// it when bIsCharging arrives, which is the same moment give or take the
+	// trip — and a wind-up effect a fraction of a second out of step is not
+	// something a player can see. What the charge is worth is measured on the
+	// server and never from this.
+	float ChargingSinceTime = 0.0f;
+
+	// Raises or drops the wind-up state and tells anything listening
+	void SetCharging(bool _Charging, ECastSlot _Slot);
 
 	UFUNCTION()
 	void OnRep_SpellSelection();
 
-	// Asks the server to cast. Carries nothing: the rune, the attack type and
-	// the wand are all read from the server's own copy of this pawn, the same
-	// way Server_ToolHit reads the axe from the server's own hotbar.
+	// The button going down and coming back up, as the server hears them.
 	//
-	// Every check the client already made is made again here. A client that
-	// lies can fake the montage and the sound on its own screen and gets
-	// nothing else — no projectile is spawned and no runes are spent.
+	// They carry a slot and nothing else. The rune, the delivery and the weapon
+	// are all read from the server's own copy of this pawn, the same way
+	// Server_ToolHit reads the axe from the server's own hotbar, and the slot
+	// only says which of the weapon's two buttons was pressed — see ECastSlot.
+	//
+	// What a press means is decided here rather than on the client: an instant
+	// delivery casts, a charged one starts a wind-up the server times itself,
+	// and the release fires that wind-up and lowers anything still standing.
+	//
+	// Every check the client already made is made again. A client that lies can
+	// fake the montage and the sound on its own screen and gets nothing else —
+	// no projectile is spawned and no runes are spent.
+	//
+	// Automatic fire sends one Server_BeginCast per bolt rather than one per
+	// frame: the client's own cooldown refuses the frames in between.
 	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_CastSpell();
+	void Server_BeginCast(ECastSlot _Slot);
 
-	// When the last cast went out, in world seconds, kept twice.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_EndCast(ECastSlot _Slot);
+
+	// Spends the runes and runs the delivery, on the server. Returns whether
+	// the cast went out, refusing an unaffordable cost or a cooldown that has
+	// not run.
+	bool ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType, float _ChargeSeconds);
+
+	// Drops everything a cast left standing: wind-ups in progress and shields
+	// still up. Server only, and called on death, so a player who dies mid
+	// charge does not leave one running on a corpse.
+	void CancelCasts();
+
+	// One state per ability per machine, indexed by ECastSlot — see
+	// FCastSlotState.
 	//
-	// The client's copy gates the local feedback so a spell that will be
-	// refused never plays its montage; the server's copy is the one that
-	// decides. They are separate fields rather than one because a listen server
-	// host runs both halves on the same object, and a single field would have
-	// the client half setting the cooldown that the server half then tests.
-	//
-	// One timer covers every attack type rather than one per delivery: "you
-	// just cast, wait" is a rule a player can state, where a per-delivery timer
-	// would let a switch of attack type look like a cooldown that came and
-	// went.
-	//
-	// Started far enough in the past that the first cast is never on cooldown.
-	float LastLocalCastTime = -1000.0f;
-	float LastServerCastTime = -1000.0f;
+	// A timer per button rather than one shared between them. A shared timer
+	// would have raising a shield eat the next bolt, which is a rule nobody
+	// would guess; one per button keeps it to "you just used this, wait",
+	// which is a rule a player can state about the button they are holding.
+	FCastSlotState LocalCastState[2];
+	FCastSlotState ServerCastState[2];
+
+	FCastSlotState& LocalState(ECastSlot _Slot) { return LocalCastState[static_cast<uint8>(_Slot)]; }
+	FCastSlotState& ServerState(ECastSlot _Slot) { return ServerCastState[static_cast<uint8>(_Slot)]; }
 
 	// What a cast will actually be made of and arrive as.
 	//
@@ -485,10 +562,19 @@ protected:
 	// prerequisite would mean a new player's first click does nothing at all,
 	// with no way to tell a broken wand from an unmade choice.
 	//
-	// Both halves of the cast resolve through these, so the client's montage
-	// and the server's projectile are always the same spell.
+	// Both halves of the cast resolve through this, so the client's montage and
+	// the server's projectile are always made of the same element.
 	URuneItemData* ResolveCastRune() const;
-	UAttackTypeData* ResolveCastAttackType(const UWandItemData* _Wand) const;
+
+	// The single-shot path: local checks, local feedback, one message. Returns
+	// whether it went, so the press can fizzle on a refusal and the hold can
+	// stay quiet about one.
+	bool TryCast(UWandItemData* _Wand, ECastSlot _Slot);
+
+	// The montage, the sound and the muzzle burst, played on the casting
+	// machine before the server has answered — the same way FireWeapon puts the
+	// flash and the report on screen and sends only the damage.
+	void PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune);
 
 	// Whether _Cooldown seconds have passed since _LastCastTime
 	bool IsCastOffCooldown(float _LastCastTime, float _Cooldown) const;
@@ -541,6 +627,22 @@ public:
 	// UEquippableItemData::UsePrimary. Empty hands do nothing.
 	void UsePrimary();
 
+	// The rest of that press, and the pair right click makes of it. Each one
+	// asks the held item the same way UsePrimary does.
+	//
+	// The two releases run even while dead: a press that landed before dying
+	// still has to be let go of, or whatever it started stays started on a
+	// corpse.
+	void HoldPrimary();
+	void ReleasePrimary();
+	void UseSecondary();
+	void ReleaseSecondary();
+
+	// Whether the held item answers to right click. Asked by the controller,
+	// which has the building ring and the sights wanting the same press — see
+	// UEquippableItemData::HasSecondaryUse.
+	bool HasSecondaryUse() const;
+
 	// The routines the held items call back into. Public for that reason: an
 	// item asked to be used drives the character from here.
 	void SwingTool(UToolItemData* _Tool);
@@ -550,26 +652,31 @@ public:
 	// Magic
 	//
 
-	// Casts the selected rune through the selected attack type. Called by
-	// UWandItemData::UsePrimary on the machine that clicked.
+	// A casting weapon's button going down, staying down and coming back up.
+	// Called by UWandItemData on the machine that clicked.
 	//
-	// Runs the affordability and cooldown checks locally first and stops on a
-	// fizzle without sending anything, then plays the montage and sound before
-	// the server has answered, so a cast feels instant. The server repeats
-	// every check against its own state before anything actually happens — see
-	// Server_CastSpell.
-	void CastSpell(UWandItemData* _Wand);
+	// The press casts outright for an instant delivery and starts a wind-up for
+	// a charged one. The hold casts again, and again, for a delivery that
+	// repeats, with the cooldown setting the rate. The release fires a wind-up
+	// and lowers anything the press left standing.
+	//
+	// All three run the affordability and cooldown checks locally first and
+	// play the montage and sound before the server has answered, so a cast
+	// feels instant. The server repeats every check against its own state
+	// before anything actually happens — see Server_BeginCast.
+	void BeginCast(UWandItemData* _Wand, ECastSlot _Slot);
+	void HoldCast(UWandItemData* _Wand, ECastSlot _Slot);
+	void EndCast(UWandItemData* _Wand, ECastSlot _Slot);
 
-	// Sets what the next cast will be. Server authoritative and validated
-	// against the equipped wand, so a client cannot select a delivery its wand
-	// does not grant.
+	// Sets what the next cast will be made of. Server authoritative.
 	//
-	// BlueprintCallable because the Phase 1 selection is two debug keys wired
-	// in BP_PlayerCharacterController — the radial menus that replace them are
-	// Phase 2, and input plumbing written in C++ now is input plumbing deleted
-	// in a fortnight.
+	// The element is all there is to choose: which delivery a button means is
+	// the weapon's to decide, so there is nothing here to validate against it.
+	//
+	// BlueprintCallable because the selection is a debug key wired in
+	// BP_PlayerCharacterController until the rune radial replaces it.
 	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Magic")
-	void Server_SetSpellSelection(URuneItemData* _Rune, UAttackTypeData* _AttackType);
+	void Server_SetSelectedRune(URuneItemData* _Rune);
 
 	// The wand in the player's hands, or null if they are holding anything
 	// else. What decides whether there is anything to cast with.
@@ -579,21 +686,29 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Magic")
 	URuneItemData* GetSelectedRune() const { return SelectedRune; }
 
-	UFUNCTION(BlueprintPure, Category = "Magic")
-	UAttackTypeData* GetSelectedAttackType() const { return SelectedAttackType; }
-
-	// What the equipped wand can do, for a cycle key or a radial to walk.
-	// Empty when nothing castable is held.
-	UFUNCTION(BlueprintPure, Category = "Magic")
-	TArray<UAttackTypeData*> GetAllowedAttackTypes() const;
-
 	// Every rune the player is carrying, in hotbar then backpack order, with
-	// duplicates collapsed — the other list a cycle key or a radial walks.
+	// duplicates collapsed — the list a cycle key or a radial walks.
 	UFUNCTION(BlueprintPure, Category = "Magic")
 	TArray<URuneItemData*> GetCarriedRunes() const;
 
 	UPROPERTY(BlueprintAssignable, Category = "Magic")
 	FOnSpellSelectionChanged OnSpellSelectionChanged;
+
+	// Whether this player is winding a spell up, for anyone who can see them
+	UFUNCTION(BlueprintPure, Category = "Magic")
+	bool IsCharging() const { return bIsCharging; }
+
+	// How far along that wind-up is, from 0 to 1, for the effect that has to
+	// grow with it. Zero when nothing is charging.
+	//
+	// Readable on every machine: the weapon replicates with the equipment, so
+	// a player watching someone else charge can ask their wand how long a full
+	// charge takes.
+	UFUNCTION(BlueprintPure, Category = "Magic")
+	float GetChargeAlpha() const;
+
+	UPROPERTY(BlueprintAssignable, Category = "Magic")
+	FOnChargingChanged OnChargingChanged;
 
 	// The trace half of a swing, run from the montage's notify so the damage
 	// lands on the frame the axe connects rather than on the click. Reads the

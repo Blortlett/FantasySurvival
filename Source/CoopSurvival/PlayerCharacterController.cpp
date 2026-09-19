@@ -227,6 +227,12 @@ void APlayerCharacterController::SetupInputComponent()
         // Click/interact
         EnhancedInputComponent->BindAction(ClickAction, ETriggerEvent::Started, this, &APlayerCharacterController::Click);
 
+        // Click held, every frame the button is down
+        EnhancedInputComponent->BindAction(ClickAction, ETriggerEvent::Triggered, this, &APlayerCharacterController::ClickHeld);
+
+        // Click released
+        EnhancedInputComponent->BindAction(ClickAction, ETriggerEvent::Completed, this, &APlayerCharacterController::ClickReleased);
+
         // Start aim
         EnhancedInputComponent->BindAction(AimAction, ETriggerEvent::Started, this, &APlayerCharacterController::AimStarted);
 
@@ -337,6 +343,28 @@ void APlayerCharacterController::Click(const FInputActionValue& _Value)
 
     PlayerCharacter->UsePrimary();
 }
+
+void APlayerCharacterController::ClickHeld(const FInputActionValue& _Value)
+{
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    if (IsAnyPanelOpen()) { return; }
+
+    PlayerCharacter->HoldPrimary();
+}
+
+void APlayerCharacterController::ClickReleased(const FInputActionValue& _Value)
+{
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    // Not gated on the panels. A menu opened mid-hold would otherwise swallow
+    // the release, and a charge that is never released is a charge held
+    // forever.
+    PlayerCharacter->ReleasePrimary();
+}
+
 void APlayerCharacterController::AimStarted(const FInputActionValue & _Value)
 {
     // Right click is the piece ring while a building plan is in hand and the
@@ -347,10 +375,19 @@ void APlayerCharacterController::AimStarted(const FInputActionValue & _Value)
     if (bAimOpenedRadialMenu) { return; }
 
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
-    if (IsValid(PlayerCharacter))
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    // A wand's utility ability is the third thing that can want this press,
+    // and no item is ever two of the three: HasSecondaryUse is false for
+    // anything with sights, StartAiming refuses anything that is not a weapon.
+    if (PlayerCharacter->HasSecondaryUse())
     {
-        PlayerCharacter->StartAiming();
+        bAimUsedSecondary = true;
+        PlayerCharacter->UseSecondary();
+        return;
     }
+
+    PlayerCharacter->StartAiming();
 }
 
 void APlayerCharacterController::AimCompleted(const FInputActionValue & _Value)
@@ -369,11 +406,22 @@ void APlayerCharacterController::AimCompleted(const FInputActionValue & _Value)
         return;
     }
 
+    // Cleared before anything can return, so a pawn that went away under a
+    // held button does not leave the next press routed to the item it was
+    // holding rather than to the sights.
+    const bool UsedSecondary = bAimUsedSecondary;
+    bAimUsedSecondary = false;
+
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
-    if (IsValid(PlayerCharacter))
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    if (UsedSecondary)
     {
-        PlayerCharacter->StopAiming();
+        PlayerCharacter->ReleaseSecondary();
+        return;
     }
+
+    PlayerCharacter->StopAiming();
 }
 
 void APlayerCharacterController::SprintStarted(const FInputActionValue& _Value)

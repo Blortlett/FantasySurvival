@@ -6,6 +6,7 @@
 #include "HealthComponent.h"
 #include "PlayerCharacter.h"
 #include "RuneItemData.h"
+#include "ShieldBarrier.h"
 
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -32,6 +33,10 @@ ASpellProjectile::ASpellProjectile()
 	CollisionSphere->SetCollisionProfileName(TEXT("BlockAllDynamic"));
 	CollisionSphere->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	CollisionSphere->SetNotifyRigidBodyCollision(true);
+
+	// Shields are asked rather than run into, so the bolt has to be told about
+	// what it passes through as well as what it stops against
+	CollisionSphere->SetGenerateOverlapEvents(true);
 
 	RootComponent = CollisionSphere;
 
@@ -61,7 +66,7 @@ void ASpellProjectile::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ASpellProjectile, ProjectileColour);
 }
 
-void ASpellProjectile::InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData* _Rune)
+void ASpellProjectile::InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData* _Rune, float _DamageMultiplier)
 {
 	Caster = _Caster;
 
@@ -73,7 +78,7 @@ void ASpellProjectile::InitialiseFromCast(APlayerCharacter* _Caster, URuneItemDa
 
 	if (IsValid(_Rune))
 	{
-		Damage = _Rune->Damage;
+		Damage = _Rune->Damage * _DamageMultiplier;
 		ProjectileColour = _Rune->ProjectileColour;
 	}
 
@@ -101,6 +106,7 @@ void ASpellProjectile::BeginPlay()
 	}
 
 	CollisionSphere->OnComponentHit.AddDynamic(this, &ASpellProjectile::OnProjectileHit);
+	CollisionSphere->OnComponentBeginOverlap.AddDynamic(this, &ASpellProjectile::OnProjectileOverlap);
 
 	// The server owns the bolt's death, whether it lands or expires. A lifespan
 	// run on clients as well would have each machine destroying its own copy on
@@ -158,6 +164,29 @@ void ASpellProjectile::OnProjectileHit(UPrimitiveComponent* _HitComponent, AActo
 	}
 
 	Multicast_PlayImpact(_Hit.ImpactPoint, _Hit.ImpactNormal);
+
+	Destroy();
+}
+
+void ASpellProjectile::OnProjectileOverlap(UPrimitiveComponent* _OverlappedComponent, AActor* _OtherActor,
+                                           UPrimitiveComponent* _OtherComponent, int32 _OtherBodyIndex,
+                                           bool _FromSweep, const FHitResult& _Sweep)
+{
+	// Clients simulate the flight but decide nothing about it
+	if (!HasAuthority()) { return; }
+
+	const AShieldBarrier* Barrier = Cast<AShieldBarrier>(_OtherActor);
+	if (!IsValid(Barrier)) { return; }
+
+	// Arriving outside the arc is arriving where the shield is not. The bolt
+	// keeps going, and whatever is behind the barrier is still a target.
+	if (!Barrier->CoversLocation(GetActorLocation())) { return; }
+
+	// Stopped rather than absorbed. Nothing takes damage, because a barrier
+	// carries no health — this is the same ending the bolt gets from a wall.
+	const FVector ImpactNormal = -GetActorForwardVector();
+
+	Multicast_PlayImpact(GetActorLocation(), ImpactNormal);
 
 	Destroy();
 }
