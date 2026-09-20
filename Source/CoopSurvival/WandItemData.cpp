@@ -45,3 +45,8 @@ UAttackTypeData* UWandItemData::GetAttackType(ECastSlot _Slot) const
 {
 	return _Slot == ECastSlot::Primary ? PrimaryAttackType : SecondaryAttackType;
 }
+
+const FCastMontageSet& UWandItemData::GetCastMontages(ECastSlot _Slot) const
+{
+	return _Slot == ECastSlot::Primary ? PrimaryCastMontages : SecondaryCastMontages;
+}

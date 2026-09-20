@@ -62,7 +62,12 @@ public:
 
 	// Takes the barrier down. Server only, and safe to call on one already on
 	// its way out.
-	void Lower();
+	//
+	// _bNotifyCaster tells the caster the ability finished, which is what ends
+	// the animation for a shield that is no longer standing. False when the
+	// caster is the one replacing it — a re-cast puts another barrier up on the
+	// same press, and the cast on that button never ended.
+	void Lower(bool _bNotifyCaster = true);
 
 	// The attack type that raised this, so the ability that put it up can find
 	// its own barrier among whatever else is attached to the caster.

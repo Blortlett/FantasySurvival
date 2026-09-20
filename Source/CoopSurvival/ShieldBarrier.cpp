@@ -139,11 +139,20 @@ bool AShieldBarrier::CoversLocation(const FVector& _WorldLocation) const
 	return AngleDegrees <= (ArcDegrees * 0.5f);
 }
 
-void AShieldBarrier::Lower()
+void AShieldBarrier::Lower(bool _bNotifyCaster)
 {
 	if (!HasAuthority()) { return; }
 
 	if (IsActorBeingDestroyed()) { return; }
+
+	// The caster is still holding the button down when this is the duration cap
+	// or a weapon swap rather than a release. Telling them here is what ends the
+	// animation for a shield that is no longer there, and is why the duration
+	// lives on this ability alone instead of being copied beside the montages.
+	if (_bNotifyCaster && IsValid(Caster))
+	{
+		Caster->NotifyDeliveryFinished(SourceAttackType);
+	}
 
 	Destroy();
 }

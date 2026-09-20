@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CastMontageSet.h"
 #include "EquippableItemData.h"
 #include "MagicTypes.h"
 #include "Sound/SoundBase.h"
@@ -72,6 +73,33 @@ public:
 	// equipped wand, so the slot is all a client's cast message has to carry.
 	UFUNCTION(BlueprintPure, Category = "Wand")
 	UAttackTypeData* GetAttackType(ECastSlot _Slot) const;
+
+	//
+	// Animation
+	//
+
+	// How this weapon is held through a cast that lasts — the staff's wind-up,
+	// the shield being raised and lowered. One set per button, matching the two
+	// abilities above.
+	//
+	// The animations are here rather than on the attack type because an attack
+	// type is shared by every weapon that grants it and every element it can be
+	// cast with, and an animation is neither of those things: a staff and a
+	// wand raising the same shield are two poses on two different props. A
+	// spell granted by two weapons is authored twice, because it looks
+	// different in two hands.
+	//
+	// Left empty, the ability animates from the base ActionMontage played once
+	// at the moment the cast goes out — see APlayerCharacter::BeginCastAnim.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Animation")
+	FCastMontageSet PrimaryCastMontages;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Animation")
+	FCastMontageSet SecondaryCastMontages;
+
+	// Which set a button's cast animates from. Mirrors GetAttackType, so the
+	// delivery and the animation for one press are looked up the same way.
+	const FCastMontageSet& GetCastMontages(ECastSlot _Slot) const;
 
 	//
 	// Feedback

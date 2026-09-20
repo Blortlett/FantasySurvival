@@ -17,7 +17,10 @@ void UShieldAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _Rune,
 	// A second press while one is already standing re-casts rather than
 	// stacking: the runes for the first are already spent, and two barriers in
 	// the same place would be one a player cannot see the edge of.
-	OnRelease(_Caster);
+	//
+	// The caster is not told, because from their side nothing ended — the
+	// button is still down and the barrier in front of them is still there.
+	LowerBarriers(_Caster, /*bNotifyCaster=*/ false);
 
 	// Deferred so the arc and the colour are in place before the actor first
 	// replicates — a barrier that finished spawning first would reach the other
@@ -43,6 +46,11 @@ void UShieldAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _Rune,
 
 void UShieldAttackData::OnRelease(APlayerCharacter* _Caster)
 {
+	LowerBarriers(_Caster, /*bNotifyCaster=*/ true);
+}
+
+void UShieldAttackData::LowerBarriers(APlayerCharacter* _Caster, bool _bNotifyCaster) const
+{
 	if (!IsValid(_Caster)) { return; }
 
 	// The caster's attached actors are where the barrier is, rather than a
@@ -59,7 +67,7 @@ void UShieldAttackData::OnRelease(APlayerCharacter* _Caster)
 		// belongs to whichever ability put it there.
 		if (IsValid(Barrier) && Barrier->GetSourceAttackType() == this)
 		{
-			Barrier->Lower();
+			Barrier->Lower(_bNotifyCaster);
 		}
 	}
 }

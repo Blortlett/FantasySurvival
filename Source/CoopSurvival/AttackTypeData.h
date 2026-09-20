@@ -95,4 +95,30 @@ public:
 	// and casts nothing, so a charged delivery cannot be tapped like an instant
 	// one. Meaningless while GetMaxChargeSeconds is zero.
 	virtual float GetMinChargeSeconds() const { return 0.0f; }
+
+	// Whether this delivery lasts from the press to the release rather than
+	// being over on the frame it starts.
+	//
+	// A wind-up is sustained by definition, so charging answers this on its
+	// own. A shield has to say so itself: it goes off on the press like an
+	// instant delivery and then stands there, which is a difference nothing
+	// else about it reveals.
+	//
+	// It is what decides whether the weapon's cast animation gets its held
+	// phases or a single montage at the cast moment — see FCastMontageSet.
+	virtual bool IsSustained() const { return GetMaxChargeSeconds() > 0.0f; }
+
+	// Whether the cast waits for the Spell Cast notify in the weapon's wind-up
+	// instead of going off on the press.
+	//
+	// A shield raised on the press arrives before the gesture that raises it.
+	// With this set, the press starts the wind-up and the notify placed in it
+	// is what spends the runes and casts, so the barrier and the animation
+	// reaching for it land together.
+	//
+	// Only the press is deferred. A charged delivery already casts on the
+	// release and has nothing to wait for, and a delivery with this set but no
+	// notify authored never casts at all.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Attack Type")
+	bool bCastOnAnimNotify = false;
 };

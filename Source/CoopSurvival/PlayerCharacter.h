@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CastMontageSet.h"
 #include "MagicTypes.h"
 #include "GameFramework/Character.h"
 
@@ -58,13 +59,46 @@ struct FCastSlotState
 	// enough in the past that the first cast is never on cooldown.
 	float LastCastTime = -1000.0f;
 
-	// World seconds the wind-up currently running started. Meaningful only
-	// while bCharging.
-	float ChargeStartTime = 0.0f;
+	// World seconds the cast currently standing on this button started.
+	// Meaningful only while bSustaining.
+	float SustainStartTime = 0.0f;
 
-	// Whether a wind-up is running. A charged delivery spends nothing on the
-	// press, so this is the whole record that a press happened at all.
-	bool bCharging = false;
+	// Whether a cast is standing on this button: a wind-up running, or a
+	// delivery that goes off on the press and then lasts until the release. A
+	// charged delivery spends nothing on the press, so for one of those this is
+	// the whole record that a press happened at all.
+	bool bSustaining = false;
+
+	// Whether the runes are still unspent because the delivery is waiting for
+	// the wind-up's Spell Cast notify — see UAttackTypeData::bCastOnAnimNotify.
+	// Cleared by the cast going out, so a second notify in one montage casts
+	// once.
+	bool bAwaitingCastNotify = false;
+};
+
+/**
+ * Which part of a held cast's animation is playing — see FCastMontageSet.
+ *
+ * Tracked rather than read back off the anim instance because what has to be
+ * known is which of the three montages the one playing is, and Montage_IsPlaying
+ * would have to be asked about each of them in turn to find out.
+ */
+UENUM(BlueprintType)
+enum class ECastPhase : uint8
+{
+	// No held cast is animating. A one-shot montage at the cast moment leaves
+	// the phase here, since there is nothing after it to sequence.
+	None,
+
+	// The wind-up, playing once. Blending out of it is what starts the loop.
+	Start,
+
+	// The loop, running until the cast ends
+	Hold,
+
+	// The release, playing itself out. Nothing follows it — the rig lands back
+	// on the stance's hold pose as it blends out.
+	End
 };
 
 /**
@@ -475,35 +509,86 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_SpellSelection, BlueprintReadOnly, Category = "Magic")
 	TObjectPtr<URuneItemData> SelectedRune;
 
-	// Whether a wind-up is running, and which button it belongs to.
+	// Whether a cast is standing on a button, and which button it is: a staff
+	// winding up, or a shield being held out.
 	//
 	// Replicated to everyone rather than to the owner alone. This is the tell
 	// for a staff about to throw a charged bolt, and at 64 players a charged
-	// bolt with no tell is a death nobody can explain.
+	// bolt with no tell is a death nobody can explain. It is also what carries
+	// the held cast animation to every machine, which is why a shield raises it
+	// as well as a wind-up — see BeginCastAnim.
 	//
 	// Set locally on the casting machine as well as by the server, the way
 	// IsAiming is, so the caster's own wind-up starts on the frame they pressed
 	// rather than a round trip later.
-	UPROPERTY(ReplicatedUsing = OnRep_Charging, BlueprintReadOnly, Category = "Magic")
-	bool bIsCharging = false;
+	UPROPERTY(ReplicatedUsing = OnRep_CastSustained, BlueprintReadOnly, Category = "Magic")
+	bool bCastSustained = false;
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Magic")
-	ECastSlot ChargingSlot = ECastSlot::Primary;
+	ECastSlot SustainSlot = ECastSlot::Primary;
 
 	UFUNCTION()
-	void OnRep_Charging();
+	void OnRep_CastSustained();
 
-	// When the wind-up now showing started, in world seconds on this machine.
+	// When the cast now standing started, in world seconds on this machine.
 	//
 	// Not replicated. The owner stamps it on the press and everyone else stamps
-	// it when bIsCharging arrives, which is the same moment give or take the
+	// it when bCastSustained arrives, which is the same moment give or take the
 	// trip — and a wind-up effect a fraction of a second out of step is not
 	// something a player can see. What the charge is worth is measured on the
 	// server and never from this.
-	float ChargingSinceTime = 0.0f;
+	float SustainSinceTime = 0.0f;
 
-	// Raises or drops the wind-up state and tells anything listening
-	void SetCharging(bool _Charging, ECastSlot _Slot);
+	// Raises or drops the standing cast state, starts or ends the animation for
+	// it, and tells anything listening
+	void SetCastSustained(bool _Sustained, ECastSlot _Slot);
+
+	//
+	// The held cast animation
+	//
+
+	ECastPhase CastPhase = ECastPhase::None;
+
+	ECastSlot CastAnimSlot = ECastSlot::Primary;
+
+	// The montages the cast now animating started with, copied off the weapon
+	// rather than looked up again each time.
+	//
+	// Putting a weapon away mid-cast is one of the things that ends a cast, and
+	// by the time that is noticed the weapon holding the montages is no longer
+	// in the player's hands. Without a copy there would be no release to play
+	// and no loop to stop, and the loop would run until something else took the
+	// slot.
+	FCastMontageSet ActiveCastMontages;
+
+	// Starts the animation for a cast standing on _Slot: the weapon's wind-up,
+	// or its loop where there is no wind-up authored.
+	//
+	// A weapon with no held phases for that button keeps the single montage it
+	// has always played, which goes off at the moment the cast does rather than
+	// here.
+	void BeginCastAnim(ECastSlot _Slot);
+
+	// Starts the loop, and leaves the phase where it is when there is no loop
+	// authored — a wind-up on its own plays itself out and waits there for the
+	// release.
+	void PlayCastHold();
+
+	// Ends it, wherever it had got to. The release plays on every ending,
+	// including one that cast nothing, so the rig always has a way back to the
+	// carry pose.
+	void EndCastAnim();
+
+	// Bound to each phase blending out: the wind-up's is what starts the loop,
+	// and the release's is what puts the phase back to none.
+	//
+	// A phase interrupted was interrupted by the next one, which has already
+	// set the phase it wants, so those are left alone.
+	void OnCastMontageBlendOut(UAnimMontage* _Montage, bool _bInterrupted);
+
+	// The montages for one button of the weapon in hand, or an empty set when
+	// what is held casts nothing
+	const FCastMontageSet& GetCastMontages(ECastSlot _Slot) const;
 
 	UFUNCTION()
 	void OnRep_SpellSelection();
@@ -531,15 +616,37 @@ protected:
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_EndCast(ECastSlot _Slot);
 
+	// The wind-up reaching the frame the spell leaves the hands, for a delivery
+	// that waits for it — see UAttackTypeData::bCastOnAnimNotify.
+	//
+	// Carries a slot and nothing else, like the two above, and is refused
+	// unless that slot is standing a cast that is still waiting. A client that
+	// never sends it gets no spell, which costs it its own cast and nothing
+	// else.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_SpellCast(ECastSlot _Slot);
+
 	// Spends the runes and runs the delivery, on the server. Returns whether
 	// the cast went out, refusing an unaffordable cost or a cooldown that has
 	// not run.
 	bool ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType, float _ChargeSeconds);
 
-	// Drops everything a cast left standing: wind-ups in progress and shields
-	// still up. Server only, and called on death, so a player who dies mid
-	// charge does not leave one running on a corpse.
+	// Drops everything a cast left standing: wind-ups in progress, shields still
+	// up, and the animation for either.
+	//
+	// Runs on every machine, and splits by what each half is for. The local
+	// state and the animation are cleared everywhere, since every machine is
+	// showing the cast; the deliveries are released and the runes' side of it
+	// settled on the server alone.
+	//
+	// Called on death and on the hotbar's active slot changing, so neither a
+	// corpse nor a player who swapped to an axe is left holding a spell.
 	void CancelCasts();
+
+	// Bound to the hotbar's active slot changing, which broadcasts on every
+	// machine
+	UFUNCTION()
+	void HandleActiveSlotChanged(int32 _NewSlotIndex, int32 _OldSlotIndex);
 
 	// One state per ability per machine, indexed by ECastSlot — see
 	// FCastSlotState.
@@ -574,7 +681,7 @@ protected:
 	// The montage, the sound and the muzzle burst, played on the casting
 	// machine before the server has answered — the same way FireWeapon puts the
 	// flash and the report on screen and sends only the damage.
-	void PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune);
+	void PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot);
 
 	// Whether _Cooldown seconds have passed since _LastCastTime
 	bool IsCastOffCooldown(float _LastCastTime, float _Cooldown) const;
@@ -694,9 +801,17 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Magic")
 	FOnSpellSelectionChanged OnSpellSelectionChanged;
 
-	// Whether this player is winding a spell up, for anyone who can see them
+	// Whether this player is winding a spell up, for anyone who can see them.
+	//
+	// Narrower than the state behind it: a shield stands on the same flag
+	// without charging, and it has no wind-up to show and no bar to fill.
 	UFUNCTION(BlueprintPure, Category = "Magic")
-	bool IsCharging() const { return bIsCharging; }
+	bool IsCharging() const;
+
+	// Whether a cast of any kind is standing on a button — a wind-up or a
+	// shield. What the animation runs off.
+	UFUNCTION(BlueprintPure, Category = "Magic")
+	bool IsCastSustained() const { return bCastSustained; }
 
 	// How far along that wind-up is, from 0 to 1, for the effect that has to
 	// grow with it. Zero when nothing is charging.
@@ -710,15 +825,50 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Magic")
 	FOnChargingChanged OnChargingChanged;
 
+	// A delivery that ended on its own, without the button coming up: a shield
+	// hitting its duration cap, or one lowered because the weapon granting it
+	// was put away.
+	//
+	// Ends the cast standing on whichever of the weapon's buttons grants
+	// _Delivery, so the animation stops with the thing it was animating. The
+	// duration lives on the delivery alone and the animation is told about it,
+	// rather than the two keeping a copy each and drifting apart.
+	//
+	// Server only, and does nothing when that button has already let go — the
+	// ordinary release lowers the barrier too, and by then there is nothing
+	// left standing to end.
+	void NotifyDeliveryFinished(UAttackTypeData* _Delivery);
+
 	// The trace half of a swing, run from the montage's notify so the damage
 	// lands on the frame the axe connects rather than on the click. Reads the
 	// tool from the hotbar, since a notify carries nothing with it.
 	void PerformToolHit();
 
+	// The cast half of a wind-up, run from the montage's notify so a shield
+	// arrives on the frame the gesture raising it finishes rather than on the
+	// press. Reads the weapon and the slot from the cast standing on this pawn,
+	// since a notify carries nothing with it.
+	//
+	// Kept to the machine that pressed the button, which then asks the server —
+	// the same shape as PerformToolHit, and for the same reason: a dedicated
+	// server cannot be relied on to tick the mesh the notify is on.
+	void PerformSpellCast();
+
 	// Plays an item's use animation on this pawn's body, and tells every other
 	// machine to do the same. The owner's copy is played here rather than waited
 	// for over the wire, so a swing starts on the frame it was clicked.
 	void PlayActionMontage(UEquippableItemData* _Item);
+
+	//
+	// The held cast animation
+	//
+
+	// Which part of a held cast is playing, and which button it belongs to.
+	//
+	// Every machine runs this for itself off the replicated cast state rather
+	// than being sent each montage, so a held cast costs no RPC at all — the
+	// press and the release are already on the wire.
+	ECastPhase GetCastPhase() const { return CastPhase; }
 
 	// The body's anim instance and the item's montage. Both perspectives run
 	// through these: the arms carry no montage of their own and show this one by

@@ -18,6 +18,7 @@
 #include "WandItemData.h"
 #include "WeaponTypeData.h"
 #include "NiagaraSystem.h"
+#include "Animation/AnimMontage.h"
 #include "CoopCharacterMovementComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -260,6 +261,13 @@ void APlayerCharacter::BeginPlay()
 	const float AuthoredCameraFOV = IsValid(CameraComponent) ? CameraComponent->FieldOfView : 0.0f;
 	ValidateFPRig(AuthoredCameraFOV);
 
+	// Broadcast on every machine, so every one of them drops the cast the old
+	// weapon was holding up
+	if (IsValid(HotbarComponent))
+	{
+		HotbarComponent->OnActiveSlotChanged.AddDynamic(this, &APlayerCharacter::HandleActiveSlotChanged);
+	}
+
 	// Hand the equipment component what it drives. Everything past this point —
 	// showing the held item, eating — happens over there.
 	if (IsValid(EquipmentComponent))
@@ -442,8 +450,8 @@ void APlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	// needs it to cast, but Phase 2 wants the other players to be able to see
 	// which element is in your hand before it arrives in theirs.
 	DOREPLIFETIME(APlayerCharacter, SelectedRune);
-	DOREPLIFETIME(APlayerCharacter, bIsCharging);
-	DOREPLIFETIME(APlayerCharacter, ChargingSlot);
+	DOREPLIFETIME(APlayerCharacter, bCastSustained);
+	DOREPLIFETIME(APlayerCharacter, SustainSlot);
 }
 
 void APlayerCharacter::PossessedBy(AController* _Controller)
@@ -788,6 +796,129 @@ void APlayerCharacter::PlayActionMontage(UEquippableItemData* _Item)
 
 	// Multicast skips the locally controlled pawn, so this doesn't double up
 	ServerPlayMontage(Montage);
+}
+
+const FCastMontageSet& APlayerCharacter::GetCastMontages(ECastSlot _Slot) const
+{
+	static const FCastMontageSet Empty;
+
+	const UWandItemData* Wand = GetEquippedWand();
+
+	return Wand ? Wand->GetCastMontages(_Slot) : Empty;
+}
+
+void APlayerCharacter::BeginCastAnim(ECastSlot _Slot)
+{
+	const FCastMontageSet& Montages = GetCastMontages(_Slot);
+
+	// Nothing held authored for this button. The weapon's single montage goes
+	// off at the moment the cast does instead, which is where it has always
+	// gone off — see PlayCastFeedback.
+	if (!Montages.HasHeldPhase()) { return; }
+
+	UAnimInstance* AnimInstance = GetActionAnimInstance();
+	if (!IsValid(AnimInstance)) { return; }
+
+	CastAnimSlot = _Slot;
+	ActiveCastMontages = Montages;
+
+	if (!Montages.Start)
+	{
+		PlayCastHold();
+		return;
+	}
+
+	CastPhase = ECastPhase::Start;
+
+	AnimInstance->Montage_Play(Montages.Start);
+
+	// The wind-up blending out is what starts the loop, so the seam between the
+	// two is the wind-up's own blend out time rather than a second number kept
+	// beside it.
+	FOnMontageBlendingOutStarted BlendingOut;
+	BlendingOut.BindUObject(this, &APlayerCharacter::OnCastMontageBlendOut);
+
+	AnimInstance->Montage_SetBlendingOutDelegate(BlendingOut, Montages.Start);
+}
+
+void APlayerCharacter::PlayCastHold()
+{
+	UAnimInstance* AnimInstance = GetActionAnimInstance();
+
+	// A wind-up with no loop behind it plays itself out and waits there. The
+	// phase is left where it was, so the release still has something to end.
+	if (!IsValid(AnimInstance) || !ActiveCastMontages.Hold) { return; }
+
+	CastPhase = ECastPhase::Hold;
+
+	AnimInstance->Montage_Play(ActiveCastMontages.Hold);
+
+	// Pointed back at itself here rather than in the asset, so the montage
+	// needs no sections and no next-section wiring of its own to loop.
+	const FName FirstSection = ActiveCastMontages.Hold->GetSectionName(0);
+
+	AnimInstance->Montage_SetNextSection(FirstSection, FirstSection, ActiveCastMontages.Hold);
+}
+
+void APlayerCharacter::EndCastAnim()
+{
+	if (CastPhase == ECastPhase::None) { return; }
+
+	CastPhase = ECastPhase::End;
+
+	UAnimInstance* AnimInstance = GetActionAnimInstance();
+
+	if (!IsValid(AnimInstance))
+	{
+		CastPhase = ECastPhase::None;
+		return;
+	}
+
+	// The loop has to be told to stop. It was pointed back at itself, so it
+	// would otherwise run until something else took the slot.
+	if (ActiveCastMontages.Hold && AnimInstance->Montage_IsPlaying(ActiveCastMontages.Hold))
+	{
+		AnimInstance->Montage_Stop(ActiveCastMontages.EndBlendOutTime, ActiveCastMontages.Hold);
+	}
+
+	if (ActiveCastMontages.Start && AnimInstance->Montage_IsPlaying(ActiveCastMontages.Start))
+	{
+		AnimInstance->Montage_Stop(ActiveCastMontages.EndBlendOutTime, ActiveCastMontages.Start);
+	}
+
+	// Played on every ending, including one that cast nothing. A release below
+	// the minimum charge still lowers the staff — skipping it would leave the
+	// arms in the wind-up with nothing to bring them out of it.
+	if (!ActiveCastMontages.End)
+	{
+		CastPhase = ECastPhase::None;
+		return;
+	}
+
+	AnimInstance->Montage_Play(ActiveCastMontages.End);
+
+	FOnMontageBlendingOutStarted BlendingOut;
+	BlendingOut.BindUObject(this, &APlayerCharacter::OnCastMontageBlendOut);
+
+	AnimInstance->Montage_SetBlendingOutDelegate(BlendingOut, ActiveCastMontages.End);
+}
+
+void APlayerCharacter::OnCastMontageBlendOut(UAnimMontage* _Montage, bool _bInterrupted)
+{
+	// Interrupted means the next phase is already playing and has already set
+	// the phase it wants
+	if (_bInterrupted) { return; }
+
+	if (CastPhase == ECastPhase::Start)
+	{
+		PlayCastHold();
+		return;
+	}
+
+	if (CastPhase == ECastPhase::End)
+	{
+		CastPhase = ECastPhase::None;
+	}
 }
 
 void APlayerCharacter::SwingTool(UToolItemData* _Tool)
@@ -1403,11 +1534,18 @@ void APlayerCharacter::PlayCastFizzle(UWandItemData* _Wand) const
 	UGameplayStatics::PlaySoundAtLocation(this, _Wand->FizzleSound, GetActorLocation());
 }
 
-void APlayerCharacter::PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune)
+void APlayerCharacter::PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot)
 {
 	if (!IsValid(_Wand) || !IsValid(_Rune)) { return; }
 
-	PlayActionMontage(_Wand);
+	// An ability animated in phases is already running its own animation by the
+	// time the cast goes out — the wind-up and the loop before this, the
+	// release after it. A weapon without them plays its single montage here,
+	// which is where it has always been played.
+	if (!_Wand->GetCastMontages(_Slot).HasHeldPhase())
+	{
+		PlayActionMontage(_Wand);
+	}
 
 	if (IsValid(_Wand->CastSound) && IsValid(SoundReplicationComponent))
 	{
@@ -1468,7 +1606,7 @@ bool APlayerCharacter::TryCast(UWandItemData* _Wand, ECastSlot _Slot)
 	// and the report on screen and sends only the damage. The server decides
 	// what actually happens; this is what makes the click feel like it landed
 	// on the frame it was pressed.
-	PlayCastFeedback(_Wand, Rune);
+	PlayCastFeedback(_Wand, Rune, _Slot);
 
 	Server_BeginCast(_Slot);
 
@@ -1487,10 +1625,12 @@ void APlayerCharacter::BeginCast(UWandItemData* _Wand, ECastSlot _Slot)
 		return;
 	}
 
-	// A wind-up spends nothing on the press, so what is asked here is only
-	// whether it is worth starting. The runes and the cooldown are taken when
-	// the button comes back up.
-	if (AttackType->GetMaxChargeSeconds() > 0.0f)
+	// A delivery that stands on the button raises the state for it whether or
+	// not the press itself casts anything. A wind-up spends nothing and pays on
+	// the release; a shield pays now and then stands there. Both are animated
+	// by the same three montages, and both are asked here only whether they are
+	// worth starting.
+	if (AttackType->IsSustained())
 	{
 		FCastSlotState& State = LocalState(_Slot);
 
@@ -1507,12 +1647,32 @@ void APlayerCharacter::BeginCast(UWandItemData* _Wand, ECastSlot _Slot)
 			return;
 		}
 
-		State.bCharging = true;
-		State.ChargeStartTime = GetWorld()->GetTimeSeconds();
+		State.bSustaining = true;
+		State.SustainStartTime = GetWorld()->GetTimeSeconds();
+		State.bAwaitingCastNotify = AttackType->bCastOnAnimNotify;
 
-		SetCharging(true, _Slot);
+		SetCastSustained(true, _Slot);
 
-		Server_BeginCast(_Slot);
+		// A wind-up is thrown by the release, and a delivery waiting on its
+		// notify by the notify. Either way the press has nothing left to do
+		// but tell the server the button went down.
+		if (AttackType->GetMaxChargeSeconds() > 0.0f || State.bAwaitingCastNotify)
+		{
+			Server_BeginCast(_Slot);
+			return;
+		}
+
+		// Everything else goes off on the press and lasts until the release,
+		// so it is cast now, on the same path an instant delivery takes.
+		if (!TryCast(_Wand, _Slot))
+		{
+			State.bSustaining = false;
+
+			SetCastSustained(false, _Slot);
+
+			PlayCastFizzle(_Wand);
+		}
+
 		return;
 	}
 
@@ -1529,9 +1689,10 @@ void APlayerCharacter::HoldCast(UWandItemData* _Wand, ECastSlot _Slot)
 	const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
 	if (!IsValid(AttackType)) { return; }
 
-	// A wind-up started on the press and is running already. Holding the button
-	// is the wind-up, so there is nothing to do on the frames it lasts.
-	if (AttackType->GetMaxChargeSeconds() > 0.0f) { return; }
+	// A cast that stands on the button started on the press and is running
+	// already. Holding the button is the whole of it, so there is nothing to do
+	// on the frames it lasts.
+	if (AttackType->IsSustained()) { return; }
 
 	if (!AttackType->RepeatsWhileHeld()) { return; }
 
@@ -1549,29 +1710,37 @@ void APlayerCharacter::EndCast(UWandItemData* _Wand, ECastSlot _Slot)
 
 	FCastSlotState& State = LocalState(_Slot);
 
-	if (State.bCharging)
+	if (State.bSustaining)
 	{
-		State.bCharging = false;
+		State.bSustaining = false;
+		State.bAwaitingCastNotify = false;
 
-		SetCharging(false, _Slot);
+		SetCastSustained(false, _Slot);
 
 		const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
-		URuneItemData* Rune = ResolveCastRune();
 
-		// The local half of what the release throws. How long the wind-up
-		// actually ran is the server's measurement — this one only decides
-		// whether the caster hears a cast or a fizzle.
-		const float HeldSeconds = GetWorld()->GetTimeSeconds() - State.ChargeStartTime;
-
-		if (IsValid(AttackType) && IsValid(Rune) && HeldSeconds >= AttackType->GetMinChargeSeconds())
+		// Only a wind-up is thrown by the release. A delivery that went off on
+		// the press has already been paid for and already made its noise, and
+		// only has to stop.
+		if (IsValid(AttackType) && AttackType->GetMaxChargeSeconds() > 0.0f)
 		{
-			State.LastCastTime = GetWorld()->GetTimeSeconds();
+			URuneItemData* Rune = ResolveCastRune();
 
-			PlayCastFeedback(_Wand, Rune);
-		}
-		else
-		{
-			PlayCastFizzle(_Wand);
+			// The local half of what the release throws. How long the wind-up
+			// actually ran is the server's measurement — this one only decides
+			// whether the caster hears a cast or a fizzle.
+			const float HeldSeconds = GetWorld()->GetTimeSeconds() - State.SustainStartTime;
+
+			if (IsValid(Rune) && HeldSeconds >= AttackType->GetMinChargeSeconds())
+			{
+				State.LastCastTime = GetWorld()->GetTimeSeconds();
+
+				PlayCastFeedback(_Wand, Rune, _Slot);
+			}
+			else
+			{
+				PlayCastFizzle(_Wand);
+			}
 		}
 	}
 
@@ -1602,17 +1771,33 @@ bool APlayerCharacter::ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType,
 
 void APlayerCharacter::CancelCasts()
 {
+	// The local half runs everywhere. Every machine is animating the cast, and
+	// the one that pressed the button is also holding the state that decides
+	// what its next press does.
+	for (uint8 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
+	{
+		FCastSlotState& State = LocalState(static_cast<ECastSlot>(SlotIndex));
+
+		State.bSustaining = false;
+		State.bAwaitingCastNotify = false;
+	}
+
+	EndCastAnim();
+
 	if (!HasAuthority()) { return; }
 
 	UWandItemData* Wand = GetEquippedWand();
 
-	SetCharging(false, ChargingSlot);
+	SetCastSustained(false, SustainSlot);
 
 	for (uint8 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
 	{
 		const ECastSlot Slot = static_cast<ECastSlot>(SlotIndex);
 
-		ServerState(Slot).bCharging = false;
+		FCastSlotState& State = ServerState(Slot);
+
+		State.bSustaining = false;
+		State.bAwaitingCastNotify = false;
 
 		if (!Wand) { continue; }
 
@@ -1621,6 +1806,16 @@ void APlayerCharacter::CancelCasts()
 			AttackType->OnRelease(this);
 		}
 	}
+}
+
+void APlayerCharacter::HandleActiveSlotChanged(int32 _NewSlotIndex, int32 _OldSlotIndex)
+{
+	// The weapon a cast was started with is no longer in the player's hands, so
+	// there is nothing left holding it up. The barrier a shield raised comes
+	// down on its own — AShieldBarrier::IsStillGranted stops recognising the
+	// weapon — and this is the rest of it: the wind-up, the animation and the
+	// local state that would otherwise still think a button was down.
+	CancelCasts();
 }
 
 bool APlayerCharacter::Server_BeginCast_Validate(ECastSlot _Slot)
@@ -1645,17 +1840,25 @@ void APlayerCharacter::Server_BeginCast_Implementation(ECastSlot _Slot)
 	UAttackTypeData* AttackType = Wand->GetAttackType(_Slot);
 	if (!IsValid(AttackType)) { return; }
 
-	// The wind-up is timed here and nowhere else. A client that could report
-	// how long it had charged could report a full charge on the frame it
-	// started.
-	if (AttackType->GetMaxChargeSeconds() > 0.0f)
+	// A wind-up is timed here and nowhere else. A client that could report how
+	// long it had charged could report a full charge on the frame it started.
+	if (AttackType->IsSustained())
 	{
 		FCastSlotState& State = ServerState(_Slot);
 
-		State.bCharging = true;
-		State.ChargeStartTime = GetWorld()->GetTimeSeconds();
+		State.bSustaining = true;
+		State.SustainStartTime = GetWorld()->GetTimeSeconds();
+		State.bAwaitingCastNotify = AttackType->bCastOnAnimNotify;
 
-		SetCharging(true, _Slot);
+		SetCastSustained(true, _Slot);
+
+		// A wind-up is paid for by the release and a delivery waiting on its
+		// notify by Server_SpellCast. Anything else stands from the press, so
+		// it is cast now and lasts until the button comes up.
+		if (AttackType->GetMaxChargeSeconds() <= 0.0f && !State.bAwaitingCastNotify)
+		{
+			ServerCast(_Slot, AttackType, 0.0f);
+		}
 
 		return;
 	}
@@ -1678,21 +1881,27 @@ void APlayerCharacter::Server_EndCast_Implementation(ECastSlot _Slot)
 
 	FCastSlotState& State = ServerState(_Slot);
 
-	if (State.bCharging)
+	if (State.bSustaining)
 	{
-		State.bCharging = false;
+		State.bSustaining = false;
+		State.bAwaitingCastNotify = false;
 
-		SetCharging(false, _Slot);
+		SetCastSustained(false, _Slot);
 
-		// Clamped, so holding the button past a full charge is worth exactly a
-		// full charge and no more
-		const float HeldSeconds = FMath::Min(
-			GetWorld()->GetTimeSeconds() - State.ChargeStartTime,
-			AttackType->GetMaxChargeSeconds());
-
-		if (!bIsDead && HeldSeconds >= AttackType->GetMinChargeSeconds())
+		// Only a wind-up is thrown by the release. Anything else standing on
+		// this button was paid for when it went up and has nothing left owing.
+		if (AttackType->GetMaxChargeSeconds() > 0.0f)
 		{
-			ServerCast(_Slot, AttackType, HeldSeconds);
+			// Clamped, so holding the button past a full charge is worth
+			// exactly a full charge and no more
+			const float HeldSeconds = FMath::Min(
+				GetWorld()->GetTimeSeconds() - State.SustainStartTime,
+				AttackType->GetMaxChargeSeconds());
+
+			if (!bIsDead && HeldSeconds >= AttackType->GetMinChargeSeconds())
+			{
+				ServerCast(_Slot, AttackType, HeldSeconds);
+			}
 		}
 	}
 
@@ -1700,6 +1909,91 @@ void APlayerCharacter::Server_EndCast_Implementation(ECastSlot _Slot)
 	// down on the button coming up, and it was never a cast that was still
 	// pending.
 	AttackType->OnRelease(this);
+}
+
+void APlayerCharacter::PerformSpellCast()
+{
+	// Every machine runs the wind-up, so every machine reaches this. Only the
+	// one that pressed the button has anything to do about it — a dedicated
+	// server cannot be relied on to tick the mesh the notify is on, which is
+	// why the cast is asked for over the wire rather than run where it fires.
+	if (!IsLocallyControlled()) { return; }
+
+	UWandItemData* Wand = GetEquippedWand();
+	if (!IsValid(Wand)) { return; }
+
+	// A notify carries nothing with it, and the wind-up playing is the one this
+	// pawn started, so the button it belongs to is the one the animation is on.
+	const ECastSlot Slot = CastAnimSlot;
+
+	FCastSlotState& State = LocalState(Slot);
+
+	// Nothing is waiting on this button: the notify belongs to a montage that
+	// is not a deferred cast, or it is the second one in the same wind-up.
+	if (!State.bSustaining || !State.bAwaitingCastNotify) { return; }
+
+	State.bAwaitingCastNotify = false;
+	State.LastCastTime = GetWorld()->GetTimeSeconds();
+
+	if (URuneItemData* Rune = ResolveCastRune())
+	{
+		PlayCastFeedback(Wand, Rune, Slot);
+	}
+
+	Server_SpellCast(Slot);
+}
+
+bool APlayerCharacter::Server_SpellCast_Validate(ECastSlot _Slot)
+{
+	return true;
+}
+
+void APlayerCharacter::Server_SpellCast_Implementation(ECastSlot _Slot)
+{
+	if (bIsDead) { return; }
+
+	UWandItemData* Wand = GetEquippedWand();
+	if (!Wand) { return; }
+
+	UAttackTypeData* AttackType = Wand->GetAttackType(_Slot);
+	if (!IsValid(AttackType)) { return; }
+
+	FCastSlotState& State = ServerState(_Slot);
+
+	// The server's own record of the press is what says a cast is owed. A
+	// notify arriving for a button that is not holding one, or a second one for
+	// a cast already paid for, buys nothing.
+	if (!State.bSustaining || !State.bAwaitingCastNotify) { return; }
+
+	State.bAwaitingCastNotify = false;
+
+	ServerCast(_Slot, AttackType, 0.0f);
+}
+
+void APlayerCharacter::NotifyDeliveryFinished(UAttackTypeData* _Delivery)
+{
+	if (!HasAuthority() || !IsValid(_Delivery)) { return; }
+
+	UWandItemData* Wand = GetEquippedWand();
+	if (!Wand) { return; }
+
+	for (uint8 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
+	{
+		const ECastSlot Slot = static_cast<ECastSlot>(SlotIndex);
+
+		if (Wand->GetAttackType(Slot) != _Delivery) { continue; }
+
+		FCastSlotState& State = ServerState(Slot);
+
+		// The ordinary release lowers the barrier too, and by then this has
+		// already run. A delivery that ends twice ends once.
+		if (!State.bSustaining) { continue; }
+
+		State.bSustaining = false;
+		State.bAwaitingCastNotify = false;
+
+		SetCastSustained(false, Slot);
+	}
 }
 
 bool APlayerCharacter::Server_SetSelectedRune_Validate(URuneItemData* _Rune)
@@ -1716,16 +2010,22 @@ void APlayerCharacter::Server_SetSelectedRune_Implementation(URuneItemData* _Run
 	OnSpellSelectionChanged.Broadcast();
 }
 
-void APlayerCharacter::SetCharging(bool _Charging, ECastSlot _Slot)
+void APlayerCharacter::SetCastSustained(bool _Sustained, ECastSlot _Slot)
 {
-	if (bIsCharging == _Charging && ChargingSlot == _Slot) { return; }
+	if (bCastSustained == _Sustained && SustainSlot == _Slot) { return; }
 
-	bIsCharging = _Charging;
-	ChargingSlot = _Slot;
+	bCastSustained = _Sustained;
+	SustainSlot = _Slot;
 
-	if (_Charging)
+	if (_Sustained)
 	{
-		ChargingSinceTime = GetWorld()->GetTimeSeconds();
+		SustainSinceTime = GetWorld()->GetTimeSeconds();
+
+		BeginCastAnim(_Slot);
+	}
+	else
+	{
+		EndCastAnim();
 	}
 
 	// An OnRep never runs on the machine that made the change, so the machine
@@ -1733,24 +2033,44 @@ void APlayerCharacter::SetCharging(bool _Charging, ECastSlot _Slot)
 	OnChargingChanged.Broadcast();
 }
 
-void APlayerCharacter::OnRep_Charging()
+void APlayerCharacter::OnRep_CastSustained()
 {
-	if (bIsCharging)
+	if (bCastSustained)
 	{
-		ChargingSinceTime = GetWorld()->GetTimeSeconds();
+		SustainSinceTime = GetWorld()->GetTimeSeconds();
+
+		BeginCastAnim(SustainSlot);
+	}
+	else
+	{
+		EndCastAnim();
 	}
 
 	OnChargingChanged.Broadcast();
 }
 
+bool APlayerCharacter::IsCharging() const
+{
+	if (!bCastSustained) { return false; }
+
+	const UWandItemData* Wand = GetEquippedWand();
+	if (!Wand) { return false; }
+
+	// A shield stands on the same flag without winding anything up. It has no
+	// charge to show and nothing to fill a bar with, so it is not charging.
+	const UAttackTypeData* AttackType = Wand->GetAttackType(SustainSlot);
+
+	return IsValid(AttackType) && AttackType->GetMaxChargeSeconds() > 0.0f;
+}
+
 float APlayerCharacter::GetChargeAlpha() const
 {
-	if (!bIsCharging) { return 0.0f; }
+	if (!bCastSustained) { return 0.0f; }
 
 	const UWandItemData* Wand = GetEquippedWand();
 	if (!Wand) { return 0.0f; }
 
-	const UAttackTypeData* AttackType = Wand->GetAttackType(ChargingSlot);
+	const UAttackTypeData* AttackType = Wand->GetAttackType(SustainSlot);
 	if (!IsValid(AttackType)) { return 0.0f; }
 
 	const float MaxSeconds = AttackType->GetMaxChargeSeconds();
@@ -1759,7 +2079,7 @@ float APlayerCharacter::GetChargeAlpha() const
 	const UWorld* World = GetWorld();
 	if (!World) { return 0.0f; }
 
-	return FMath::Clamp((World->GetTimeSeconds() - ChargingSinceTime) / MaxSeconds, 0.0f, 1.0f);
+	return FMath::Clamp((World->GetTimeSeconds() - SustainSinceTime) / MaxSeconds, 0.0f, 1.0f);
 }
 
 void APlayerCharacter::OnRep_SpellSelection()
