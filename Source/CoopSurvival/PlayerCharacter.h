@@ -30,6 +30,7 @@
 #include "PlayerCharacter.generated.h"
 
 class ACorpse;
+class ALootBag;
 class UAttackTypeData;
 class UEquippableItemData;
 class URuneItemData;
@@ -333,6 +334,19 @@ protected:
 	// Ragdoll, a death sound, whatever the body does. Implemented in Blueprint.
 	UFUNCTION(BlueprintImplementableEvent, Category = "Player")
 	void OnDeathStateChanged(bool _bDead);
+
+	// What the player leaves on the ground when they die. Assign BP_LootBag.
+	// Left unset, nothing is dropped and the player keeps everything through
+	// the respawn, which is the old behaviour.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")
+	TSubclassOf<ALootBag> LootBagClass;
+
+	// Server side, called once from OnDeath. Spawns a bag at the body's feet
+	// and empties the backpack and the hotbar into it, each into its own half.
+	//
+	// A player who died empty-handed leaves nothing — checked before the bag is
+	// spawned rather than after, so there is never an empty one to walk up to.
+	void DropLootBag();
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement")
 	float WalkSpeed = 300.0f;
@@ -1005,7 +1019,8 @@ public:
 	bool IsDead() const { return bIsDead; }
 
 	// Server only. Puts the player back on their feet at a player start with
-	// full health and full vitals, still carrying everything they had.
+	// full health and full vitals, and empty-handed — whatever they were
+	// carrying is in the bag their body left behind, back where they died.
 	//
 	// The pawn is moved rather than replaced. Destroying and respawning it
 	// would take the inventory and the hotbar with it, which in a co-op game

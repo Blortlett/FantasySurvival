@@ -32,6 +32,31 @@ void UInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(UInventoryComponent, InventoryList);
+    DOREPLIFETIME(UInventoryComponent, NumSlots);
+}
+
+void UInventoryComponent::SetNumSlots(int32 _NumSlots)
+{
+    if (!HasAuthorityCheck(TEXT("SetNumSlots"))) { return; }
+
+    // The slots are built once, in BeginPlay. Changing the count afterwards
+    // would leave the array and the number disagreeing, and every bounds check
+    // in here reads the number.
+    if (InventoryList.Slots.Num() > 0)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("UInventoryComponent::SetNumSlots: %s already has its %d slots built. Spawn the actor ")
+            TEXT("deferred and set the count before FinishSpawning."),
+            *GetNameSafe(GetOwner()), InventoryList.Slots.Num());
+        return;
+    }
+
+    NumSlots = FMath::Max(0, _NumSlots);
+}
+
+void UInventoryComponent::OnRep_NumSlots()
+{
+    OnSlotChanged.Broadcast(INDEX_NONE);
 }
 
 bool UInventoryComponent::HasAuthorityCheck(const TCHAR* FuncName) const
@@ -310,6 +335,16 @@ int32 UInventoryComponent::GetItemCount(const UItemDefinition* ItemDef) const
     }
 
     return Count;
+}
+
+bool UInventoryComponent::IsEmpty() const
+{
+    for (const FInventorySlot& Slot : InventoryList.Slots)
+    {
+        if (!Slot.IsEmpty()) { return false; }
+    }
+
+    return true;
 }
 
 bool UInventoryComponent::RemoveItem(int32 SlotIndex, int32 Quantity)

@@ -10,6 +10,10 @@ class UItemDefinition;
 // Fired whenever a single slot's contents change, on the server and on
 // every client that receives the replicated change. Dynamic so Blueprint
 // widgets can bind to it too.
+//
+// A SlotIndex of INDEX_NONE means the slots themselves changed rather than what
+// is in one of them — the inventory was resized, and anything painting it has
+// to lay itself out again rather than repaint a single slot.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnInventorySlotChanged, int32, SlotIndex);
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
@@ -23,8 +27,18 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual void BeginPlay() override;
 
-    UPROPERTY(EditDefaultsOnly, Category = "Inventory")
+    // Replicated, because an inventory does not have to be the size its class
+    // says: a loot bag is built to fit whatever the player it came off was
+    // carrying, and a client laying that panel out needs the same number the
+    // server filled. See SetNumSlots.
+    UPROPERTY(EditDefaultsOnly, ReplicatedUsing = OnRep_NumSlots, Category = "Inventory")
     int32 NumSlots = 24;
+
+    // Server only, and only before the owning actor has finished spawning —
+    // the slots themselves are built in BeginPlay, and there is no resizing an
+    // inventory once they exist. Spawn the actor deferred, call this, then
+    // FinishSpawning.
+    void SetNumSlots(int32 _NumSlots);
 
     // Client-callable RPC server-authoritative inventory
     UFUNCTION(Server, Reliable, WithValidation)
@@ -90,6 +104,11 @@ public:
     UFUNCTION(BlueprintPure, Category = "Inventory")
     int32 GetItemCount(const UItemDefinition* ItemDef) const;
 
+    // Whether every slot is empty. Reads the replicated slots, so a client's
+    // answer is whatever has reached it — on the server it is the truth.
+    UFUNCTION(BlueprintPure, Category = "Inventory")
+    bool IsEmpty() const;
+
     // Server only. Places items in one named slot, ignoring that slot's accept
     // rules — how a machine writes its own output, which the players it's
     // shown to are not allowed to put anything into. Returns how many landed,
@@ -98,8 +117,9 @@ public:
 
     const FInventorySlot* GetSlot(int32 SlotIndex) const;
 
-    // How many slots this inventory has. Safe to read on clients — it's a
-    // class default, so it's correct before the slots themselves replicate.
+    // How many slots this inventory has. Safe to read on clients — the count
+    // replicates ahead of the slots themselves, so a panel can lay itself out
+    // before there is anything to put in it.
     UFUNCTION(BlueprintPure, Category = "Inventory")
     int32 GetNumSlots() const { return NumSlots; }
 
@@ -118,6 +138,11 @@ public:
 protected:
     UPROPERTY(Replicated)
     FInventoryList InventoryList;
+
+    // Announces the new size through OnSlotChanged, since a panel built against
+    // the old one has the wrong number of slot widgets in it
+    UFUNCTION()
+    void OnRep_NumSlots();
 
 private:
     bool HasAuthorityCheck(const TCHAR* FuncName) const;

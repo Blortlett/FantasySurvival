@@ -31,6 +31,15 @@ AInteractableContainer::AInteractableContainer(const FObjectInitializer& ObjectI
     Inventory = CreateDefaultSubobject<UContainerInventoryComponent>(TEXT("Inventory"));
 }
 
+TArray<UContainerInventoryComponent*> AInteractableContainer::GetInventories() const
+{
+    TArray<UContainerInventoryComponent*> Inventories;
+
+    if (IsValid(Inventory)) { Inventories.Add(Inventory); }
+
+    return Inventories;
+}
+
 void AInteractableContainer::OnInteract_Implementation(AActor* _Instigator)
 {
     // Reached by way of the instigator's server RPC. Everything below — the
@@ -41,8 +50,13 @@ void AInteractableContainer::OnInteract_Implementation(AActor* _Instigator)
     OnBeforeOpened(_Instigator);
 
     // Granted before the panel opens, so the first item the player drags is
-    // already allowed through
-    Inventory->AddViewer(_Instigator);
+    // already allowed through. Every inventory this actor shows, not just the
+    // one the panel is pointed at — a bag's second half is reached through a
+    // nested panel and needs the same permission.
+    for (UContainerInventoryComponent* ContainerInventory : GetInventories())
+    {
+        ContainerInventory->AddViewer(_Instigator);
+    }
 
     // Sent to the one client who opened it rather than multicast — nobody
     // else's screen is involved in this
@@ -62,7 +76,10 @@ void AInteractableContainer::OnInteract_Implementation(AActor* _Instigator)
 
 void AInteractableContainer::CloseFor(AActor* _Viewer)
 {
-    if (!HasAuthority() || !IsValid(Inventory)) { return; }
+    if (!HasAuthority()) { return; }
 
-    Inventory->RemoveViewer(_Viewer);
+    for (UContainerInventoryComponent* ContainerInventory : GetInventories())
+    {
+        ContainerInventory->RemoveViewer(_Viewer);
+    }
 }

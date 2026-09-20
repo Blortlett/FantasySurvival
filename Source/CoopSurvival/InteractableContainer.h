@@ -38,6 +38,13 @@ public:
     UFUNCTION(BlueprintPure, Category = "Container")
     UContainerInventoryComponent* GetInventory() const { return Inventory; }
 
+    // Every inventory opening this actor grants access to. One for almost
+    // everything here — a loot bag hands back two, because the dead player's
+    // hotbar and backpack stay apart. The open and close paths go through this
+    // rather than through Inventory, so a subclass that adds one is reached
+    // without either of them knowing about it.
+    virtual TArray<UContainerInventoryComponent*> GetInventories() const;
+
     // The panel this actor puts up when opened. Left unset, the controller
     // falls back to its own default, which is what a plain chest wants.
     UFUNCTION(BlueprintPure, Category = "Container")
@@ -45,7 +52,7 @@ public:
 
     // Drops a viewer registered by OnInteract. Server only — the client asks
     // for this through its controller when it closes the panel.
-    void CloseFor(AActor* _Viewer);
+    virtual void CloseFor(AActor* _Viewer);
 
 protected:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Container")

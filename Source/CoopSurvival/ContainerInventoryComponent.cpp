@@ -30,11 +30,19 @@ bool UContainerInventoryComponent::CanBeAccessedBy(const AActor* _Requester) con
 
 bool UContainerInventoryComponent::CanTransferFrom(const UInventoryComponent* SourceInventory) const
 {
+    if (!IsValid(SourceInventory)) { return false; }
+
+    // Asked before the inherited rule rather than after it. Every route into
+    // this component is a deposit, including one from a second inventory on the
+    // same actor — the inherited rule reads a shared owner as a free pass,
+    // which is what a player's backpack and hotbar want and the opposite of
+    // what a loot bag holding that player's two inventories apart wants.
+    // Moving a slot within one component never reaches here.
+    if (!bAcceptsDeposits) { return false; }
+
     // Covers anything sharing our owner, which for a container means one of its
     // own inventories rather than a player's
     if (Super::CanTransferFrom(SourceInventory)) { return true; }
-
-    if (!bAcceptsDeposits || !IsValid(SourceInventory)) { return false; }
 
     // Distance check the inventory ensure transfer is legal
     return CanBeAccessedBy(SourceInventory->GetOwner());

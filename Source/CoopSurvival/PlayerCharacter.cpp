@@ -8,6 +8,7 @@
 #include "EquippableItemData.h"
 #include "InteractionInterface.h"
 #include "ItemDefinition.h"
+#include "LootBag.h"
 #include "PlayerCharacterController.h"
 #include "AttackTypeData.h"
 #include "RuneItemData.h"
@@ -499,10 +500,61 @@ void APlayerCharacter::OnDeath(AActor* _Attacker)
 
 	ApplyDeadState();
 
+	// Before the death screen goes up, so the bag is already standing there on
+	// the screen the player is looking at while they decide to respawn
+	DropLootBag();
+
 	if (APlayerCharacterController* PlayerController = GetController<APlayerCharacterController>())
 	{
 		PlayerController->Client_ShowDeathScreen();
 	}
+}
+
+void APlayerCharacter::DropLootBag()
+{
+	if (!HasAuthority()) { return; }
+	if (!IsValid(InventoryComponent) || !IsValid(HotbarComponent)) { return; }
+
+	if (!IsValid(LootBagClass))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("%s died with no LootBagClass set, so nothing was dropped. Assign BP_LootBag on the pawn."),
+			*GetName());
+		return;
+	}
+
+	// Nothing to drop is no bag at all
+	if (InventoryComponent->IsEmpty() && HotbarComponent->IsEmpty()) { return; }
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) { return; }
+
+	// The pawn's origin is the middle of its capsule, and a bag belongs on the
+	// floor. Yaw only — a bag inheriting the pitch of a body that fell over
+	// would stand on its corner.
+	const float CapsuleHalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0f;
+	const FTransform SpawnTransform(
+		FRotator(0.0f, GetActorRotation().Yaw, 0.0f),
+		GetActorLocation() - FVector(0.0f, 0.0f, CapsuleHalfHeight));
+
+	// Deferred, because a bag has to be sized to what it is about to hold and
+	// its slots are built the moment it finishes spawning. No owner: ownership
+	// decides whose connection an actor's RPCs route through, and a container
+	// that answers to one player is not what this is.
+	ALootBag* Bag = World->SpawnActorDeferred<ALootBag>(
+		LootBagClass,
+		SpawnTransform,
+		/*Owner=*/ nullptr,
+		/*Instigator=*/ nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+
+	if (!IsValid(Bag)) { return; }
+
+	Bag->PrepareForContents(InventoryComponent->GetNumSlots(), HotbarComponent->GetNumSlots());
+	Bag->FinishSpawning(SpawnTransform);
+
+	// After the slots exist, so there is somewhere for any of this to land
+	Bag->TakeContentsFrom(InventoryComponent, HotbarComponent);
 }
 
 void APlayerCharacter::OnRep_IsDead()
