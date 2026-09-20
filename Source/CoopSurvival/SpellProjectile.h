@@ -8,6 +8,7 @@
 #include "SpellProjectile.generated.h"
 
 class APlayerCharacter;
+class UAudioComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
 class UProjectileMovementComponent;
@@ -28,6 +29,12 @@ class UStaticMeshComponent;
  * Damage stays on the server and is never replicated. Nothing on a client needs
  * to know the number, and anything a client is told it could also be made to
  * say.
+ *
+ * The flyby sound is the one thing here that is neither replicated nor shared.
+ * Every machine that has ears starts a voice on every bolt it can hear — its
+ * own and other players' alike — and pitches it against its own view point. So
+ * the sound is worked out rather than broadcast, and a dedicated server, having
+ * nobody to hear it, does none of it.
  *
  * Shape and behaviour — speed, lifetime, meshes, effects — belong to the
  * Blueprint subclass a UProjectileAttackData points at. What is here is the
@@ -57,6 +64,10 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
+	// Runs on the machines with ears and nowhere else, at FlybyUpdateInterval
+	// rather than every frame. Its whole job is the flyby's pitch.
+	virtual void Tick(float _DeltaTime) override;
+
 	//
 	// Components
 	//
@@ -77,6 +88,11 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Projectile")
 	TObjectPtr<UNiagaraComponent> TrailEffect;
+
+	// Carries the flyby. Attached to the collision sphere, so spatialisation and
+	// attenuation follow the bolt without anything having to move it.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Projectile")
+	TObjectPtr<UAudioComponent> FlybyAudio;
 
 	//
 	// Flight
@@ -120,6 +136,46 @@ protected:
 	// every machine — the server from InitialiseFromCast, clients from the
 	// OnRep, since an OnRep never fires on the machine that set the value.
 	void ApplyProjectileColour();
+
+	//
+	// Flyby
+	//
+
+	// The doppler loop, normally a MetaSound. Left empty, a bolt flies silently
+	// and none of the rest of this runs.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile")
+	TObjectPtr<USoundBase> FlybySound;
+
+	// The float input on FlybySound that the closing speed is written into, in
+	// centimetres per second and signed: positive closing, negative receding.
+	//
+	// Raw engine units rather than anything normalised, because what a given
+	// speed should do to the pitch is a question for the sound. Everything from
+	// the mapping onwards lives in the MetaSound, where it can be dragged while
+	// listening to it.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile")
+	FName ApproachSpeedParameterName = "ApproachSpeed";
+
+	// How far away a bolt has to be before it is not worth a voice. Should sit
+	// at or inside the point the sound's attenuation reaches silence — past
+	// that, the voice is running to produce nothing.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile")
+	float MaxFlybyDistance = 6000.0f;
+
+	// Seconds between pitch updates, written onto the tick itself. Thirty a
+	// second is inaudible as steps because the MetaSound interpolates between
+	// the values it is given.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile")
+	float FlybyUpdateInterval = 0.033f;
+
+	// Takes or releases the voice as the bolt crosses into earshot, and while it
+	// is in there writes the closing speed into the sound.
+	void UpdateFlybyAudio();
+
+	// Where the local player's ears are and how fast they are moving. False when
+	// there is no local player to be a listener, which is a dedicated server or
+	// a machine between levels.
+	bool GetLocalListener(FVector& _OutLocation, FVector& _OutVelocity) const;
 
 	//
 	// Impact

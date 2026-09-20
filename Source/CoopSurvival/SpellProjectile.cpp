@@ -8,8 +8,11 @@
 #include "RuneItemData.h"
 #include "ShieldBarrier.h"
 
+#include "Components/AudioComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -20,7 +23,10 @@
 
 ASpellProjectile::ASpellProjectile()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	// Ticks only on the machines that can hear it, and only once BeginPlay has
+	// found a sound for it to pitch
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 
 	bReplicates = true;
 	SetReplicateMovement(true);
@@ -48,6 +54,13 @@ ASpellProjectile::ASpellProjectile()
 
 	TrailEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("Trail"));
 	TrailEffect->SetupAttachment(CollisionSphere);
+
+	FlybyAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("FlybyAudio"));
+	FlybyAudio->SetupAttachment(CollisionSphere);
+
+	// Started from the tick once the bolt is close enough to be worth a voice,
+	// rather than on spawn wherever it was cast
+	FlybyAudio->bAutoActivate = false;
 
 	ProjectileMovement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovement"));
 	ProjectileMovement->bRotationFollowsVelocity = true;
@@ -117,6 +130,97 @@ void ASpellProjectile::BeginPlay()
 	}
 
 	ApplyProjectileColour();
+
+	// A dedicated server has no audio device and no listener to pitch against,
+	// so it never starts the tick and the whole flyby costs it nothing. A listen
+	// server is somebody's machine and does all of it.
+	const bool bHasEars = GetNetMode() != NM_DedicatedServer;
+
+	if (bHasEars && IsValid(FlybySound) && IsValid(FlybyAudio))
+	{
+		FlybyAudio->SetSound(FlybySound);
+
+		// The interval belongs to the field rather than to the tick settings on
+		// the Blueprint, so there is one number to change and not two
+		PrimaryActorTick.TickInterval = FlybyUpdateInterval;
+
+		// Ticked from here rather than played from here: a bolt cast on the far
+		// side of the island is out of earshot at spawn and comes into it later,
+		// which is a question only the tick is in a position to answer.
+		SetActorTickEnabled(true);
+	}
+}
+
+void ASpellProjectile::Tick(float _DeltaTime)
+{
+	Super::Tick(_DeltaTime);
+
+	UpdateFlybyAudio();
+}
+
+void ASpellProjectile::UpdateFlybyAudio()
+{
+	if (!IsValid(FlybyAudio)) { return; }
+
+	FVector ListenerLocation = FVector::ZeroVector;
+	FVector ListenerVelocity = FVector::ZeroVector;
+
+	if (!GetLocalListener(ListenerLocation, ListenerVelocity)) { return; }
+
+	const FVector ToListener = ListenerLocation - GetActorLocation();
+	const bool bInEarshot = ToListener.SizeSquared() <= FMath::Square(MaxFlybyDistance);
+
+	// The voice is taken and handed back as the bolt crosses the boundary, which
+	// is what keeps a firefight across the island from costing a voice per bolt
+	// fired in it. A MetaSound source runs its graph every audio block whether
+	// or not anything is listening, so a voice nobody can hear is the one real
+	// expense here — the arithmetic below is not.
+	if (bInEarshot != FlybyAudio->IsPlaying())
+	{
+		if (bInEarshot) { FlybyAudio->Play(); }
+		else            { FlybyAudio->Stop(); }
+	}
+
+	if (!bInEarshot) { return; }
+
+	// Closure: how fast the gap between bolt and ears is shutting, taken from
+	// the two velocities rather than from the change in distance since last
+	// time. Clients simulate the flight between the server's position updates,
+	// and a correction that shifts the bolt would come out of a difference as a
+	// jump in pitch — the dot product takes the same correction smoothly.
+	//
+	// The listener's own velocity is in there because a player sprinting at an
+	// incoming bolt is closing the gap just as surely as the bolt is.
+	//
+	// The bolt's velocity is read straight off the movement component, which is
+	// right on every machine rather than only the server's: BeginPlay sets it
+	// everywhere, and a spell flies straight at a constant speed, so the figure
+	// a client set for itself at spawn is still the figure when it lands.
+	const FVector BoltVelocity = IsValid(ProjectileMovement) ? ProjectileMovement->Velocity : GetVelocity();
+	const float ApproachSpeed = (BoltVelocity - ListenerVelocity) | ToListener.GetSafeNormal();
+
+	FlybyAudio->SetFloatParameter(ApproachSpeedParameterName, ApproachSpeed);
+}
+
+bool ASpellProjectile::GetLocalListener(FVector& _OutLocation, FVector& _OutVelocity) const
+{
+	const UWorld* World = GetWorld();
+	if (!World) { return false; }
+
+	// Index 0 is the local controller on a client and the listen server's own on
+	// a host, which in both cases is the player whose ears these are
+	const APlayerController* LocalController = World->GetFirstPlayerController();
+	if (!IsValid(LocalController)) { return false; }
+
+	FRotator ViewRotation = FRotator::ZeroRotator;
+	LocalController->GetPlayerViewPoint(_OutLocation, ViewRotation);
+
+	// The view point is a camera hanging off the pawn and has no velocity of its
+	// own, so the movement comes off the pawn underneath it
+	const APawn* LocalPawn = LocalController->GetPawn();
+	_OutVelocity = IsValid(LocalPawn) ? LocalPawn->GetVelocity() : FVector::ZeroVector;
+
+	return true;
 }
 
 void ASpellProjectile::OnRep_ProjectileColour()
