@@ -71,10 +71,27 @@ struct FCastSlotState
 	bool bSustaining = false;
 
 	// Whether the runes are still unspent because the delivery is waiting for
-	// the wind-up's Spell Cast notify — see UAttackTypeData::bCastOnAnimNotify.
-	// Cleared by the cast going out, so a second notify in one montage casts
-	// once.
+	// its Spell Cast notify — see UAttackTypeData::bCastOnAnimNotify. Cleared by
+	// the cast going out, so a second notify in one montage casts once.
+	//
+	// A press supersedes one of these rather than being refused by it. A notify
+	// that never arrives costs its own cast and nothing more, where refusing the
+	// press would strand the button on a single missed one.
 	bool bAwaitingCastNotify = false;
+
+	// Which step of the weapon's chain the next cast plays, and when the last
+	// one went out — see FCastMontageSet::Cycle.
+	//
+	// Meaningful in the local copy alone. The montage a swing picks travels to
+	// every other machine by reference through MulticastPlayMontage, so no
+	// machine but the caster's has to know where the chain had got to, and there
+	// is no index to replicate and none to disagree about.
+	//
+	// Timed separately from LastCastTime because that one is stamped before the
+	// feedback runs, so by the time a swing is chosen it already reads as now.
+	int32 CycleIndex = 0;
+
+	float CycleLastSwingTime = -1000.0f;
 };
 
 /**
@@ -99,7 +116,15 @@ enum class ECastPhase : uint8
 
 	// The release, playing itself out. Nothing follows it — the rig lands back
 	// on the stance's hold pose as it blends out.
-	End
+	End,
+
+	// One swing of a chain. Blending out of it uninterrupted is what plays the
+	// recovery; a cast arriving first interrupts it into the next swing.
+	Swing,
+
+	// The way out of a chain, playing itself out. Ends the chain as it blends
+	// out, and is interrupted back into a swing by a cast arriving during it.
+	Recover
 };
 
 /**
@@ -588,6 +613,31 @@ protected:
 	// release.
 	void PlayCastHold();
 
+	// The montage for a cast going out on _Slot, and the whole of what the three
+	// animation shapes choose between.
+	//
+	// An ability animated in phases is already running its own animation by the
+	// time the cast happens, so this leaves it alone. A chain plays its next
+	// swing. Anything else plays the item's single montage, which is where it
+	// has always been played.
+	//
+	// Also what stamps CastAnimSlot, so a delivery deferring its cast to a
+	// notify has a button for the notify to find.
+	void PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot);
+
+	// Plays the recovery for the swing that just finished, or ends the chain
+	// where none is authored
+	void PlayCastRecover();
+
+	// How fast to play a swing so it fills the ability's cooldown, clamped to
+	// the set's bounds. One where the set asks for no scaling, where the clip is
+	// empty, or where the ability has no cooldown to fill.
+	float GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _Slot, const UAnimMontage* _Swing) const;
+
+	// Which step of ActiveCastMontages.Cycle is playing, so the swing blending
+	// out can find its own recovery. INDEX_NONE while no chain is running.
+	int32 ActiveCycleStep = INDEX_NONE;
+
 	// Ends it, wherever it had got to. The release plays on every ending,
 	// including one that cast nothing, so the rig always has a way back to the
 	// carry pose.
@@ -696,6 +746,14 @@ protected:
 	// machine before the server has answered — the same way FireWeapon puts the
 	// flash and the report on screen and sends only the damage.
 	void PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot);
+
+	// The half of that feedback which is not the animation: the wand's noise and
+	// the burst at the hands, tinted by the element.
+	//
+	// Split out for a delivery that defers its cast to a notify, where the
+	// animation starts on the press and these wait for the frame the spell
+	// actually leaves.
+	void PlayCastEffects(UWandItemData* _Wand, URuneItemData* _Rune);
 
 	// Whether _Cooldown seconds have passed since _LastCastTime
 	bool IsCastOffCooldown(float _LastCastTime, float _Cooldown) const;

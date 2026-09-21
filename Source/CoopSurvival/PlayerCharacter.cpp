@@ -912,6 +912,112 @@ void APlayerCharacter::PlayCastHold()
 	AnimInstance->Montage_SetNextSection(FirstSection, FirstSection, ActiveCastMontages.Hold);
 }
 
+void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot)
+{
+	if (!IsValid(_Wand)) { return; }
+
+	const FCastMontageSet& Montages = _Wand->GetCastMontages(_Slot);
+
+	// The button the notify belongs to. A notify carries nothing with it, so the
+	// slot the animation was started for is how PerformSpellCast finds one.
+	CastAnimSlot = _Slot;
+
+	if (!Montages.HasCycle())
+	{
+		// An ability animated in phases started its animation on the press and is
+		// still running it. The cast landing partway through is not a moment it
+		// animates.
+		if (Montages.HasHeldPhase()) { return; }
+
+		PlayActionMontage(_Wand);
+		return;
+	}
+
+	UAnimInstance* AnimInstance = GetActionAnimInstance();
+	if (!IsValid(AnimInstance)) { return; }
+
+	FCastSlotState& State = LocalState(_Slot);
+
+	const float Now = GetWorld()->GetTimeSeconds();
+
+	// A gap long enough for the arm to have come home starts the chain again
+	// from the top. Anything shorter continues it, because the hand is still on
+	// whichever side the last swing left it — including a press that arrives
+	// while the recovery is still playing.
+	if (Now - State.CycleLastSwingTime > Montages.CycleResetSeconds)
+	{
+		State.CycleIndex = 0;
+	}
+
+	State.CycleLastSwingTime = Now;
+
+	const int32 Step = State.CycleIndex % Montages.Cycle.Num();
+
+	State.CycleIndex = (Step + 1) % Montages.Cycle.Num();
+
+	UAnimMontage* Swing = Montages.Cycle[Step].Swing;
+	if (!Swing) { return; }
+
+	ActiveCastMontages = Montages;
+	ActiveCycleStep = Step;
+	CastPhase = ECastPhase::Swing;
+
+	AnimInstance->Montage_Play(Swing, GetCyclePlayRate(_Wand, _Slot, Swing));
+
+	// The swing blending out with nothing following it is what plays the
+	// recovery. Interrupted means the next swing is already going.
+	FOnMontageBlendingOutStarted BlendingOut;
+	BlendingOut.BindUObject(this, &APlayerCharacter::OnCastMontageBlendOut);
+
+	AnimInstance->Montage_SetBlendingOutDelegate(BlendingOut, Swing);
+}
+
+float APlayerCharacter::GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _Slot, const UAnimMontage* _Swing) const
+{
+	const FCastMontageSet& Montages = _Wand->GetCastMontages(_Slot);
+
+	if (!Montages.bScaleCycleToCooldown || !_Swing) { return 1.0f; }
+
+	const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
+	if (!IsValid(AttackType) || AttackType->Cooldown <= 0.0f) { return 1.0f; }
+
+	const float SwingLength = _Swing->GetPlayLength();
+	if (SwingLength <= 0.0f) { return 1.0f; }
+
+	// Stretched to the cooldown, so the chain has no dead air between swings and
+	// no swing cut off by the next one. Outside the bounds the clip keeps its own
+	// speed and the seam shows instead.
+	return FMath::Clamp(SwingLength / AttackType->Cooldown, Montages.MinCyclePlayRate, Montages.MaxCyclePlayRate);
+}
+
+void APlayerCharacter::PlayCastRecover()
+{
+	UAnimMontage* Recover =
+		ActiveCastMontages.Cycle.IsValidIndex(ActiveCycleStep)
+			? ActiveCastMontages.Cycle[ActiveCycleStep].Recover
+			: nullptr;
+
+	UAnimInstance* AnimInstance = GetActionAnimInstance();
+
+	// Nothing authored for the way out. The swing has already blended back to
+	// the carry pose by itself, so the chain is simply over.
+	if (!Recover || !IsValid(AnimInstance))
+	{
+		CastPhase = ECastPhase::None;
+		ActiveCycleStep = INDEX_NONE;
+		return;
+	}
+
+	CastPhase = ECastPhase::Recover;
+
+	AnimInstance->Montage_Play(Recover);
+
+	FOnMontageBlendingOutStarted BlendingOut;
+	BlendingOut.BindUObject(this, &APlayerCharacter::OnCastMontageBlendOut);
+
+	AnimInstance->Montage_SetBlendingOutDelegate(BlendingOut, Recover);
+}
+
 void APlayerCharacter::EndCastAnim()
 {
 	if (CastPhase == ECastPhase::None) { return; }
@@ -923,6 +1029,28 @@ void APlayerCharacter::EndCastAnim()
 	if (!IsValid(AnimInstance))
 	{
 		CastPhase = ECastPhase::None;
+		return;
+	}
+
+	// A chain has no release of its own: the swing or the recovery playing is
+	// the whole of it, and stopping that is all there is to end.
+	if (ActiveCastMontages.HasCycle())
+	{
+		if (ActiveCastMontages.Cycle.IsValidIndex(ActiveCycleStep))
+		{
+			const FCastSwingStep& Step = ActiveCastMontages.Cycle[ActiveCycleStep];
+
+			for (UAnimMontage* Montage : { Step.Swing.Get(), Step.Recover.Get() })
+			{
+				if (Montage && AnimInstance->Montage_IsPlaying(Montage))
+				{
+					AnimInstance->Montage_Stop(ActiveCastMontages.EndBlendOutTime, Montage);
+				}
+			}
+		}
+
+		CastPhase = ECastPhase::None;
+		ActiveCycleStep = INDEX_NONE;
 		return;
 	}
 
@@ -964,6 +1092,22 @@ void APlayerCharacter::OnCastMontageBlendOut(UAnimMontage* _Montage, bool _bInte
 	if (CastPhase == ECastPhase::Start)
 	{
 		PlayCastHold();
+		return;
+	}
+
+	// A swing that nothing followed. The chain keeps its index either way — a
+	// cast arriving during the recovery interrupts it and continues from the
+	// side the hand is on, and only the gap in PlayCastMontage starts it again.
+	if (CastPhase == ECastPhase::Swing)
+	{
+		PlayCastRecover();
+		return;
+	}
+
+	if (CastPhase == ECastPhase::Recover)
+	{
+		CastPhase = ECastPhase::None;
+		ActiveCycleStep = INDEX_NONE;
 		return;
 	}
 
@@ -1590,14 +1734,14 @@ void APlayerCharacter::PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Ru
 {
 	if (!IsValid(_Wand) || !IsValid(_Rune)) { return; }
 
-	// An ability animated in phases is already running its own animation by the
-	// time the cast goes out — the wind-up and the loop before this, the
-	// release after it. A weapon without them plays its single montage here,
-	// which is where it has always been played.
-	if (!_Wand->GetCastMontages(_Slot).HasHeldPhase())
-	{
-		PlayActionMontage(_Wand);
-	}
+	PlayCastMontage(_Wand, _Slot);
+
+	PlayCastEffects(_Wand, _Rune);
+}
+
+void APlayerCharacter::PlayCastEffects(UWandItemData* _Wand, URuneItemData* _Rune)
+{
+	if (!IsValid(_Wand) || !IsValid(_Rune)) { return; }
 
 	if (IsValid(_Wand->CastSound) && IsValid(SoundReplicationComponent))
 	{
@@ -1653,12 +1797,32 @@ bool APlayerCharacter::TryCast(UWandItemData* _Wand, ECastSlot _Slot)
 
 	State.LastCastTime = GetWorld()->GetTimeSeconds();
 
+	// A delivery that waits for its notify is paid for when the animation
+	// reaches the frame the spell leaves the hands. The press still goes to the
+	// server, because that is what puts a cast on this button for the notify to
+	// claim — see PerformSpellCast.
+	//
+	// Marked rather than refused when one is already pending: a notify that
+	// never arrives costs its own cast, where refusing the press would strand
+	// the button on a single missed one.
+	State.bAwaitingCastNotify = AttackType->bCastOnAnimNotify;
+
 	// Everything from here to the message is feedback, played without waiting
 	// for the server's answer — the same way FireWeapon puts the muzzle flash
 	// and the report on screen and sends only the damage. The server decides
 	// what actually happens; this is what makes the click feel like it landed
 	// on the frame it was pressed.
-	PlayCastFeedback(_Wand, Rune, _Slot);
+	//
+	// A deferred delivery plays its animation here and the rest of its feedback
+	// at the notify, so the sound and the burst land with the spell.
+	if (State.bAwaitingCastNotify)
+	{
+		PlayCastMontage(_Wand, _Slot);
+	}
+	else
+	{
+		PlayCastFeedback(_Wand, Rune, _Slot);
+	}
 
 	Server_BeginCast(_Slot);
 
@@ -1915,6 +2079,15 @@ void APlayerCharacter::Server_BeginCast_Implementation(ECastSlot _Slot)
 		return;
 	}
 
+	// A delivery that goes off on its notify is owed a cast rather than given
+	// one. Set unconditionally, so a press supersedes a notify that never
+	// arrived and the button cannot be stranded by one.
+	if (AttackType->bCastOnAnimNotify)
+	{
+		ServerState(_Slot).bAwaitingCastNotify = true;
+		return;
+	}
+
 	ServerCast(_Slot, AttackType, 0.0f);
 }
 
@@ -1980,16 +2153,23 @@ void APlayerCharacter::PerformSpellCast()
 
 	FCastSlotState& State = LocalState(Slot);
 
-	// Nothing is waiting on this button: the notify belongs to a montage that
-	// is not a deferred cast, or it is the second one in the same wind-up.
-	if (!State.bSustaining || !State.bAwaitingCastNotify) { return; }
+	// Nothing is waiting on this button: the notify belongs to a montage that is
+	// not a deferred cast, or it is the second one in the same animation.
+	//
+	// Sustain is not asked about. What it stood in for was a cast pending on
+	// this button, which is a smaller thing than standing on it and one a swing
+	// in a chain needs too.
+	if (!State.bAwaitingCastNotify) { return; }
 
 	State.bAwaitingCastNotify = false;
 	State.LastCastTime = GetWorld()->GetTimeSeconds();
 
+	// The animation is already running — it is the one this notify fired from.
+	// What waited for it is the noise and the burst, so they land with the
+	// spell rather than with the press that started the gesture.
 	if (URuneItemData* Rune = ResolveCastRune())
 	{
-		PlayCastFeedback(Wand, Rune, Slot);
+		PlayCastEffects(Wand, Rune);
 	}
 
 	Server_SpellCast(Slot);
@@ -2012,10 +2192,10 @@ void APlayerCharacter::Server_SpellCast_Implementation(ECastSlot _Slot)
 
 	FCastSlotState& State = ServerState(_Slot);
 
-	// The server's own record of the press is what says a cast is owed. A
-	// notify arriving for a button that is not holding one, or a second one for
-	// a cast already paid for, buys nothing.
-	if (!State.bSustaining || !State.bAwaitingCastNotify) { return; }
+	// The server's own record of the press is what says a cast is owed. A notify
+	// arriving for a button that is owed nothing, or a second one for a cast
+	// already paid for, buys nothing.
+	if (!State.bAwaitingCastNotify) { return; }
 
 	State.bAwaitingCastNotify = false;
 
