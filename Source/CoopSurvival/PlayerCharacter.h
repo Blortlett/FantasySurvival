@@ -92,6 +92,14 @@ struct FCastSlotState
 	int32 CycleIndex = 0;
 
 	float CycleLastSwingTime = -1000.0f;
+
+	// Whether this ability's button is down, as the machine holding it knows.
+	//
+	// A chain's recovery waits on this. The swing blending out says only that
+	// the clip is over, not that the player has finished — and it fires before
+	// the cooldown has run, so without this the way out of a swing plays in the
+	// gap between every pair of them.
+	bool bButtonDown = false;
 };
 
 /**
@@ -693,7 +701,12 @@ protected:
 	// Spends the runes and runs the delivery, on the server. Returns whether
 	// the cast went out, refusing an unaffordable cost or a cooldown that has
 	// not run.
-	bool ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType, float _ChargeSeconds);
+	//
+	// _bRateAlreadySettled is for a cast whose rate was judged at the press
+	// rather than here — a delivery deferred to its notify, which is paid off
+	// later than it was allowed. It skips the cooldown and leaves the stamp
+	// where the press put it.
+	bool ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType, float _ChargeSeconds, bool _bRateAlreadySettled = false);
 
 	// Drops everything a cast left standing: wind-ups in progress, shields still
 	// up, and the animation for either.
@@ -1036,10 +1049,10 @@ protected:
 	TObjectPtr<UPlayerCharacterAnimInstance> PlayerAnimInstance;
 
 	UFUNCTION(Server, Reliable)
-	void ServerPlayMontage(UAnimMontage* _Montage);
+	void ServerPlayMontage(UAnimMontage* _Montage, float _PlayRate);
 
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastPlayMontage(UAnimMontage* _Montage);
+	void MulticastPlayMontage(UAnimMontage* _Montage, float _PlayRate);
 
 public:
 

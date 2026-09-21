@@ -9,9 +9,9 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
 
-void UPlayerCharacterAnimInstance::PlayMontage(UAnimMontage* _Montage)
+void UPlayerCharacterAnimInstance::PlayMontage(UAnimMontage* _Montage, float _PlayRate)
 {
-	Montage_Play(_Montage);
+	Montage_Play(_Montage, _PlayRate);
 }
 
 void UPlayerCharacterAnimInstance::NativeInitializeAnimation()

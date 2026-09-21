@@ -719,12 +719,12 @@ bool APlayerCharacter::GetIsSprinting() const
 	return Movement->GetWantsToSprint();
 }
 
-void APlayerCharacter::MulticastPlayMontage_Implementation(UAnimMontage* _Montage)
+void APlayerCharacter::MulticastPlayMontage_Implementation(UAnimMontage* _Montage, float _PlayRate)
 {
 	// Skips player that called it
 	if (!IsLocallyControlled() && IsValid(PlayerAnimInstance))
 	{
-		PlayerAnimInstance->PlayMontage(_Montage);
+		PlayerAnimInstance->PlayMontage(_Montage, _PlayRate);
 	}
 }
 
@@ -847,7 +847,7 @@ void APlayerCharacter::PlayActionMontage(UEquippableItemData* _Item)
 	}
 
 	// Multicast skips the locally controlled pawn, so this doesn't double up
-	ServerPlayMontage(Montage);
+	ServerPlayMontage(Montage, 1.0f);
 }
 
 const FCastMontageSet& APlayerCharacter::GetCastMontages(ECastSlot _Slot) const
@@ -962,7 +962,15 @@ void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot)
 	ActiveCycleStep = Step;
 	CastPhase = ECastPhase::Swing;
 
-	AnimInstance->Montage_Play(Swing, GetCyclePlayRate(_Wand, _Slot, Swing));
+	const float PlayRate = GetCyclePlayRate(_Wand, _Slot, Swing);
+
+	AnimInstance->Montage_Play(Swing, PlayRate);
+
+	// Only the caster runs the chain — every other machine is told which clip to
+	// play and plays it, at the same rate so the swing lasts as long there as it
+	// does here. The multicast skips the pawn that sent it, so this does not
+	// double up on the caster's own screen.
+	ServerPlayMontage(Swing, PlayRate);
 
 	// The swing blending out with nothing following it is what plays the
 	// recovery. Interrupted means the next swing is already going.
@@ -992,6 +1000,17 @@ float APlayerCharacter::GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _
 
 void APlayerCharacter::PlayCastRecover()
 {
+	// The button is still down, so the chain is not over — the cooldown is
+	// simply not up yet. The swing's own tail covers the gap until the next one
+	// blends in over it, where a recovery here would be a return to idle between
+	// every pair of swings.
+	if (LocalState(CastAnimSlot).bButtonDown)
+	{
+		CastPhase = ECastPhase::None;
+		ActiveCycleStep = INDEX_NONE;
+		return;
+	}
+
 	UAnimMontage* Recover =
 		ActiveCastMontages.Cycle.IsValidIndex(ActiveCycleStep)
 			? ActiveCastMontages.Cycle[ActiveCycleStep].Recover
@@ -1011,6 +1030,8 @@ void APlayerCharacter::PlayCastRecover()
 	CastPhase = ECastPhase::Recover;
 
 	AnimInstance->Montage_Play(Recover);
+
+	ServerPlayMontage(Recover, 1.0f);
 
 	FOnMontageBlendingOutStarted BlendingOut;
 	BlendingOut.BindUObject(this, &APlayerCharacter::OnCastMontageBlendOut);
@@ -1833,6 +1854,10 @@ void APlayerCharacter::BeginCast(UWandItemData* _Wand, ECastSlot _Slot)
 {
 	if (bIsDead || !IsValid(_Wand)) { return; }
 
+	// Raised before anything can refuse the cast, so it is always the release
+	// that lowers it and never a path out of here
+	LocalState(_Slot).bButtonDown = true;
+
 	UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
 
 	if (!IsValid(AttackType))
@@ -1926,6 +1951,8 @@ void APlayerCharacter::EndCast(UWandItemData* _Wand, ECastSlot _Slot)
 
 	FCastSlotState& State = LocalState(_Slot);
 
+	State.bButtonDown = false;
+
 	if (State.bSustaining)
 	{
 		State.bSustaining = false;
@@ -1963,7 +1990,7 @@ void APlayerCharacter::EndCast(UWandItemData* _Wand, ECastSlot _Slot)
 	Server_EndCast(_Slot);
 }
 
-bool APlayerCharacter::ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType, float _ChargeSeconds)
+bool APlayerCharacter::ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType, float _ChargeSeconds, bool _bRateAlreadySettled)
 {
 	if (!IsValid(_AttackType)) { return false; }
 
@@ -1972,13 +1999,16 @@ bool APlayerCharacter::ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType,
 
 	FCastSlotState& State = ServerState(_Slot);
 
-	if (!IsCastOffCooldown(State.LastCastTime, _AttackType->Cooldown)) { return false; }
+	if (!_bRateAlreadySettled && !IsCastOffCooldown(State.LastCastTime, _AttackType->Cooldown)) { return false; }
 
 	// Paid for before it happens, and nothing is taken from a player who cannot
 	// afford the whole cost
 	if (!SpendRunes(Rune, _AttackType->RuneCost)) { return false; }
 
-	State.LastCastTime = GetWorld()->GetTimeSeconds();
+	if (!_bRateAlreadySettled)
+	{
+		State.LastCastTime = GetWorld()->GetTimeSeconds();
+	}
 
 	_AttackType->Execute(this, Rune, _ChargeSeconds);
 
@@ -1996,6 +2026,7 @@ void APlayerCharacter::CancelCasts()
 
 		State.bSustaining = false;
 		State.bAwaitingCastNotify = false;
+		State.bButtonDown = false;
 	}
 
 	EndCastAnim();
@@ -2080,11 +2111,29 @@ void APlayerCharacter::Server_BeginCast_Implementation(ECastSlot _Slot)
 	}
 
 	// A delivery that goes off on its notify is owed a cast rather than given
-	// one. Set unconditionally, so a press supersedes a notify that never
-	// arrived and the button cannot be stranded by one.
+	// one.
+	//
+	// Rate is enforced here rather than at the payoff, because the notify can
+	// sit at a different point in each clip of a chain and the gaps between
+	// payoffs are then not the gaps between presses. Checking there would refuse
+	// a swing whose notify happens to fall earlier than the last one's.
+	//
+	// The pending mark is set whether or not the cooldown allowed the cast, so a
+	// press supersedes a notify that never arrived and the button cannot be
+	// stranded by one.
 	if (AttackType->bCastOnAnimNotify)
 	{
-		ServerState(_Slot).bAwaitingCastNotify = true;
+		FCastSlotState& State = ServerState(_Slot);
+
+		const bool OffCooldown = IsCastOffCooldown(State.LastCastTime, AttackType->Cooldown);
+
+		State.bAwaitingCastNotify = OffCooldown;
+
+		if (OffCooldown)
+		{
+			State.LastCastTime = GetWorld()->GetTimeSeconds();
+		}
+
 		return;
 	}
 
@@ -2162,7 +2211,18 @@ void APlayerCharacter::PerformSpellCast()
 	if (!State.bAwaitingCastNotify) { return; }
 
 	State.bAwaitingCastNotify = false;
-	State.LastCastTime = GetWorld()->GetTimeSeconds();
+
+	// A delivery that came through TryCast stamped the cooldown on the press,
+	// and press to press is what sets a chain's rhythm. Stamping again here
+	// would push every swing out by however late in the clip the notify sits,
+	// opening a hole between them that the arm spends in the carry pose.
+	//
+	// A sustained delivery never went through TryCast, so the notify is the
+	// first chance its cooldown has had to start.
+	if (State.bSustaining)
+	{
+		State.LastCastTime = GetWorld()->GetTimeSeconds();
+	}
 
 	// The animation is already running — it is the one this notify fired from.
 	// What waited for it is the noise and the burst, so they land with the
@@ -2199,7 +2259,9 @@ void APlayerCharacter::Server_SpellCast_Implementation(ECastSlot _Slot)
 
 	State.bAwaitingCastNotify = false;
 
-	ServerCast(_Slot, AttackType, 0.0f);
+	// A sustained delivery was not rate limited on the press, so its cooldown
+	// starts here. Anything else had that settled by Server_BeginCast.
+	ServerCast(_Slot, AttackType, 0.0f, !AttackType->IsSustained());
 }
 
 void APlayerCharacter::NotifyDeliveryFinished(UAttackTypeData* _Delivery)
@@ -2401,9 +2463,9 @@ void APlayerCharacter::Landed(const FHitResult& Hit)
 	SoundReplicationComponent->PlaySoundAtLocation(LandSound, GetActorLocation());
 }
 
-void APlayerCharacter::ServerPlayMontage_Implementation(UAnimMontage* _Montage)
+void APlayerCharacter::ServerPlayMontage_Implementation(UAnimMontage* _Montage, float _PlayRate)
 {
-	MulticastPlayMontage(_Montage);
+	MulticastPlayMontage(_Montage, _PlayRate);
 }
 
 UCameraComponent* APlayerCharacter::GetCamera()
