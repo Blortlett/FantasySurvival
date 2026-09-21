@@ -468,7 +468,8 @@ void UPlacementComponent::SolvePlacement()
 			? Hit.ImpactPoint
 			: End;
 
-	Solution.FallbackTransform = FTransform(FRotator(0.0f, YawFromStep(RootYawStep), 0.0f), TracePoint);
+	const FTransform Fallback(FRotator(0.0f, YawFromStep(RootYawStep), 0.0f), TracePoint);
+	Solution.FallbackTransform = Fallback;
 
 	// A snap wins wherever one is on offer. Walking up to a standing base and
 	// having the next foundation click into place is the whole feel of it, and
@@ -478,7 +479,26 @@ void UPlacementComponent::SolvePlacement()
 		TArray<ABuildingPiece*> Nearby;
 		GatherNearbyPieces(TracePoint, Nearby);
 
-		if (SolveSnapped(TracePoint, Nearby, Solution)) { return; }
+		if (SolveSnapped(TracePoint, Nearby, Solution))
+		{
+			// The solve scores sockets and knows nothing about the space beyond
+			// them. A snap whose piece would come to rest inside one that is
+			// already standing is dropped, so the ghost reddens on the player's
+			// aim rather than clicking into a placement the server will refuse.
+			const UBuildingSubsystem* Subsystem =
+				World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+
+			if (Subsystem == nullptr
+			    || !Subsystem->WouldOverlapPlacedPiece(SelectedAsset, Solution.Transform, Solution.Parent.Get()))
+			{
+				return;
+			}
+
+			// Cleared rather than kept, so a foundation falls through to free
+			// placement exactly as it would with no snap on offer
+			Solution = FPlacementSolution();
+			Solution.FallbackTransform = Fallback;
+		}
 	}
 
 	if (SelectedAsset->CanFreePlace())

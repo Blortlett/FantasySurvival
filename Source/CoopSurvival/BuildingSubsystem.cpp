@@ -8,6 +8,7 @@
 #include "BuildingPieceAsset.h"
 #include "BuildingSettings.h"
 
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -27,6 +28,17 @@ namespace
 	// Ceiling on relaxation steps. Raising a support level can chase itself
 	// around a cycle, so the walk is bounded rather than trusted to settle.
 	constexpr int32 MaxSupportRelaxations = 20000;
+
+	// Whether a point lies within a box centred on a transform's origin and
+	// turned with it
+	bool IsPointInBox(const FVector& _Point, const FTransform& _BoxTransform, const FVector& _HalfExtent)
+	{
+		const FVector Local = _BoxTransform.InverseTransformPosition(_Point);
+
+		return FMath::Abs(Local.X) <= _HalfExtent.X
+			&& FMath::Abs(Local.Y) <= _HalfExtent.Y
+			&& FMath::Abs(Local.Z) <= _HalfExtent.Z;
+	}
 }
 
 void UBuildingSubsystem::Initialize(FSubsystemCollectionBase& _Collection)
@@ -139,6 +151,48 @@ bool UBuildingSubsystem::SolveAttachedTransform(const UBuildingPieceAsset* _Asse
 	// Solve for the transform that puts this mount exactly on the socket
 	_OutTransform = Mount->LocalTransform.Inverse() * SocketWorld;
 	return true;
+}
+
+bool UBuildingSubsystem::WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Asset, const FTransform& _Transform,
+                                                 const ABuildingPiece* _IgnorePiece) const
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr || _Asset == nullptr) { return false; }
+
+	const FVector Origin = _Transform.GetLocation();
+
+	// Answered from actors rather than records, which everything else here
+	// avoids. It is sound on this one path: hydration is a square of chunks two
+	// cells deep around every player and a chunk is over a hundred metres, while
+	// a piece can only be placed a few metres from the player asking for it.
+	// Everything inside a candidate's box therefore has an actor.
+	const float SearchRadius = _Asset->ClearanceExtent.Size() + UBuildingSettings::Get().SocketSearchRadius;
+
+	TArray<FOverlapResult> Overlaps;
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_Building);
+
+	World->OverlapMultiByObjectType(
+		Overlaps, Origin, FQuat::Identity, ObjectParams, FCollisionShape::MakeSphere(SearchRadius));
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const ABuildingPiece* Other = Cast<ABuildingPiece>(Overlap.GetActor());
+		if (Other == nullptr || Other == _IgnorePiece) { continue; }
+
+		const UBuildingPieceAsset* OtherAsset = Other->GetAsset();
+		if (OtherAsset == nullptr) { continue; }
+
+		const FTransform OtherTransform = Other->GetActorTransform();
+
+		// Both directions, because the two pieces need not be the same size. A
+		// small piece dropped inside a large one is caught by the first test and
+		// a large one laid over a small one by the second.
+		if (IsPointInBox(Origin, OtherTransform, OtherAsset->ClearanceExtent)) { return true; }
+		if (IsPointInBox(OtherTransform.GetLocation(), _Transform, _Asset->ClearanceExtent)) { return true; }
+	}
+
+	return false;
 }
 
 FIntVector UBuildingSubsystem::QuantisePoint(const FVector& _WorldLocation) const
@@ -438,6 +492,14 @@ uint32 UBuildingSubsystem::PlaceAttached(int32 _AssetIndex, uint32 _ParentId, in
 	{
 		return InvalidPieceId;
 	}
+
+	// The socket being free says only that nothing hangs off it. The piece that
+	// closes an L into a square consumes one socket and comes to rest against
+	// another, and that second one stays unclaimed, so whether the space is
+	// actually empty has to be asked separately.
+	const FBuildingPieceRecord* ParentRecord = Records.Find(_ParentId);
+	const ABuildingPiece* ParentActor = ParentRecord != nullptr ? ParentRecord->LiveActor.Get() : nullptr;
+	if (WouldOverlapPlacedPiece(Asset, WorldTransform, ParentActor)) { return InvalidPieceId; }
 
 	FBuildingPieceRecord Record;
 	Record.AssetIndex = static_cast<uint16>(_AssetIndex);

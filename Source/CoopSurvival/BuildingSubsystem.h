@@ -70,6 +70,21 @@ public:
 	bool SolveAttachedTransform(const UBuildingPieceAsset* _Asset, int32 _MountIndex, uint32 _ParentId,
 	                            int32 _SocketIndex, FTransform& _OutTransform) const;
 
+	// Whether a piece of this asset, put down at this transform, would land
+	// inside a piece that is already standing.
+	//
+	// The socket lattice decides where a piece *may* go and knows nothing about
+	// what is already there, so a socket whose piece would come to rest in an
+	// occupied cell is refused here instead. Asked on the server before a piece
+	// is committed and on the client while the ghost is drawn, for the same
+	// reason SolveAttachedTransform is: the two must not be able to disagree
+	// about what is buildable.
+	//
+	// The piece being attached to is excluded, since attaching to something is
+	// deliberately touching it.
+	bool WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Asset, const FTransform& _Transform,
+	                             const ABuildingPiece* _IgnorePiece) const;
+
 	// Whether a named socket already has a piece hanging off it.
 	//
 	// Asked of the socket rather than of the point it sits at. Several sockets
