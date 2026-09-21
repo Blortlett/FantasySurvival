@@ -1,0 +1,355 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+
+#include "BuildingDebugDraw.h"
+
+#include "BuildingPiece.h"
+#include "BuildingPieceAsset.h"
+#include "BuildingSubsystem.h"
+#include "BuildingTypes.h"
+#include "PlacementComponent.h"
+
+#include "DrawDebugHelpers.h"
+#include "EngineUtils.h"
+
+#if ENABLE_DRAW_DEBUG
+
+namespace
+{
+	TAutoConsoleVariable<int32> CVarDebugDraw(
+		TEXT("building.DebugDraw"),
+		0,
+		TEXT("Draw the sockets and mounts of the building pieces around the player.\n")
+		TEXT("  0: off\n")
+		TEXT("  1: on"),
+		ECVF_Default);
+
+	TAutoConsoleVariable<float> CVarDebugDrawDistance(
+		TEXT("building.DebugDrawDistance"),
+		1500.0f,
+		TEXT("How far from the player a piece is still drawn, in centimetres."),
+		ECVF_Default);
+
+	TAutoConsoleVariable<int32> CVarDebugDrawLabels(
+		TEXT("building.DebugDrawLabels"),
+		1,
+		TEXT("Label each frame with its index, type and the local transform it was authored with."),
+		ECVF_Default);
+
+	// Long enough to read the direction of at arm's length, short enough that a
+	// foundation's four edges do not become a ball of lines
+	constexpr float ForwardAxisLength = 70.0f;
+	constexpr float SideAxisLength = 30.0f;
+	constexpr float ArrowHeadSize = 12.0f;
+	constexpr float LineThickness = 2.0f;
+	constexpr float OriginRadius = 8.0f;
+
+	// Clear of the arrow head, so a label does not sit on the line it names
+	constexpr float LabelHeight = 22.0f;
+
+	// A foundation edge deliberately stacks several frames on one point — the
+	// socket a wall stands on, the socket the next foundation joins to, and the
+	// mount that took one of them. Drawn as authored they would be one arrow and
+	// one unreadable pile of text, so each frame on a piece is given its own
+	// line of label and an arrow a little shorter than the one before it. The
+	// origin and the direction stay exact, which is what is being aligned.
+	constexpr float LabelLineHeight = 16.0f;
+	constexpr float StackedArrowStep = 9.0f;
+	constexpr float MinArrowLength = 25.0f;
+
+	// One frame. The whole pass runs again next tick, and the debug text list
+	// draws a zero-duration entry once before dropping it.
+	constexpr float Lifetime = 0.0f;
+
+	const FColor PieceOriginColour = FColor(200, 200, 200);
+	const FColor SocketFreeColour = FColor(40, 220, 40);
+	const FColor SocketClaimedColour = FColor(220, 40, 40);
+	const FColor SocketUnknownColour = FColor(220, 200, 40);
+	const FColor MountColour = FColor(40, 180, 220);
+	const FColor MountInUseColour = FColor(40, 90, 255);
+	const FColor GhostColour = FColor(230, 70, 230);
+	const FColor GhostSocketColour = FColor(120, 90, 120);
+	const FColor ActiveSnapColour = FColor(255, 150, 20);
+
+	// The tail of a Build.Socket.* tag. The prefix is the same on every socket
+	// in the world and only costs reading room.
+	FString ShortTagName(const FGameplayTag& _Tag)
+	{
+		if (!_Tag.IsValid()) { return TEXT("<none>"); }
+
+		FString Name = _Tag.GetTagName().ToString();
+		Name.RemoveFromStart(TEXT("Build.Socket."));
+		return Name;
+	}
+
+	FString ShortTagNames(const FGameplayTagContainer& _Tags)
+	{
+		if (_Tags.IsEmpty()) { return TEXT("<nothing>"); }
+
+		TArray<FString> Names;
+		for (const FGameplayTag& Tag : _Tags)
+		{
+			Names.Add(ShortTagName(Tag));
+		}
+		return FString::Join(Names, TEXT(", "));
+	}
+
+	// The authored numbers, in the form they are typed into the asset, so a
+	// frame in the world can be matched to the field that put it there
+	FString DescribeLocal(const FTransform& _Local)
+	{
+		const FVector Location = _Local.GetLocation();
+		const float Yaw = _Local.Rotator().Yaw;
+		return FString::Printf(TEXT("(%.0f, %.0f, %.0f) yaw %.0f"), Location.X, Location.Y, Location.Z, Yaw);
+	}
+
+	void DrawLabel(const UWorld* _World, const FVector& _Location, const FString& _Text, const FColor& _Colour,
+	               int32 _Slot)
+	{
+		if (CVarDebugDrawLabels.GetValueOnGameThread() == 0) { return; }
+
+		const FVector Offset(0.0f, 0.0f, LabelHeight + _Slot * LabelLineHeight);
+		DrawDebugString(_World, _Location + Offset, _Text, nullptr, _Colour, Lifetime, true);
+	}
+
+	/**
+	 * One connection frame.
+	 *
+	 * The +X arrow carries the colour, because +X is the axis the convention is
+	 * about: a socket's points out of the piece that owns it, and a mount's
+	 * points back into the socket it will mate with. Y and Z are drawn thin and
+	 * in fixed colours, only so the frame can be told apart from a bare
+	 * direction.
+	 */
+	void DrawFrame(const UWorld* _World, const FTransform& _Transform, const FColor& _Colour, float _Thickness,
+	               float _ForwardLength)
+	{
+		const FVector Origin = _Transform.GetLocation();
+
+		DrawDebugDirectionalArrow(_World, Origin, Origin + _Transform.GetUnitAxis(EAxis::X) * _ForwardLength,
+		                          ArrowHeadSize, _Colour, false, Lifetime, 0, _Thickness);
+
+		DrawDebugLine(_World, Origin, Origin + _Transform.GetUnitAxis(EAxis::Y) * SideAxisLength,
+		              FColor::Green, false, Lifetime, 0, _Thickness * 0.5f);
+
+		DrawDebugLine(_World, Origin, Origin + _Transform.GetUnitAxis(EAxis::Z) * SideAxisLength,
+		              FColor::Blue, false, Lifetime, 0, _Thickness * 0.5f);
+
+		DrawDebugPoint(_World, Origin, OriginRadius, _Colour, false, Lifetime);
+	}
+
+	/**
+	 * Whether a socket already has something hanging off it.
+	 *
+	 * Only the server holds the claims, so a client gets the third answer
+	 * rather than a confident "free" — an unclaimed-looking socket on a client
+	 * is an absence of knowledge, and colouring it green would be a lie.
+	 */
+	enum class ESocketState : uint8 { Free, Claimed, Unknown };
+
+	ESocketState GetSocketState(const UWorld* _World, const ABuildingPiece* _Piece, int32 _SocketIndex)
+	{
+		if (_World->GetNetMode() == NM_Client) { return ESocketState::Unknown; }
+
+		const UBuildingSubsystem* Subsystem = _World->GetSubsystem<UBuildingSubsystem>();
+		if (Subsystem == nullptr || _Piece->GetPieceId() == InvalidPieceId) { return ESocketState::Unknown; }
+
+		return Subsystem->IsSocketClaimed(_Piece->GetPieceId(), _SocketIndex)
+			       ? ESocketState::Claimed
+			       : ESocketState::Free;
+	}
+
+	const FColor& ColourForSocketState(ESocketState _State)
+	{
+		switch (_State)
+		{
+		case ESocketState::Free:    return SocketFreeColour;
+		case ESocketState::Claimed: return SocketClaimedColour;
+		default:                    return SocketUnknownColour;
+		}
+	}
+
+	const TCHAR* NameForSocketState(ESocketState _State)
+	{
+		switch (_State)
+		{
+		case ESocketState::Free:    return TEXT("free");
+		case ESocketState::Claimed: return TEXT("taken");
+		default:                    return TEXT("?");
+		}
+	}
+
+	float ArrowLengthForSlot(int32 _Slot)
+	{
+		return FMath::Max(ForwardAxisLength - _Slot * StackedArrowStep, MinArrowLength);
+	}
+
+	// Every socket and mount a placed piece carries, in world space
+	void DrawPiece(const UWorld* _World, const ABuildingPiece* _Piece)
+	{
+		const UBuildingPieceAsset* Asset = _Piece->GetAsset();
+		if (Asset == nullptr) { return; }
+
+		const FTransform PieceTransform = _Piece->GetActorTransform();
+		const FVector PieceOrigin = PieceTransform.GetLocation();
+
+		// The piece's own origin, which is the space the sockets below are
+		// authored in. It is not the mesh's pivot — the tier's MeshOffset sits
+		// between the two — and seeing the two apart is most of the reason a
+		// socket ends up looking misplaced.
+		DrawDebugPoint(_World, PieceOrigin, OriginRadius * 1.5f, PieceOriginColour, false, Lifetime);
+		DrawDebugCoordinateSystem(_World, PieceOrigin, PieceTransform.Rotator(), SideAxisLength, false, Lifetime, 0,
+		                          LineThickness);
+
+		DrawLabel(_World, PieceOrigin, FString::Printf(TEXT("%s  tier %d"), *Asset->GetName(), _Piece->GetTier()),
+		          PieceOriginColour, 0);
+
+		for (int32 SocketIndex = 0; SocketIndex < Asset->Sockets.Num(); ++SocketIndex)
+		{
+			const FBuildSocket& Socket = Asset->Sockets[SocketIndex];
+			const FTransform SocketWorld = Socket.LocalTransform * PieceTransform;
+
+			const ESocketState State = GetSocketState(_World, _Piece, SocketIndex);
+			const FColor& Colour = ColourForSocketState(State);
+
+			DrawFrame(_World, SocketWorld, Colour, LineThickness, ArrowLengthForSlot(SocketIndex));
+
+			DrawLabel(_World, SocketWorld.GetLocation(),
+			          FString::Printf(TEXT("S%d  %s  %s  [%s]"), SocketIndex, *ShortTagName(Socket.SocketType),
+			                          *DescribeLocal(Socket.LocalTransform), NameForSocketState(State)),
+			          Colour, SocketIndex);
+		}
+
+		for (int32 MountIndex = 0; MountIndex < Asset->Mounts.Num(); ++MountIndex)
+		{
+			const FBuildMount& Mount = Asset->Mounts[MountIndex];
+			const FTransform MountWorld = Mount.LocalTransform * PieceTransform;
+
+			// The one it actually hangs by, which is the mount whose frame was
+			// put onto a socket when it was placed
+			const bool bInUse = MountIndex == _Piece->GetMountIndex();
+			const FColor& Colour = bInUse ? MountInUseColour : MountColour;
+
+			const int32 Slot = Asset->Sockets.Num() + MountIndex;
+
+			DrawFrame(_World, MountWorld, Colour, bInUse ? LineThickness * 2.0f : LineThickness,
+			          ArrowLengthForSlot(Slot));
+
+			DrawLabel(_World, MountWorld.GetLocation(),
+			          FString::Printf(TEXT("M%d  %s  accepts %s%s"), MountIndex, *DescribeLocal(Mount.LocalTransform),
+			                          *ShortTagNames(Mount.AcceptedSockets), bInUse ? TEXT("  [in use]") : TEXT("")),
+			          Colour, Slot);
+		}
+	}
+
+	/**
+	 * The piece about to be placed, drawn at the transform the solve produced.
+	 *
+	 * The chosen mount's frame lands exactly on the chosen socket's by
+	 * construction, so there is nothing to learn from comparing those two. What
+	 * the yaw convention actually decides is where the *piece* ends up, which is
+	 * why the span back to the parent's origin is called out: a join mount
+	 * authored facing outward like a socket puts the new piece on top of the one
+	 * it attached to, and that reads here as a span of nearly zero.
+	 */
+	void DrawGhost(const UWorld* _World, const UBuildingPieceAsset* _Asset, const FPlacementSolution& _Solution)
+	{
+		const FTransform GhostTransform = _Solution.bValid ? _Solution.Transform : _Solution.FallbackTransform;
+		const FVector GhostOrigin = GhostTransform.GetLocation();
+
+		DrawDebugPoint(_World, GhostOrigin, OriginRadius * 1.5f, GhostColour, false, Lifetime);
+		DrawDebugCoordinateSystem(_World, GhostOrigin, GhostTransform.Rotator(), SideAxisLength, false, Lifetime, 0,
+		                          LineThickness);
+
+		DrawLabel(_World, GhostOrigin, FString::Printf(TEXT("ghost  %s"), *_Asset->GetName()), GhostColour, 0);
+
+		for (int32 MountIndex = 0; MountIndex < _Asset->Mounts.Num(); ++MountIndex)
+		{
+			const FBuildMount& Mount = _Asset->Mounts[MountIndex];
+			const FTransform MountWorld = Mount.LocalTransform * GhostTransform;
+
+			const bool bChosen = _Solution.bValid && MountIndex == _Solution.MountIndex;
+			const FColor& Colour = bChosen ? ActiveSnapColour : GhostColour;
+
+			DrawFrame(_World, MountWorld, Colour, bChosen ? LineThickness * 2.0f : LineThickness,
+			          ArrowLengthForSlot(MountIndex));
+
+			DrawLabel(_World, MountWorld.GetLocation(),
+			          FString::Printf(TEXT("ghost M%d  %s  accepts %s"), MountIndex,
+			                          *DescribeLocal(Mount.LocalTransform), *ShortTagNames(Mount.AcceptedSockets)),
+			          Colour, MountIndex);
+		}
+
+		// What the piece will offer once it is down, so a run of them can be
+		// read one step ahead. Drawn thin and unlabelled — these are the same
+		// frames the piece beside it already spells out.
+		for (int32 SocketIndex = 0; SocketIndex < _Asset->Sockets.Num(); ++SocketIndex)
+		{
+			const FBuildSocket& Socket = _Asset->Sockets[SocketIndex];
+			DrawFrame(_World, Socket.LocalTransform * GhostTransform, GhostSocketColour, LineThickness * 0.5f,
+			          ArrowLengthForSlot(SocketIndex));
+		}
+
+		const ABuildingPiece* Parent = _Solution.Parent.Get();
+		if (!_Solution.bValid || _Solution.bRooted || Parent == nullptr) { return; }
+
+		const FVector ParentOrigin = Parent->GetActorTransform().GetLocation();
+
+		DrawDebugLine(_World, ParentOrigin, GhostOrigin, ActiveSnapColour, false, Lifetime, 0, LineThickness);
+
+		DrawLabel(_World, (ParentOrigin + GhostOrigin) * 0.5f,
+		          FString::Printf(TEXT("S%d <- M%d   origins %.0f apart"), _Solution.SocketIndex,
+		                          _Solution.MountIndex, FVector::Dist(ParentOrigin, GhostOrigin)),
+		          ActiveSnapColour, 0);
+	}
+}
+
+namespace BuildingDebug
+{
+	bool IsEnabled()
+	{
+		return CVarDebugDraw.GetValueOnGameThread() != 0;
+	}
+
+	void Draw(const UPlacementComponent* _Placement)
+	{
+		if (_Placement == nullptr || !IsEnabled()) { return; }
+
+		UWorld* World = _Placement->GetWorld();
+		const AActor* Owner = _Placement->GetOwner();
+		if (World == nullptr || Owner == nullptr) { return; }
+
+		const FVector ViewLocation = Owner->GetActorLocation();
+		const float Radius = CVarDebugDrawDistance.GetValueOnGameThread();
+		const float RadiusSq = Radius * Radius;
+
+		// Iterated rather than overlapped, so a piece whose collision is the
+		// thing being got wrong is still drawn. Only hydrated pieces have an
+		// actor at all, and the distance test takes the rest out.
+		for (TActorIterator<ABuildingPiece> It(World); It; ++It)
+		{
+			const ABuildingPiece* Piece = *It;
+			if (!IsValid(Piece)) { continue; }
+
+			if (FVector::DistSquared(Piece->GetActorLocation(), ViewLocation) > RadiusSq) { continue; }
+
+			DrawPiece(World, Piece);
+		}
+
+		if (const UBuildingPieceAsset* Selected = _Placement->GetSelectedAsset())
+		{
+			DrawGhost(World, Selected, _Placement->GetSolution());
+		}
+	}
+}
+
+#else // ENABLE_DRAW_DEBUG
+
+namespace BuildingDebug
+{
+	bool IsEnabled() { return false; }
+
+	void Draw(const UPlacementComponent*) {}
+}
+
+#endif // ENABLE_DRAW_DEBUG

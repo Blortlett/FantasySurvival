@@ -4,6 +4,7 @@
 #include "PlacementComponent.h"
 
 #include "BuildingCatalog.h"
+#include "BuildingDebugDraw.h"
 #include "BuildingPiece.h"
 #include "BuildingPieceAsset.h"
 #include "BuildingPlanItemData.h"
@@ -54,6 +55,16 @@ void UPlacementComponent::BeginPlay()
 			Hotbar->OnActiveSlotChanged.AddDynamic(this, &UPlacementComponent::HandleActiveSlotChanged);
 		}
 	}
+
+#if ENABLE_DRAW_DEBUG
+	// A pawn whose controller has not replicated yet picks the tick up on its
+	// first hotbar change instead
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	if (Pawn != nullptr && Pawn->IsLocallyControlled())
+	{
+		SetComponentTickEnabled(true);
+	}
+#endif
 }
 
 void UPlacementComponent::HandleActiveSlotChanged(int32 _NewSlotIndex, int32 _OldSlotIndex)
@@ -228,8 +239,16 @@ void UPlacementComponent::SetSelectedAsset(UBuildingPieceAsset* _Asset)
 	if (SelectedAsset == nullptr)
 	{
 		DestroyGhost();
-		SetComponentTickEnabled(false);
 		Solution = FPlacementSolution();
+
+		// The socket and mount debug draw runs off this tick and is wanted
+		// whether or not a plan is in hand. A shipping build has no debug
+		// drawing, so there the tick goes away with the ghost.
+#if ENABLE_DRAW_DEBUG
+		SetComponentTickEnabled(true);
+#else
+		SetComponentTickEnabled(false);
+#endif
 		return;
 	}
 
@@ -279,6 +298,10 @@ void UPlacementComponent::TickComponent(float _DeltaTime, ELevelTick _TickType,
                                         FActorComponentTickFunction* _ThisTickFunction)
 {
 	Super::TickComponent(_DeltaTime, _TickType, _ThisTickFunction);
+
+	// Ahead of the early-out, so the sockets and mounts of a standing base can
+	// be read with the plan put away
+	BuildingDebug::Draw(this);
 
 	if (SelectedAsset == nullptr) { return; }
 
