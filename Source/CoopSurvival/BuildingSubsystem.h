@@ -172,6 +172,13 @@ protected:
 
 	FTimerHandle HydrationTimer;
 
+	// Pieces found to be unsupported, waiting their turn to come down. Paced so
+	// that a large collapse costs a little each step rather than a frame, and so
+	// that it reads as falling rather than vanishing.
+	TArray<uint32> CollapseQueue;
+	TSet<uint32> CollapseQueued;
+	FTimerHandle CollapseTimer;
+
 	//
 	// Internals
 	//
@@ -206,10 +213,37 @@ protected:
 	void LinkNeighbours(FBuildingPieceRecord& _Record);
 	void UnlinkNeighbours(FBuildingPieceRecord& _Record);
 
-	// Support level is min(neighbour) + 1, with rooted pieces at zero.
-	// Propagates outward only while values actually change, so adding a wall to
-	// the far side of a base terminates in a hop or two.
-	void RecomputeSupport(const TArray<uint32>& _Seeds);
+	// What a piece loses drawing support through one connection point. A mount
+	// carries nothing, being the hanging end of the joint.
+	uint8 GetConnectionSupportLoss(const FBuildConnection& _Connection) const;
+
+	// What _To loses drawing support from _From, read off the edge _To keeps
+	uint8 GetEdgeLoss(uint32 _From, uint32 _To) const;
+
+	// Records the edge on one side, keeping the cheapest joint where two pieces
+	// meet at more than one point
+	static void LinkOneWay(FBuildingPieceRecord& _Record, uint32 _NeighbourId, uint8 _Loss);
+
+	// Place path. A new piece can only ever raise what is around it, so the walk
+	// is monotone and dies out in a hop or two.
+	void PropagateStabilityGain(const TArray<uint32>& _Seeds);
+
+	// Destroy path. Stability falls, and a neighbour's cached value may have been
+	// derived through the piece that just went, so it cannot be relaxed in place
+	// without counting itself back down one step at a time. Instead: invalidate
+	// everything that could have leaned on the removed piece, re-seed from the
+	// boundary that did not, and relax inward through a bucket queue.
+	//
+	// _FormerNeighbours carries the loss in the direction the removed piece held
+	// each of them up, which is what decides whether they depended on it.
+	void RebuildStabilityAfterRemoval(const TArray<FBuildNeighbour>& _FormerNeighbours,
+	                                  uint8 _RemovedStability);
+
+	// Anything below MinStability is not standing. Queued rather than destroyed
+	// on the spot, because the walk that found it is still reading the graph.
+	void QueueCollapse(uint32 _PieceId);
+
+	void DrainCollapseQueue();
 
 	void HydratePiece(FBuildingPieceRecord& _Record);
 	void DehydratePiece(FBuildingPieceRecord& _Record);

@@ -42,6 +42,12 @@ namespace
 		TEXT("Draw the box the placement clearance test uses, from the piece's ClearanceExtent."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<int32> CVarDebugDrawSupport(
+		TEXT("building.DebugDrawSupport"),
+		0,
+		TEXT("Draw every edge a piece leans on, labelled with what that joint costs."),
+		ECVF_Default);
+
 	// Long enough to read the direction of at arm's length, short enough that a
 	// foundation's four edges do not become a ball of lines
 	constexpr float ForwardAxisLength = 70.0f;
@@ -77,6 +83,8 @@ namespace
 	const FColor GhostSocketColour = FColor(120, 90, 120);
 	const FColor ActiveSnapColour = FColor(255, 150, 20);
 	const FColor ClearanceColour = FColor(210, 160, 60);
+	const FColor SupportingColour = FColor(60, 230, 130);
+	const FColor CarriesNothingColour = FColor(110, 110, 110);
 
 	// The tail of a Build.Socket.* tag. The prefix is the same on every socket
 	// in the world and only costs reading room.
@@ -214,6 +222,55 @@ namespace
 		return FMath::Max(ForwardAxisLength - _Slot * StackedArrowStep, MinArrowLength);
 	}
 
+	/**
+	 * Stability, and the joints it arrived through.
+	 *
+	 * Server-side only: the records live there, and a piece's id is deliberately
+	 * not replicated, so a client has nothing to look up. The edge that actually
+	 * decides this piece's number is picked out from the ones that merely touch
+	 * it, because "why is this 80 and not 89" is the question the system asks
+	 * constantly and the answer is otherwise invisible.
+	 */
+	void DrawSupport(const UWorld* _World, const ABuildingPiece* _Piece, const FVector& _Origin)
+	{
+		const UBuildingSubsystem* Subsystem = _World->GetSubsystem<UBuildingSubsystem>();
+		if (Subsystem == nullptr) { return; }
+
+		const FBuildingPieceRecord* Record = Subsystem->FindRecord(_Piece->GetPieceId());
+		if (Record == nullptr) { return; }
+
+		DrawLabel(_World, _Origin, FString::Printf(TEXT("stability %d"), Record->Stability),
+		          Record->Stability > 0 ? SupportingColour : SocketClaimedColour, -3);
+
+		if (CVarDebugDrawSupport.GetValueOnGameThread() == 0) { return; }
+
+		for (const FBuildNeighbour& Neighbour : Record->Neighbours)
+		{
+			const FBuildingPieceRecord* Other = Subsystem->FindRecord(Neighbour.PieceId);
+			if (Other == nullptr) { continue; }
+
+			const uint8 Through = Neighbour.SupportLoss >= Other->Stability
+				                      ? 0
+				                      : static_cast<uint8>(Other->Stability - Neighbour.SupportLoss);
+
+			// The joint this piece is actually standing on, rather than one it
+			// merely touches
+			const bool bCarrying = Record->Stability > 0 && Through == Record->Stability;
+			const FColor& Colour = bCarrying ? SupportingColour : CarriesNothingColour;
+
+			const FVector OtherOrigin = Other->WorldTransform.GetLocation();
+
+			DrawDebugLine(_World, _Origin, OtherOrigin, Colour, false, Lifetime, 0,
+			              bCarrying ? LineThickness : LineThickness * 0.5f);
+
+			const FString Text = Neighbour.SupportLoss >= BlockedSupport
+				                     ? FString(TEXT("carries nothing"))
+				                     : FString::Printf(TEXT("-%d  gives %d"), Neighbour.SupportLoss, Through);
+
+			DrawLabel(_World, FMath::Lerp(_Origin, OtherOrigin, 0.35), Text, Colour, 0);
+		}
+	}
+
 	// Every socket and mount a placed piece carries, in world space
 	void DrawPiece(const UWorld* _World, const ABuildingPiece* _Piece)
 	{
@@ -235,6 +292,7 @@ namespace
 		          PieceOriginColour, 0);
 
 		DrawClearance(_World, PieceTransform, Asset->ClearanceExtent, ClearanceColour);
+		DrawSupport(_World, _Piece, PieceOrigin);
 
 		for (int32 SocketIndex = 0; SocketIndex < Asset->Sockets.Num(); ++SocketIndex)
 		{

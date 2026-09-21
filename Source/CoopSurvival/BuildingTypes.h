@@ -20,6 +20,18 @@ constexpr ECollisionChannel ECC_Building = ECollisionChannel::ECC_GameTraceChann
 // unparented rather than as a child of piece 0.
 constexpr uint32 InvalidPieceId = 0;
 
+// Stability is a percentage kept in a byte: a piece standing on the ground is
+// at the top of the scale, a piece nothing holds up is at the bottom.
+constexpr uint8 GroundStability = 100;
+
+// A joint that carries nothing.
+//
+// Support has a direction. A piece hangs off a socket by a mount, so the
+// socket's owner holds up the mount's owner and never the other way round — a
+// foundation does not lean on the wall standing on it. The edge in the
+// unsupported direction carries this.
+constexpr uint8 BlockedSupport = 255;
+
 /**
  * A connection point a placed piece offers to the next one.
  *
@@ -40,6 +52,15 @@ struct FBuildSocket
 	// when its mount lists this tag.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Socket", meta = (Categories = "Build.Socket"))
 	FGameplayTag SocketType;
+
+	// Stability lost by a piece drawing its support through this socket.
+	//
+	// The number belongs to the joint rather than to either piece, because the
+	// same piece costs different amounts depending on what it is standing on: a
+	// wall on a foundation loses nothing, the same wall on a floor loses some.
+	// Authoring it here also puts it next to the transform it describes.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Socket", meta = (ClampMin = "0", ClampMax = "100"))
+	int32 SupportLoss = 0;
 };
 
 /**

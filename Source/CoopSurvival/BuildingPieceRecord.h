@@ -8,6 +8,26 @@
 class ABuildingPiece;
 
 /**
+ * One edge of the adjacency graph, with what it costs to lean on.
+ *
+ * The loss is resolved once, when the edge is made and the socket that formed
+ * it is still in hand, so a stability walk is a flat subtraction with no asset
+ * lookups in its inner loop. It is stored per direction because the two
+ * directions genuinely differ: a socket-to-mount edge carries one way only,
+ * while two sockets that came to rest against each other carry both.
+ */
+struct FBuildNeighbour
+{
+	uint32 PieceId = InvalidPieceId;
+
+	// What this piece loses drawing support *from* that neighbour
+	uint8 SupportLoss = BlockedSupport;
+
+	bool operator==(const FBuildNeighbour& _Other) const { return PieceId == _Other.PieceId; }
+	bool operator==(uint32 _PieceId) const { return PieceId == _PieceId; }
+};
+
+/**
  * What a placed building piece actually is.
  *
  * Deliberately not a UObject and deliberately not reflected. A populated map is
@@ -34,9 +54,9 @@ struct FBuildingPieceRecord
 	// Which rung of the asset's upgrade chain this is built in
 	uint8 Tier = 0;
 
-	// Hops from a ground-supported piece. Recomputed on place and on destroy,
-	// never ticked.
-	uint8 SupportLevel = 0;
+	// How well held up this piece is, from GroundStability down to nothing.
+	// Recomputed on place and on destroy, never ticked.
+	uint8 Stability = 0;
 
 	// Whole hitpoints. The asset clamps MaxHealth to what this holds.
 	uint16 Health = 0;
@@ -67,7 +87,7 @@ struct FBuildingPieceRecord
 	//
 	// Inline because a piece has a handful of neighbours and a hundred thousand
 	// separate heap allocations is not a thing worth doing.
-	TArray<uint32, TInlineAllocator<6>> Neighbours;
+	TArray<FBuildNeighbour, TInlineAllocator<6>> Neighbours;
 
 	//
 	// Runtime caches. Neither is saved; both are derivable from the fields

@@ -81,6 +81,24 @@ public:
 	float HydrationInterval = 0.5f;
 
 	//
+	// Stability
+	//
+
+	// Below this a piece is not standing and is queued to come down. Stability
+	// runs 0 to 100, where a foundation is 100.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Stability", meta = (ClampMin = "0", ClampMax = "100"))
+	int32 MinStability = 10;
+
+	// How many pieces come down per collapse step. Paced so that a large
+	// collapse costs a little each step rather than a frame, and so that it
+	// reads as falling rather than vanishing.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Stability", meta = (ClampMin = "1"))
+	int32 CollapsePerStep = 8;
+
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Stability", meta = (ClampMin = "0.02"))
+	float CollapseInterval = 0.15f;
+
+	//
 	// Abuse limits
 	//
 

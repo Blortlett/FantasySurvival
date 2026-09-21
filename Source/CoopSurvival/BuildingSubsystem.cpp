@@ -22,12 +22,13 @@ namespace
 	// side of a cell boundary.
 	constexpr float ConnectionCellSize = 25.0f;
 
-	// A support level this high means nothing reaches the ground from here
-	constexpr uint8 UnsupportedLevel = 255;
-
-	// Ceiling on relaxation steps. Raising a support level can chase itself
-	// around a cycle, so the walk is bounded rather than trusted to settle.
-	constexpr int32 MaxSupportRelaxations = 20000;
+	// Stability never wraps. A joint costing more than reaches it leaves nothing,
+	// rather than a very large number — which is also what makes BlockedSupport
+	// work without a special case, being larger than any stability there is.
+	uint8 SupportedThrough(uint8 _Stability, uint8 _Loss)
+	{
+		return _Loss >= _Stability ? 0 : static_cast<uint8>(_Stability - _Loss);
+	}
 
 	// Whether a point lies within a box centred on a transform's origin and
 	// turned with it
@@ -73,6 +74,10 @@ void UBuildingSubsystem::OnWorldBeginPlay(UWorld& _World)
 	_World.GetTimerManager().SetTimer(
 		HydrationTimer, this, &UBuildingSubsystem::UpdateHydration,
 		Settings.HydrationInterval, true);
+
+	_World.GetTimerManager().SetTimer(
+		CollapseTimer, this, &UBuildingSubsystem::DrainCollapseQueue,
+		Settings.CollapseInterval, true);
 }
 
 void UBuildingSubsystem::Deinitialize()
@@ -80,6 +85,7 @@ void UBuildingSubsystem::Deinitialize()
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(HydrationTimer);
+		World->GetTimerManager().ClearTimer(CollapseTimer);
 	}
 
 	Records.Empty();
@@ -88,6 +94,8 @@ void UBuildingSubsystem::Deinitialize()
 	HydratedChunks.Empty();
 	PieceCountByOwner.Empty();
 	SocketClaims.Empty();
+	CollapseQueue.Empty();
+	CollapseQueued.Empty();
 
 	Super::Deinitialize();
 }
@@ -283,6 +291,49 @@ bool UBuildingSubsystem::IsSocketClaimed(uint32 _ParentId, int32 _SocketIndex) c
 	return SocketClaims.Contains(MakeSocketKey(_ParentId, _SocketIndex));
 }
 
+uint8 UBuildingSubsystem::GetConnectionSupportLoss(const FBuildConnection& _Connection) const
+{
+	// A mount is the hanging end of a joint, so nothing draws support back
+	// through it
+	if (_Connection.IsMount()) { return BlockedSupport; }
+
+	const FBuildingPieceRecord* Record = Records.Find(_Connection.PieceId);
+	const UBuildingPieceAsset* Asset = Record != nullptr ? GetAsset(Record->AssetIndex) : nullptr;
+	if (Asset == nullptr || !Asset->Sockets.IsValidIndex(_Connection.SocketIndex)) { return BlockedSupport; }
+
+	const int32 Loss = Asset->Sockets[_Connection.SocketIndex].SupportLoss;
+	return static_cast<uint8>(FMath::Clamp(Loss, 0, static_cast<int32>(GroundStability)));
+}
+
+uint8 UBuildingSubsystem::GetEdgeLoss(uint32 _From, uint32 _To) const
+{
+	const FBuildingPieceRecord* Record = Records.Find(_To);
+	if (Record == nullptr) { return BlockedSupport; }
+
+	for (const FBuildNeighbour& Neighbour : Record->Neighbours)
+	{
+		if (Neighbour.PieceId == _From) { return Neighbour.SupportLoss; }
+	}
+
+	return BlockedSupport;
+}
+
+void UBuildingSubsystem::LinkOneWay(FBuildingPieceRecord& _Record, uint32 _NeighbourId, uint8 _Loss)
+{
+	for (FBuildNeighbour& Neighbour : _Record.Neighbours)
+	{
+		if (Neighbour.PieceId != _NeighbourId) { continue; }
+
+		// Two pieces can meet at several points at once. Stability is a max
+		// over neighbours, so the cheapest of those joints is the one that
+		// matters and the others never come up.
+		Neighbour.SupportLoss = FMath::Min(Neighbour.SupportLoss, _Loss);
+		return;
+	}
+
+	_Record.Neighbours.Add(FBuildNeighbour{ _NeighbourId, _Loss });
+}
+
 void UBuildingSubsystem::LinkNeighbours(FBuildingPieceRecord& _Record)
 {
 	const float Tolerance = UBuildingSettings::Get().SocketMergeTolerance;
@@ -316,10 +367,18 @@ void UBuildingSubsystem::LinkNeighbours(FBuildingPieceRecord& _Record)
 						// Both directions, always. A one-sided edge is a
 						// stability walk into a piece that does not know it is
 						// being leaned on.
-						_Record.Neighbours.AddUnique(Other.PieceId);
+						//
+						// Each direction costs whatever the *other* side put
+						// into the joint: a socket carries its authored loss, a
+						// mount carries nothing. So a wall standing on a
+						// foundation draws from it freely and the foundation
+						// draws nothing back, while two foundations resting
+						// against each other carry both ways.
+						LinkOneWay(_Record, Other.PieceId, GetConnectionSupportLoss(Other));
+
 						if (FBuildingPieceRecord* OtherRecord = Records.Find(Other.PieceId))
 						{
-							OtherRecord->Neighbours.AddUnique(_Record.PieceId);
+							LinkOneWay(*OtherRecord, _Record.PieceId, GetConnectionSupportLoss(Point.Key));
 						}
 					}
 				}
@@ -330,11 +389,12 @@ void UBuildingSubsystem::LinkNeighbours(FBuildingPieceRecord& _Record)
 
 void UBuildingSubsystem::UnlinkNeighbours(FBuildingPieceRecord& _Record)
 {
-	for (const uint32 NeighbourId : _Record.Neighbours)
+	for (const FBuildNeighbour& Neighbour : _Record.Neighbours)
 	{
-		if (FBuildingPieceRecord* Neighbour = Records.Find(NeighbourId))
+		if (FBuildingPieceRecord* Other = Records.Find(Neighbour.PieceId))
 		{
-			Neighbour->Neighbours.Remove(_Record.PieceId);
+			Other->Neighbours.RemoveAll(
+				[Id = _Record.PieceId](const FBuildNeighbour& _N) { return _N.PieceId == Id; });
 		}
 	}
 
@@ -351,47 +411,214 @@ bool UBuildingSubsystem::IsGroundSupported(const FBuildingPieceRecord& _Record) 
 	return Asset != nullptr && Asset->CanFreePlace();
 }
 
-void UBuildingSubsystem::RecomputeSupport(const TArray<uint32>& _Seeds)
+void UBuildingSubsystem::PropagateStabilityGain(const TArray<uint32>& _Seeds)
 {
 	TArray<uint32> Queue = _Seeds;
-	int32 Steps = 0;
 
-	while (Queue.Num() > 0 && Steps++ < MaxSupportRelaxations)
+	while (Queue.Num() > 0)
 	{
 		const uint32 PieceId = Queue.Pop();
 
 		FBuildingPieceRecord* Record = Records.Find(PieceId);
 		if (Record == nullptr) { continue; }
 
-		uint8 NewLevel = UnsupportedLevel;
+		uint8 Best = 0;
 		if (IsGroundSupported(*Record))
 		{
-			NewLevel = 0;
+			Best = GroundStability;
 		}
 		else
 		{
-			uint8 Best = UnsupportedLevel;
-			for (const uint32 NeighbourId : Record->Neighbours)
+			for (const FBuildNeighbour& Neighbour : Record->Neighbours)
 			{
-				if (const FBuildingPieceRecord* Neighbour = Records.Find(NeighbourId))
+				if (const FBuildingPieceRecord* Source = Records.Find(Neighbour.PieceId))
 				{
-					Best = FMath::Min(Best, Neighbour->SupportLevel);
+					Best = FMath::Max(Best, SupportedThrough(Source->Stability, Neighbour.SupportLoss));
 				}
 			}
-
-			NewLevel = (Best >= UnsupportedLevel - 1) ? UnsupportedLevel : static_cast<uint8>(Best + 1);
 		}
 
-		if (NewLevel == Record->SupportLevel) { continue; }
+		// Gains only. Placing a piece can never make anything worse, so the
+		// value climbs, is bounded, and the walk dies out on its own.
+		if (Best <= Record->Stability) { continue; }
 
-		Record->SupportLevel = NewLevel;
+		Record->Stability = Best;
 
-		// Only a piece whose own level moved can move anyone else's, so the
-		// walk dies out as soon as the numbers stop changing
-		for (const uint32 NeighbourId : Record->Neighbours)
+		for (const FBuildNeighbour& Neighbour : Record->Neighbours)
 		{
-			Queue.Add(NeighbourId);
+			Queue.Add(Neighbour.PieceId);
 		}
+	}
+}
+
+
+void UBuildingSubsystem::RebuildStabilityAfterRemoval(const TArray<FBuildNeighbour>& _FormerNeighbours,
+                                                      uint8 _RemovedStability)
+{
+	const uint8 MinStability = static_cast<uint8>(
+		FMath::Clamp(UBuildingSettings::Get().MinStability, 0, static_cast<int32>(GroundStability)));
+
+	//
+	// 1. Invalidate. A neighbour no better off than the route through the
+	//    removed piece could have made it might have been standing on exactly
+	//    that route, so it stops being trusted — and the same question is then
+	//    asked outward from there. Anything better supported than that did not
+	//    depend on the removed piece and is a boundary.
+	//
+	TSet<uint32> Dirty;
+	TArray<uint32> Frontier;
+
+	for (const FBuildNeighbour& Former : _FormerNeighbours)
+	{
+		const FBuildingPieceRecord* Record = Records.Find(Former.PieceId);
+		if (Record == nullptr || IsGroundSupported(*Record)) { continue; }
+
+		if (Record->Stability > SupportedThrough(_RemovedStability, Former.SupportLoss)) { continue; }
+
+		bool bAlready = false;
+		Dirty.Add(Former.PieceId, &bAlready);
+		if (!bAlready) { Frontier.Add(Former.PieceId); }
+	}
+
+	for (int32 Index = 0; Index < Frontier.Num(); ++Index)
+	{
+		const uint32 PieceId = Frontier[Index];
+
+		const FBuildingPieceRecord* Record = Records.Find(PieceId);
+		if (Record == nullptr) { continue; }
+
+		const uint8 Stability = Record->Stability;
+
+		for (const FBuildNeighbour& Neighbour : Record->Neighbours)
+		{
+			if (Dirty.Contains(Neighbour.PieceId)) { continue; }
+
+			// Ground never moves, so it is never invalidated and is always
+			// left standing as something the re-seed can read from
+			const FBuildingPieceRecord* Next = Records.Find(Neighbour.PieceId);
+			if (Next == nullptr || IsGroundSupported(*Next)) { continue; }
+
+			if (Next->Stability > SupportedThrough(Stability, GetEdgeLoss(PieceId, Neighbour.PieceId)))
+			{
+				continue;
+			}
+
+			Dirty.Add(Neighbour.PieceId);
+			Frontier.Add(Neighbour.PieceId);
+		}
+	}
+
+	if (Dirty.Num() == 0) { return; }
+
+	//
+	// 2. Re-seed. Neighbours outside the dirty set kept their values through all
+	//    of this, so they are what the region gets rebuilt from.
+	//
+	TArray<TArray<uint32>> Buckets;
+	Buckets.SetNum(GroundStability + 1);
+
+	for (const uint32 PieceId : Dirty)
+	{
+		FBuildingPieceRecord* Record = Records.Find(PieceId);
+		if (Record == nullptr) { continue; }
+
+		uint8 Best = 0;
+		for (const FBuildNeighbour& Neighbour : Record->Neighbours)
+		{
+			if (Dirty.Contains(Neighbour.PieceId)) { continue; }
+
+			if (const FBuildingPieceRecord* Source = Records.Find(Neighbour.PieceId))
+			{
+				Best = FMath::Max(Best, SupportedThrough(Source->Stability, Neighbour.SupportLoss));
+			}
+		}
+
+		Record->Stability = Best;
+		if (Best >= MinStability) { Buckets[Best].Add(PieceId); }
+	}
+
+	//
+	// 3. Relax inward, best first. Stability is a bounded integer, so the queue
+	//    is one bucket per value rather than a heap and every step is constant
+	//    time. Nothing below MinStability is carried: it is coming down whatever
+	//    happens next, and stopping there is what bounds the walk in a tall
+	//    structure.
+	//
+	for (int32 Level = GroundStability; Level >= MinStability; --Level)
+	{
+		// Indexed rather than ranged, because a joint that costs nothing puts
+		// its neighbour back into the bucket being read
+		for (int32 Index = 0; Index < Buckets[Level].Num(); ++Index)
+		{
+			const uint32 PieceId = Buckets[Level][Index];
+
+			const FBuildingPieceRecord* Record = Records.Find(PieceId);
+
+			// Raised again after it was queued, so this entry is stale and the
+			// better one is already sitting in a higher bucket
+			if (Record == nullptr || Record->Stability != Level) { continue; }
+
+			for (const FBuildNeighbour& Neighbour : Record->Neighbours)
+			{
+				if (!Dirty.Contains(Neighbour.PieceId)) { continue; }
+
+				FBuildingPieceRecord* Next = Records.Find(Neighbour.PieceId);
+				if (Next == nullptr) { continue; }
+
+				const uint8 Candidate =
+					SupportedThrough(static_cast<uint8>(Level), GetEdgeLoss(PieceId, Neighbour.PieceId));
+				if (Candidate <= Next->Stability) { continue; }
+
+				Next->Stability = Candidate;
+				if (Candidate >= MinStability) { Buckets[Candidate].Add(Neighbour.PieceId); }
+			}
+		}
+	}
+
+	//
+	// 4. Whatever the relaxation never reached is standing on nothing
+	//
+	for (const uint32 PieceId : Dirty)
+	{
+		const FBuildingPieceRecord* Record = Records.Find(PieceId);
+		if (Record != nullptr && Record->Stability < MinStability) { QueueCollapse(PieceId); }
+	}
+}
+
+void UBuildingSubsystem::QueueCollapse(uint32 _PieceId)
+{
+	if (_PieceId == InvalidPieceId || !Records.Contains(_PieceId)) { return; }
+
+	bool bAlready = false;
+	CollapseQueued.Add(_PieceId, &bAlready);
+	if (!bAlready) { CollapseQueue.Add(_PieceId); }
+}
+
+void UBuildingSubsystem::DrainCollapseQueue()
+{
+	if (!HasAuthority()) { return; }
+
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+	const int32 Budget = FMath::Max(1, Settings.CollapsePerStep);
+	const uint8 MinStability = static_cast<uint8>(
+		FMath::Clamp(Settings.MinStability, 0, static_cast<int32>(GroundStability)));
+
+	for (int32 Taken = 0; Taken < Budget && CollapseQueue.Num() > 0; ++Taken)
+	{
+		const uint32 PieceId = CollapseQueue[0];
+		CollapseQueue.RemoveAt(0);
+		CollapseQueued.Remove(PieceId);
+
+		// It may have been shored up since it was queued — somebody rebuilding
+		// the foundation under it — in which case it stays up. Checked here
+		// rather than by hunting the queue whenever stability rises.
+		const FBuildingPieceRecord* Record = Records.Find(PieceId);
+		if (Record == nullptr || Record->Stability >= MinStability) { continue; }
+
+		// An ordinary removal, so the cascade needs no special case of its own:
+		// unlinking this piece re-runs stability across whatever it was holding
+		// up, and anything left standing on nothing lands back on this queue.
+		RemovePiece(PieceId);
 	}
 }
 
@@ -430,11 +657,19 @@ uint32 UBuildingSubsystem::CommitPiece(FBuildingPieceRecord&& _Record)
 	// sits a hair off its socket still produces the edge.
 	if (FBuildingPieceRecord* Parent = Records.Find(Record.ParentId))
 	{
-		Record.Neighbours.AddUnique(Record.ParentId);
-		Parent->Neighbours.AddUnique(PieceId);
+		LinkOneWay(Record, Record.ParentId,
+		           GetConnectionSupportLoss(FBuildConnection{ Record.ParentId, Record.ParentSocket }));
+
+		// The child hangs off the parent, so nothing travels back up
+		LinkOneWay(*Parent, PieceId, BlockedSupport);
 	}
 
-	RecomputeSupport({ PieceId });
+	PropagateStabilityGain({ PieceId });
+
+	// Put down with nothing holding it up. Allowed, because refusing it would
+	// mean the ghost and the server having to agree about stability as well as
+	// geometry — it simply does not last, and it refunds nothing.
+	if (Record.Stability < UBuildingSettings::Get().MinStability) { QueueCollapse(PieceId); }
 
 	// Placed within reach of a player by definition, so it wants an actor now
 	// rather than on the next hydration sweep
@@ -571,9 +806,21 @@ void UBuildingSubsystem::RemovePiece(uint32 _PieceId)
 	FBuildingPieceRecord* Record = Records.Find(_PieceId);
 	if (Record == nullptr) { return; }
 
-	// Kept before the record goes, because these are the pieces whose support
-	// has to be reconsidered afterwards
-	TArray<uint32> FormerNeighbours(Record->Neighbours);
+	// Kept before the record goes: which pieces have to be reconsidered, and what
+	// it cost each of them to lean on this one, which is what decides whether
+	// they were leaning on it at all.
+	TArray<FBuildNeighbour> FormerNeighbours;
+	FormerNeighbours.Reserve(Record->Neighbours.Num());
+	for (const FBuildNeighbour& Neighbour : Record->Neighbours)
+	{
+		FormerNeighbours.Add(FBuildNeighbour{ Neighbour.PieceId, GetEdgeLoss(_PieceId, Neighbour.PieceId) });
+	}
+
+	const uint8 RemovedStability = Record->Stability;
+
+	// It may already have been waiting its turn to fall when something else
+	// took it out first
+	if (CollapseQueued.Remove(_PieceId) > 0) { CollapseQueue.RemoveSingle(_PieceId); }
 
 	UnindexConnections(*Record);
 	UnlinkNeighbours(*Record);
@@ -599,9 +846,9 @@ void UBuildingSubsystem::RemovePiece(uint32 _PieceId)
 	// mount sits on this piece's socket, so a child is always a neighbour, and
 	// a raid dropping fifty pieces must not walk a hundred thousand records
 	// fifty times to discover that.
-	for (const uint32 NeighbourId : FormerNeighbours)
+	for (const FBuildNeighbour& Former : FormerNeighbours)
 	{
-		FBuildingPieceRecord* Child = Records.Find(NeighbourId);
+		FBuildingPieceRecord* Child = Records.Find(Former.PieceId);
 		if (Child == nullptr || Child->ParentId != _PieceId) { continue; }
 
 		Child->ParentId = InvalidPieceId;
@@ -632,7 +879,7 @@ void UBuildingSubsystem::RemovePiece(uint32 _PieceId)
 
 	Records.Remove(_PieceId);
 
-	RecomputeSupport(FormerNeighbours);
+	RebuildStabilityAfterRemoval(FormerNeighbours, RemovedStability);
 }
 
 void UBuildingSubsystem::NotifyPieceActorEnded(uint32 _PieceId, const ABuildingPiece* _Actor)
