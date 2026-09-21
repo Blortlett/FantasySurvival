@@ -640,7 +640,7 @@ protected:
 	// How fast to play a swing so it fills the ability's cooldown, clamped to
 	// the set's bounds. One where the set asks for no scaling, where the clip is
 	// empty, or where the ability has no cooldown to fill.
-	float GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _Slot, const UAnimMontage* _Swing) const;
+	float GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _Slot, const UAnimMontage* _Swing, float _StartTime) const;
 
 	// Which step of ActiveCastMontages.Cycle is playing, so the swing blending
 	// out can find its own recovery. INDEX_NONE while no chain is running.
@@ -1048,11 +1048,13 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UPlayerCharacterAnimInstance> PlayerAnimInstance;
 
+	// _StartTime travels with the clip so a swing entered partway through is
+	// entered at the same frame everywhere — see FCastSwingStep::ContinuedStartSeconds.
 	UFUNCTION(Server, Reliable)
-	void ServerPlayMontage(UAnimMontage* _Montage, float _PlayRate);
+	void ServerPlayMontage(UAnimMontage* _Montage, float _PlayRate, float _StartTime = 0.0f);
 
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastPlayMontage(UAnimMontage* _Montage, float _PlayRate);
+	void MulticastPlayMontage(UAnimMontage* _Montage, float _PlayRate, float _StartTime = 0.0f);
 
 public:
 

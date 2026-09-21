@@ -35,6 +35,24 @@ struct FCastSwingStep
 	// the swing blends back to the carry pose on its own.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cast Montages")
 	TObjectPtr<UAnimMontage> Recover;
+
+	// Seconds cut from the front of the swing when the chain arrives at this
+	// step already in motion, rather than starting here from the carry pose.
+	//
+	// The first step of a cycle is authored from rest, so it opens by winding
+	// the arm back. Reached by the cycle wrapping, the arm is already wound —
+	// the last step left it there — and those opening frames play a motion that
+	// has already happened. Starting the clip past them is the pre-wound pose
+	// the chain wants.
+	//
+	// Every later step follows a swing either way and needs nothing cut, so
+	// this is zero on all of them and the chain is unchanged until it is set.
+	//
+	// Cut past a Spell Cast notify and the swing throws nothing on a wrapped
+	// pass, since the notify it was waiting on is no longer in the part that
+	// plays — see UAttackTypeData::bCastOnAnimNotify.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cast Montages")
+	float ContinuedStartSeconds = 0.0f;
 };
 
 /**

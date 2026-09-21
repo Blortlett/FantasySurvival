@@ -719,12 +719,12 @@ bool APlayerCharacter::GetIsSprinting() const
 	return Movement->GetWantsToSprint();
 }
 
-void APlayerCharacter::MulticastPlayMontage_Implementation(UAnimMontage* _Montage, float _PlayRate)
+void APlayerCharacter::MulticastPlayMontage_Implementation(UAnimMontage* _Montage, float _PlayRate, float _StartTime)
 {
 	// Skips player that called it
 	if (!IsLocallyControlled() && IsValid(PlayerAnimInstance))
 	{
-		PlayerAnimInstance->PlayMontage(_Montage, _PlayRate);
+		PlayerAnimInstance->PlayMontage(_Montage, _PlayRate, _StartTime);
 	}
 }
 
@@ -944,7 +944,9 @@ void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot)
 	// from the top. Anything shorter continues it, because the hand is still on
 	// whichever side the last swing left it — including a press that arrives
 	// while the recovery is still playing.
-	if (Now - State.CycleLastSwingTime > Montages.CycleResetSeconds)
+	const bool bFromRest = Now - State.CycleLastSwingTime > Montages.CycleResetSeconds;
+
+	if (bFromRest)
 	{
 		State.CycleIndex = 0;
 	}
@@ -962,15 +964,23 @@ void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot)
 	ActiveCycleStep = Step;
 	CastPhase = ECastPhase::Swing;
 
-	const float PlayRate = GetCyclePlayRate(_Wand, _Slot, Swing);
+	// A clip authored from the carry pose opens by winding the arm back, which
+	// the arm has already done when the chain reaches this step in motion. Only
+	// a chain starting fresh plays those frames; a continued one enters past
+	// them, at the pose the last swing left behind.
+	const float StartTime = bFromRest
+		? 0.0f
+		: FMath::Clamp(Montages.Cycle[Step].ContinuedStartSeconds, 0.0f, Swing->GetPlayLength());
 
-	AnimInstance->Montage_Play(Swing, PlayRate);
+	const float PlayRate = GetCyclePlayRate(_Wand, _Slot, Swing, StartTime);
+
+	AnimInstance->Montage_Play(Swing, PlayRate, EMontagePlayReturnType::MontageLength, StartTime);
 
 	// Only the caster runs the chain — every other machine is told which clip to
-	// play and plays it, at the same rate so the swing lasts as long there as it
-	// does here. The multicast skips the pawn that sent it, so this does not
-	// double up on the caster's own screen.
-	ServerPlayMontage(Swing, PlayRate);
+	// play and plays it, at the same rate and from the same frame so the swing
+	// lasts as long there as it does here. The multicast skips the pawn that
+	// sent it, so this does not double up on the caster's own screen.
+	ServerPlayMontage(Swing, PlayRate, StartTime);
 
 	// The swing blending out with nothing following it is what plays the
 	// recovery. Interrupted means the next swing is already going.
@@ -980,7 +990,7 @@ void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot)
 	AnimInstance->Montage_SetBlendingOutDelegate(BlendingOut, Swing);
 }
 
-float APlayerCharacter::GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _Slot, const UAnimMontage* _Swing) const
+float APlayerCharacter::GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _Slot, const UAnimMontage* _Swing, float _StartTime) const
 {
 	const FCastMontageSet& Montages = _Wand->GetCastMontages(_Slot);
 
@@ -989,7 +999,10 @@ float APlayerCharacter::GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _
 	const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
 	if (!IsValid(AttackType) || AttackType->Cooldown <= 0.0f) { return 1.0f; }
 
-	const float SwingLength = _Swing->GetPlayLength();
+	// Measured over the part that plays rather than the whole clip. A swing
+	// entered partway through has less left to fill the cooldown with, and
+	// scaling the whole length would have it finish early by however much was cut.
+	const float SwingLength = _Swing->GetPlayLength() - _StartTime;
 	if (SwingLength <= 0.0f) { return 1.0f; }
 
 	// Stretched to the cooldown, so the chain has no dead air between swings and
@@ -2463,9 +2476,9 @@ void APlayerCharacter::Landed(const FHitResult& Hit)
 	SoundReplicationComponent->PlaySoundAtLocation(LandSound, GetActorLocation());
 }
 
-void APlayerCharacter::ServerPlayMontage_Implementation(UAnimMontage* _Montage, float _PlayRate)
+void APlayerCharacter::ServerPlayMontage_Implementation(UAnimMontage* _Montage, float _PlayRate, float _StartTime)
 {
-	MulticastPlayMontage(_Montage, _PlayRate);
+	MulticastPlayMontage(_Montage, _PlayRate, _StartTime);
 }
 
 UCameraComponent* APlayerCharacter::GetCamera()

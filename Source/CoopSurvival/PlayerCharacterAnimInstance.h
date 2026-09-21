@@ -43,7 +43,7 @@ class COOPSURVIVAL_API UPlayerCharacterAnimInstance : public UAnimInstance
 
 	// Must be public
 public:
-	void PlayMontage(UAnimMontage* _Montage, float _PlayRate = 1.0f);
+	void PlayMontage(UAnimMontage* _Montage, float _PlayRate = 1.0f, float _StartTime = 0.0f);
 
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float _DeltaSeconds) override;
