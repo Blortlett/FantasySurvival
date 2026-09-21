@@ -42,7 +42,7 @@ public:
 
 	// How far from the ghost's trace point to look for sockets to snap to
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "50.0"))
-	float SocketSearchRadius = 300.0f;
+	float SocketSearchRadius = 450.0f;
 
 	// How close two sockets must be to count as the same point, for occupancy
 	// and for adjacency

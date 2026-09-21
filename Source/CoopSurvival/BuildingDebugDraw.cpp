@@ -36,6 +36,12 @@ namespace
 		TEXT("Label each frame with its index, type and the local transform it was authored with."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<int32> CVarDebugDrawClearance(
+		TEXT("building.DebugDrawClearance"),
+		1,
+		TEXT("Draw the box the placement clearance test uses, from the piece's ClearanceExtent."),
+		ECVF_Default);
+
 	// Long enough to read the direction of at arm's length, short enough that a
 	// foundation's four edges do not become a ball of lines
 	constexpr float ForwardAxisLength = 70.0f;
@@ -70,6 +76,7 @@ namespace
 	const FColor GhostColour = FColor(230, 70, 230);
 	const FColor GhostSocketColour = FColor(120, 90, 120);
 	const FColor ActiveSnapColour = FColor(255, 150, 20);
+	const FColor ClearanceColour = FColor(210, 160, 60);
 
 	// The tail of a Build.Socket.* tag. The prefix is the same on every socket
 	// in the world and only costs reading room.
@@ -139,6 +146,29 @@ namespace
 	}
 
 	/**
+	 * The box the placement clearance test works in.
+	 *
+	 * ClearanceExtent is a half-extent centred on the piece's origin, so a value
+	 * that reads like the piece's full size describes a box twice as wide as the
+	 * piece. That has no appearance of its own — it shows up only as placements
+	 * being declined where they look legal — which is the reason to draw it.
+	 */
+	void DrawClearance(const UWorld* _World, const FTransform& _Transform, const FVector& _Extent,
+	                   const FColor& _Colour)
+	{
+		if (CVarDebugDrawClearance.GetValueOnGameThread() == 0) { return; }
+
+		DrawDebugBox(_World, _Transform.GetLocation(), _Extent, _Transform.GetRotation(), _Colour, false, Lifetime,
+		             0, LineThickness * 0.5f);
+
+		// Below the frame labels rather than above, so a stack of sockets and the
+		// piece's own box do not fight for the same line
+		DrawLabel(_World, _Transform.GetLocation(),
+		          FString::Printf(TEXT("clearance (%.0f, %.0f, %.0f)"), _Extent.X, _Extent.Y, _Extent.Z),
+		          _Colour, -2);
+	}
+
+	/**
 	 * Whether a socket already has something hanging off it.
 	 *
 	 * Only the server holds the claims, so a client gets the third answer
@@ -204,6 +234,8 @@ namespace
 		DrawLabel(_World, PieceOrigin, FString::Printf(TEXT("%s  tier %d"), *Asset->GetName(), _Piece->GetTier()),
 		          PieceOriginColour, 0);
 
+		DrawClearance(_World, PieceTransform, Asset->ClearanceExtent, ClearanceColour);
+
 		for (int32 SocketIndex = 0; SocketIndex < Asset->Sockets.Num(); ++SocketIndex)
 		{
 			const FBuildSocket& Socket = Asset->Sockets[SocketIndex];
@@ -262,6 +294,8 @@ namespace
 		                          LineThickness);
 
 		DrawLabel(_World, GhostOrigin, FString::Printf(TEXT("ghost  %s"), *_Asset->GetName()), GhostColour, 0);
+
+		DrawClearance(_World, GhostTransform, _Asset->ClearanceExtent, ClearanceColour);
 
 		for (int32 MountIndex = 0; MountIndex < _Asset->Mounts.Num(); ++MountIndex)
 		{
