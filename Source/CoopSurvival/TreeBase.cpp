@@ -3,7 +3,6 @@
 
 #include "TreeBase.h"
 
-#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/World.h"
@@ -11,7 +10,7 @@
 
 ATreeBase::ATreeBase()
 {
-	// On for the few seconds the top is moving and off the rest of the time. A
+	// On for the few seconds the trunk is moving and off the rest of the time. A
 	// map's worth of standing trees runs no tick functions between them, which
 	// is the only reason driving the fall from a tick is affordable at all.
 	PrimaryActorTick.bCanEverTick = true;
@@ -22,26 +21,11 @@ ATreeBase::ATreeBase()
 	// nothing else.
 	DespawnDelay = 6.0f;
 
+	// The one mesh a tree carries, visible from the moment it is stood up until
+	// the actor is destroyed. Falling it is a rotation, so there is nothing to
+	// hide and nothing to show in its place.
 	StaticFullMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TreeFull"));
 	StaticFullMesh->SetupAttachment(RootComponent);
-
-	StaticMeshStump = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TreeStump"));
-	StaticMeshStump->SetupAttachment(RootComponent);
-
-	SkeletalMeshTop = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("TreeTop"));
-	SkeletalMeshTop->SetupAttachment(RootComponent);
-
-	// A standing tree is the one static trunk. The two halves it breaks into are
-	// built now and kept out of sight until there is something to show with
-	// them, which costs a hidden mesh and saves swapping actors at the moment
-	// the player is watching.
-	StaticMeshStump->SetVisibility(false, true);
-	SkeletalMeshTop->SetVisibility(false, true);
-
-	// Neither half is ever swung at — the trunk is what has the health, and by
-	// the time these are on screen the node is spent
-	StaticMeshStump->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	SkeletalMeshTop->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 void ATreeBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -57,10 +41,9 @@ void ATreeBase::HandleDeath(AActor* _Attacker)
 
 	// Away from whoever felled it, worked out from where they were stood rather
 	// than from which way they were facing. A player has to be looking at a tree
-	// to chop it, so their forward vector points into it — the old code negated
-	// that and dropped the tree onto the player every time.
+	// to chop it, so their forward vector points into it.
 	//
-	// Flattened, because the direction is the compass bearing the top swings
+	// Flattened, because the direction is the compass bearing the trunk swings
 	// round to and a player looking up or down a slope should not tilt it.
 	if (IsValid(_Attacker))
 	{
@@ -83,26 +66,20 @@ void ATreeBase::HandleDeath(AActor* _Attacker)
 
 void ATreeBase::ApplyDepletedState()
 {
-	// Runs on every machine, which is the whole point of it being here rather
-	// than in the death handler: the trunk used to be swapped on the server
-	// alone and every client watched an intact tree play no animation.
-	StaticFullMesh->SetVisibility(false, true);
-
-	StaticMeshStump->SetVisibility(true, true);
-	SkeletalMeshTop->SetVisibility(true, true);
-
+	// Runs on every machine, which is what lets the fall start in the same place
+	// on all of them rather than being driven from a server-only death handler.
 	Super::ApplyDepletedState();
 
 	TreeFall();
 
 	// Nobody is looking at a dedicated server's copy, and its collision is off
-	// by now, so the angle the top sits at there changes nothing
+	// by now, so the angle the trunk sits at there changes nothing
 	if (GetNetMode() == NM_DedicatedServer) { return; }
 
 	const UWorld* World = GetWorld();
-	if (!IsValid(World) || !IsValid(SkeletalMeshTop)) { return; }
+	if (!IsValid(World) || !IsValid(StaticFullMesh)) { return; }
 
-	UprightTopRotation = SkeletalMeshTop->GetComponentQuat();
+	UprightRotation = StaticFullMesh->GetComponentQuat();
 	FallStartTime = World->GetTimeSeconds();
 	bIsFalling = true;
 
@@ -135,9 +112,9 @@ void ATreeBase::Tick(float _DeltaSeconds)
 
 void ATreeBase::ApplyFallRotation(float _Alpha)
 {
-	if (!IsValid(SkeletalMeshTop)) { return; }
+	if (!IsValid(StaticFullMesh)) { return; }
 
-	// A trunk pivoting on its stump is a falling weight, so it starts slowly and
+	// A trunk pivoting on its base is a falling weight, so it starts slowly and
 	// arrives fast. A straight line reads as the tree being pushed over rather
 	// than giving way, which is why the default is squared rather than linear.
 	const float Eased = IsValid(FallCurve)
@@ -155,14 +132,14 @@ void ATreeBase::ApplyFallRotation(float _Alpha)
 
 	const FQuat FallRotation(FallAxis, FMath::DegreesToRadians(FallAngle * Eased));
 
-	// Applied to the upright pose rather than to wherever the top is now.
+	// Applied to the upright pose rather than to wherever the trunk is now.
 	// Rotating by a delta each frame accumulates error and never lands on
 	// FallAngle; this lands on it exactly, and a frame that gets skipped or
 	// doubled costs nothing.
 	//
 	// World rotation rather than relative, so the tree falls the way it was told
-	// to regardless of the yaw a painted instance happened to be planted at.
-	// The component turns about its own origin and does not move, which is what
-	// keeps the top sitting on the stump it was cut from.
-	SkeletalMeshTop->SetWorldRotation(FallRotation * UprightTopRotation);
+	// to regardless of the yaw a painted instance happened to be planted at. The
+	// component turns about its own origin, which is the mesh pivot at the base
+	// of the trunk, so the tree tips over without sliding off its own footprint.
+	StaticFullMesh->SetWorldRotation(FallRotation * UprightRotation);
 }

@@ -8,33 +8,28 @@
 #include "TreeBase.generated.h"
 
 class UCurveFloat;
-class USkeletalMeshComponent;
 class UStaticMeshComponent;
 
 /**
  * A tree, which is a resource node that makes a show of running out.
  *
- * Three meshes for two states. Standing, it is one static trunk. Felled, that
- * trunk is swapped for a static stump and a separate top, and the top is tipped
- * over from where it was cut.
+ * One static mesh for both states. The mesh pivot sits at the base, where a
+ * painted instance is planted from, so the whole of the fall is tipping that
+ * component over about its own origin: the trunk stays rooted where it stood
+ * and lies down in the direction it was pushed. Nothing is hidden, swapped or
+ * shown, so there is no frame on which the tree changes into something else.
  *
  * Six seconds later the whole actor goes. It has already paid out everything it
- * was worth by then, so what is left standing is scenery, and scenery a player
- * cannot chop is worth less than the tree that grows back in its place.
+ * was worth by then, so what is left lying there is scenery, and scenery a
+ * player cannot chop is worth less than the tree that grows back in its place.
  *
- * **The fall is entirely here.** It used to be spread across this class, an
- * event in BP_Tree and a variable on BP_TreeAnim, and that split is what broke
- * it: the direction existed as both a replicated C++ property and a Blueprint
- * variable spelled differently, the trigger was an OnRep that never fires on the
- * machine that wrote it, and the mesh swap sat in a handler only the server
- * runs. Four places to look and three of them wrong.
- *
- * Now one direction replicates and every machine runs the same clock against
- * it. Nothing is sent per frame, nothing needs an anim Blueprint, and a tree
- * that is only standing there costs nothing:
+ * **The fall is entirely here.** One direction replicates and every machine
+ * runs the same clock against it. Nothing is sent per frame, no skeleton or
+ * anim Blueprint is involved, and a tree that is only standing there costs
+ * nothing:
  *
  *   ApplyDepletedState  -> note the time, enable tick
- *   Tick                -> angle from elapsed / FallDuration, applied to the top
+ *   Tick                -> angle from elapsed / FallDuration, applied to the trunk
  *   angle reaches full  -> disable tick
  *
  * Tick is off in the class defaults and turned on for the few seconds a tree is
@@ -54,26 +49,22 @@ public:
 
 	virtual void Tick(float _DeltaSeconds) override;
 
-	// Which way the top is falling, in world space
+	// Which way the trunk is falling, in world space
 	UFUNCTION(BlueprintPure, Category = "Tree")
 	FVector GetFallDirection() const { return FallDirection; }
 
 protected:
+	// The trunk, standing and felled alike. Rotated in place rather than
+	// swapped, so the mesh assigned here is the only one a tree needs.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tree")
 	TObjectPtr<UStaticMeshComponent> StaticFullMesh;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tree")
-	TObjectPtr<UStaticMeshComponent> StaticMeshStump;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tree")
-	TObjectPtr<USkeletalMeshComponent> SkeletalMeshTop;
 
 	// Set on the server before bDepleted, so it has arrived by the time the
 	// other machines are told to play the fall.
 	//
 	// Not ReplicatedUsing. The fall is started from ApplyDepletedState along
 	// with everything else about being spent, which runs on the server too — an
-	// OnRep here is how the old tree came to fall for everyone except the host.
+	// OnRep here would fall for every machine except the one that wrote it.
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Tree")
 	FVector FallDirection = FVector::ForwardVector;
 
@@ -81,7 +72,7 @@ protected:
 	// Fall
 	//
 
-	// How long the top takes to go from upright to flat
+	// How long the trunk takes to go from upright to flat
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tree|Fall", meta = (ClampMin = "0.1"))
 	float FallDuration = 2.5f;
 
@@ -93,7 +84,7 @@ protected:
 
 	// Shape of the fall over its duration, from 0 at upright to 1 at flat.
 	//
-	// Left empty, the curve below is used instead: a tree pivoting on its stump
+	// Left empty, the curve below is used instead: a tree pivoting on its base
 	// is a falling weight and starts slowly, so a straight line reads as the
 	// trunk being pushed over rather than giving way.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tree|Fall")
@@ -102,7 +93,7 @@ protected:
 	virtual void HandleDeath(AActor* _Attacker) override;
 	virtual void ApplyDepletedState() override;
 
-	// Puts the top at the angle it should be at _Alpha of the way through
+	// Puts the trunk at the angle it should be at _Alpha of the way through
 	void ApplyFallRotation(float _Alpha);
 
 	// Still available for anything a Blueprint wants to hang on the moment —
@@ -112,10 +103,10 @@ protected:
 	void TreeFall();
 
 private:
-	// Where the top sat before it started moving, in world space, so each
+	// Where the trunk sat before it started moving, in world space, so each
 	// frame's angle is applied to the upright pose rather than to the last
 	// frame's — an incremental rotation drifts and never lands on FallAngle.
-	FQuat UprightTopRotation = FQuat::Identity;
+	FQuat UprightRotation = FQuat::Identity;
 
 	// World seconds the fall began on this machine. Each machine runs its own
 	// clock from when it learned the tree was down, rather than from a
