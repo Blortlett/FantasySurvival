@@ -11,6 +11,7 @@
 #include "BuildingSettings.h"
 #include "BuildingSubsystem.h"
 #include "DeployableAsset.h"
+#include "DeployableDebugDraw.h"
 #include "PlaceableItemData.h"
 #include "HotbarComponent.h"
 #include "InventoryComponent.h"
@@ -364,6 +365,10 @@ void UPlacementComponent::TickComponent(float _DeltaTime, ELevelTick _TickType,
 	// Ahead of the early-out, so the sockets and mounts of a standing base can
 	// be read with the plan put away
 	BuildingDebug::Draw(this);
+
+	// Its own toggle and its own pass, so the deployables' extents can be read
+	// without the building draw's sockets and mounts over the top of them
+	DeployableDebug::Draw(this);
 
 	if (SelectedAsset == nullptr) { return; }
 
