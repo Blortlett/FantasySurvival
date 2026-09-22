@@ -1141,10 +1141,25 @@ float APlayerCharacter::GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _
 	const float SwingLength = _Swing->GetPlayLength() - _StartTime;
 	if (SwingLength <= 0.0f) { return 1.0f; }
 
-	// Stretched to the cooldown, so the chain has no dead air between swings and
-	// no swing cut off by the next one. Outside the bounds the clip keeps its own
-	// speed and the seam shows instead.
-	return FMath::Clamp(SwingLength / AttackType->Cooldown, Montages.MinCyclePlayRate, Montages.MaxCyclePlayRate);
+	// The longest blend in among the cycle's swings. Whichever swing follows this
+	// one cross-fades over it for that long, so this one is stretched to outlast
+	// the cooldown by it and still carries weight when the next arrives.
+	float Overlap = 0.0f;
+
+	for (const FCastSwingStep& Step : Montages.Cycle)
+	{
+		if (Step.Swing)
+		{
+			Overlap = FMath::Max(Overlap, Step.Swing->BlendIn.GetBlendTime());
+		}
+	}
+
+	Overlap = FMath::Min(Overlap, AttackType->Cooldown);
+
+	// Stretched to the cooldown plus that overlap, so the chain has no dead air
+	// between swings. Outside the bounds the clip keeps its own speed and the
+	// seam shows instead.
+	return FMath::Clamp(SwingLength / (AttackType->Cooldown + Overlap), Montages.MinCyclePlayRate, Montages.MaxCyclePlayRate);
 }
 
 void APlayerCharacter::PlayCastRecover()
@@ -1178,7 +1193,15 @@ void APlayerCharacter::PlayCastRecover()
 
 	CastPhase = ECastPhase::Recover;
 
-	AnimInstance->Montage_Play(Recover);
+	// A montage with no animation in it never starts, and the blending out
+	// delegate that would clear the phase never fires. Taken as the chain being
+	// over, the same as no recovery authored at all.
+	if (AnimInstance->Montage_Play(Recover) <= 0.0f)
+	{
+		CastPhase = ECastPhase::None;
+		ActiveCycleStep = INDEX_NONE;
+		return;
+	}
 
 	ServerPlayMontage(Recover, 1.0f);
 

@@ -128,7 +128,7 @@ struct FCastMontageSet
 	// and lets the seam show, rather than playing a swing slowly enough to read
 	// as slow motion.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cast Montages")
-	float MinCyclePlayRate = 0.5f;
+	float MinCyclePlayRate = 0.4f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cast Montages")
 	float MaxCyclePlayRate = 2.0f;
