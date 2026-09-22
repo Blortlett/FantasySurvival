@@ -42,6 +42,12 @@ namespace
 		TEXT("Draw the box the placement clearance test uses, from the piece's ClearanceExtent."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<int32> CVarDebugDrawFootprint(
+		TEXT("building.DebugDrawFootprint"),
+		0,
+		TEXT("Draw the ground samples under a free-placed piece and the depth window they allow."),
+		ECVF_Default);
+
 	TAutoConsoleVariable<int32> CVarDebugDrawSupport(
 		TEXT("building.DebugDrawSupport"),
 		0,
@@ -84,6 +90,8 @@ namespace
 	const FColor ActiveSnapColour = FColor(255, 150, 20);
 	const FColor ClearanceColour = FColor(210, 160, 60);
 	const FColor SupportingColour = FColor(60, 230, 130);
+	const FColor FootprintSampleColour = FColor(240, 220, 90);
+	const FColor FootprintWindowColour = FColor(90, 200, 240);
 	const FColor CarriesNothingColour = FColor(110, 110, 110);
 
 	// The tail of a Build.Socket.* tag. The prefix is the same on every socket
@@ -333,6 +341,56 @@ namespace
 	}
 
 	/**
+	 * The ground a free-placed piece was solved against, and the range of heights
+	 * it was allowed to sit at.
+	 *
+	 * FootprintExtent is true geometry rather than the deliberately undersized
+	 * ClearanceExtent, and getting it wrong has no appearance of its own — the
+	 * piece simply refuses to go down on ground that looks fine, because the
+	 * samples are landing somewhere the mesh is not. Drawing the nine columns
+	 * against the mesh is the quickest way to see that.
+	 */
+	void DrawFootprint(const UWorld* _World, const UBuildingPieceAsset* _Asset, const FPlacementSolution& _Solution)
+	{
+		if (CVarDebugDrawFootprint.GetValueOnGameThread() == 0) { return; }
+		if (!_Solution.bRooted && _Solution.Support.Samples.Num() == 0) { return; }
+
+		const FFootprintSupport& Support = _Solution.Support;
+
+		for (const FVector& Sample : Support.Samples)
+		{
+			DrawDebugPoint(_World, Sample, OriginRadius, FootprintSampleColour, false, Lifetime);
+		}
+
+		if (Support.Samples.Num() == 0) { return; }
+
+		// The band the ground spans, and the band the origin may sit in. They
+		// overlap by exactly the slack the piece has left.
+		const FVector Centre = Support.Samples[0];
+
+		DrawDebugLine(_World, FVector(Centre.X, Centre.Y, Support.GroundMinZ),
+		              FVector(Centre.X, Centre.Y, Support.GroundMaxZ),
+		              FootprintSampleColour, false, Lifetime, 0, LineThickness);
+
+		if (Support.bHasWindow)
+		{
+			const FVector WindowFloor(Centre.X, Centre.Y, Support.MinOriginZ);
+			const FVector WindowCeiling(Centre.X, Centre.Y, Support.MaxOriginZ);
+
+			DrawDebugLine(_World, WindowFloor, WindowCeiling, FootprintWindowColour, false, Lifetime, 0,
+			              LineThickness * 2.0f);
+		}
+
+		DrawLabel(_World, Centre,
+		          FString::Printf(TEXT("footprint  ground %.0f..%.0f  slope %.1f/%.1f  window %.0f..%.0f%s"),
+		                          Support.GroundMinZ, Support.GroundMaxZ,
+		                          Support.SlopeDegrees, _Asset->MaxGroundSlopeDegrees,
+		                          Support.MinOriginZ, Support.MaxOriginZ,
+		                          Support.bHasWindow ? TEXT("") : TEXT("  (none)")),
+		          FootprintWindowColour, -3);
+	}
+
+	/**
 	 * The piece about to be placed, drawn at the transform the solve produced.
 	 *
 	 * The chosen mount's frame lands exactly on the chosen socket's by
@@ -354,6 +412,7 @@ namespace
 		DrawLabel(_World, GhostOrigin, FString::Printf(TEXT("ghost  %s"), *_Asset->GetName()), GhostColour, 0);
 
 		DrawClearance(_World, GhostTransform, _Asset->ClearanceExtent, ClearanceColour);
+		DrawFootprint(_World, _Asset, _Solution);
 
 		for (int32 MountIndex = 0; MountIndex < _Asset->Mounts.Num(); ++MountIndex)
 		{

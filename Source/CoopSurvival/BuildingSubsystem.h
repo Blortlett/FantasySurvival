@@ -85,6 +85,20 @@ public:
 	bool WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Asset, const FTransform& _Transform,
 	                             const ABuildingPiece* _IgnorePiece) const;
 
+	// The ground under a free-placed piece's footprint, and the range of heights
+	// it may sit at.
+	//
+	// _Centre is the point the footprint is laid out around; only its XY is
+	// binding, the Z being a reference the downward probes start above. That
+	// matters on the server, where the Z arrives already buried by however far
+	// the player sank the piece.
+	//
+	// Here beside WouldOverlapPlacedPiece, and for the reason given there: the
+	// ghost asks it every frame and the commit asks it again, and the two must
+	// not be able to disagree about what is buildable.
+	FFootprintSupport SampleFootprintSupport(const UBuildingPieceAsset* _Asset, const FVector& _Centre,
+	                                         float _Yaw, const AActor* _IgnoreActor) const;
+
 	// Whether a named socket already has a piece hanging off it.
 	//
 	// Asked of the socket rather than of the point it sits at. Several sockets

@@ -70,8 +70,31 @@ public:
 	// Steepest ground a free-placed piece will sit on. Ignored by a piece that
 	// snapped, which takes its height from the socket — that is why a base steps
 	// up a slope in flat jumps rather than following it.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece", meta = (ClampMin = "0.0", ClampMax = "90.0"))
+	//
+	// Measured as the steepest rise between any pair of footprint samples, so it
+	// is the steepness of the ground the piece actually stands on rather than of
+	// the one triangle under the crosshair. It is a game-feel cap on where bases
+	// belong and not a geometric one: whether the piece is tall enough to bridge
+	// the ground is already answered by the support window.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece|Free Placement", meta = (ClampMin = "0.0", ClampMax = "90.0"))
 	float MaxGroundSlopeDegrees = 30.0f;
+
+	// Half-extent of the piece's bottom face in XY, in the piece's own frame.
+	//
+	// True geometry, unlike ClearanceExtent, which is deliberately undersized.
+	// The ground under this rectangle is what the piece has to cover, so a value
+	// smaller than the mesh samples ground the corners are not really standing
+	// on and lets them float.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece|Free Placement")
+	FVector2D FootprintExtent = FVector2D(200.0, 200.0);
+
+	// Origin to top face. The whole depth a free-placed piece has to give: it may
+	// sink until the ground is MinExposedHeight from its top, and no further.
+	//
+	// Assumes the origin is the bottom face, which is the same assumption the
+	// clearance box already makes by sitting at origin + ClearanceExtent.Z.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece|Free Placement", meta = (ClampMin = "1.0"))
+	float PieceHeight = 400.0f;
 
 	// Half-extent of the box used to test whether a free-placed piece would sit
 	// inside world geometry. Deliberately a little smaller than the mesh, so

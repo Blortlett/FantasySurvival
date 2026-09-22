@@ -12,6 +12,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Landscape.h"
 #include "TimerManager.h"
 
 namespace
@@ -21,6 +22,11 @@ namespace
 	// point that could possibly match, so no pair is missed by falling either
 	// side of a cell boundary.
 	constexpr float ConnectionCellSize = 25.0f;
+
+	// Headroom the footprint probes get above and below the piece, on top of the
+	// piece's own height. Covers a piece sunk to the floor of its window plus
+	// whatever the terrain does across the footprint.
+	constexpr float FootprintProbeMargin = 1000.0f;
 
 	// Stability never wraps. A joint costing more than reaches it leaves nothing,
 	// rather than a very large number — which is also what makes BlockedSupport
@@ -201,6 +207,107 @@ bool UBuildingSubsystem::WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Ass
 	}
 
 	return false;
+}
+
+FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UBuildingPieceAsset* _Asset, const FVector& _Centre,
+                                                            float _Yaw, const AActor* _IgnoreActor) const
+{
+	FFootprintSupport Support;
+
+	const UWorld* World = GetWorld();
+	if (World == nullptr || _Asset == nullptr) { return Support; }
+
+	const FVector2D Extent = _Asset->FootprintExtent;
+
+	// Centre, corners, edge midpoints, in the piece's own frame
+	const FVector2D LocalOffsets[FootprintSampleCount] = {
+		FVector2D(0.0, 0.0),
+		FVector2D(-Extent.X, -Extent.Y), FVector2D(Extent.X, -Extent.Y),
+		FVector2D(Extent.X, Extent.Y), FVector2D(-Extent.X, Extent.Y),
+		FVector2D(Extent.X, 0.0), FVector2D(-Extent.X, 0.0),
+		FVector2D(0.0, Extent.Y), FVector2D(0.0, -Extent.Y)
+	};
+
+	const FQuat Rotation(FRotator(0.0f, _Yaw, 0.0f));
+
+	// Derived from the piece rather than fixed, because on the server the
+	// reference Z arrives already buried by however far the player sank it and
+	// a probe starting inside the landscape finds nothing
+	const double ProbeAbove = _Asset->PieceHeight + FootprintProbeMargin;
+	const double ProbeBelow = _Asset->PieceHeight + FootprintProbeMargin;
+
+	FCollisionQueryParams Params;
+	if (_IgnoreActor != nullptr) { Params.AddIgnoredActor(_IgnoreActor); }
+
+	for (const FVector2D& LocalOffset : LocalOffsets)
+	{
+		const FVector Offset = Rotation.RotateVector(FVector(LocalOffset.X, LocalOffset.Y, 0.0));
+		const FVector Column(_Centre.X + Offset.X, _Centre.Y + Offset.Y, _Centre.Z);
+
+		TArray<FHitResult> Hits;
+		World->LineTraceMultiByChannel(
+			Hits,
+			Column + FVector(0.0, 0.0, ProbeAbove),
+			Column - FVector(0.0, 0.0, ProbeBelow),
+			ECC_Visibility, Params);
+
+		// Multi rather than single, and the first landscape hit rather than the
+		// first hit of any kind. A rock or a placed piece standing under one
+		// corner is not ground, and letting it count is the same mistake as
+		// reading one triangle's normal and calling it the slope.
+		const FHitResult* Ground = nullptr;
+		for (const FHitResult& Hit : Hits)
+		{
+			if (Hit.GetActor() != nullptr && Hit.GetActor()->IsA<ALandscape>())
+			{
+				Ground = &Hit;
+				break;
+			}
+		}
+
+		// One sample over a hole is enough to refuse the placement outright:
+		// there is nothing there for the bottom face to be covered by
+		if (Ground == nullptr) { return FFootprintSupport(); }
+
+		Support.Samples.Add(Ground->ImpactPoint);
+	}
+
+	Support.bSupported = true;
+	Support.GroundMinZ = TNumericLimits<float>::Max();
+	Support.GroundMaxZ = TNumericLimits<float>::Lowest();
+
+	for (const FVector& Sample : Support.Samples)
+	{
+		Support.GroundMinZ = FMath::Min(Support.GroundMinZ, static_cast<float>(Sample.Z));
+		Support.GroundMaxZ = FMath::Max(Support.GroundMaxZ, static_cast<float>(Sample.Z));
+	}
+
+	// Every pair, because the steepest part of the ground need not run between
+	// the highest and lowest samples — a cliff cutting across the middle of the
+	// footprint is short and sharp, and reading it over the full diagonal would
+	// flatten it into nothing
+	for (int32 i = 0; i < Support.Samples.Num(); ++i)
+	{
+		for (int32 j = i + 1; j < Support.Samples.Num(); ++j)
+		{
+			const FVector Delta = Support.Samples[j] - Support.Samples[i];
+			const double Run = FVector2D(Delta.X, Delta.Y).Size();
+			if (Run <= UE_KINDA_SMALL_NUMBER) { continue; }
+
+			const float Degrees = FMath::RadiansToDegrees(FMath::Atan2(FMath::Abs(Delta.Z), Run));
+			Support.SlopeDegrees = FMath::Max(Support.SlopeDegrees, Degrees);
+		}
+	}
+
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+
+	// The bottom face stays covered by ground, and the top face stays clear of
+	// it. Everything the player's depth control is allowed to do lies between.
+	Support.MaxOriginZ = Support.GroundMinZ + Settings.MaxFreePlaceLift;
+	Support.MinOriginZ = Support.GroundMaxZ + Settings.MinExposedHeight - _Asset->PieceHeight;
+	Support.bHasWindow = Support.MinOriginZ <= Support.MaxOriginZ;
+
+	return Support;
 }
 
 FIntVector UBuildingSubsystem::QuantisePoint(const FVector& _WorldLocation) const

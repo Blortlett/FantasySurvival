@@ -139,3 +139,52 @@ struct FBuildingTier
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tier")
 	TArray<FBuildingCost> Cost;
 };
+
+// How many points the terrain under a free-placed piece is sampled at: the
+// centre, the four corners and the four edge midpoints. The corners find the
+// drop, the edge midpoints find a ridge running under an edge, and the centre
+// finds a bump the perimeter walks straight past.
+constexpr int32 FootprintSampleCount = 9;
+
+/**
+ * The ground under one free-placed piece, and the range of heights the piece may
+ * sit at because of it.
+ *
+ * Free placement has one vertical degree of freedom, and the whole of what
+ * constrains it is here: the piece's bottom face has to stay covered by ground,
+ * and its top face has to stay clear of it. Those two bounds are the window, and
+ * the player's depth control does nothing but slide the origin inside it.
+ *
+ * Solved on the owning client every frame to drive the ghost, and solved again
+ * on the server from its own landscape when the placement is committed. As with
+ * every other placement query, the client's copy is a prediction and never an
+ * input.
+ */
+struct FFootprintSupport
+{
+	// False when any sample found no landscape at all — a piece half over a
+	// cliff edge, or off the end of the map. There is nothing for the bottom
+	// face to be covered by, so there is no window to speak of.
+	bool bSupported = false;
+
+	// False when the ground varies by more than the piece is tall. The piece
+	// cannot bridge it, so no height satisfies both bounds at once.
+	bool bHasWindow = false;
+
+	float GroundMinZ = 0.0f;
+	float GroundMaxZ = 0.0f;
+
+	// Steepest rise between any pair of samples, which is the steepness of the
+	// ground the piece is standing on rather than of one triangle under the
+	// crosshair
+	float SlopeDegrees = 0.0f;
+
+	// Deepest and highest the origin may go. Empty when bHasWindow is false, in
+	// which case MinOriginZ is above MaxOriginZ.
+	float MinOriginZ = 0.0f;
+	float MaxOriginZ = 0.0f;
+
+	// Where each sample landed, kept for the debug draw. Inline because this is
+	// built once a frame while the ghost is up and has no business allocating.
+	TArray<FVector, TInlineAllocator<FootprintSampleCount>> Samples;
+};

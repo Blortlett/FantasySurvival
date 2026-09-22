@@ -30,6 +30,11 @@ namespace
 	constexpr float YawStepDegrees = 360.0f / 256.0f;
 
 	float YawFromStep(uint8 _Step) { return _Step * YawStepDegrees; }
+
+	// Slack on the server's check of the depth the client asked for. Covers
+	// FVector_NetQuantize rounding the origin to whole centimetres and any
+	// difference in landscape collision between the two machines.
+	constexpr float FootprintDepthTolerance = 10.0f;
 }
 
 UPlacementComponent::UPlacementComponent()
@@ -425,22 +430,52 @@ bool UPlacementComponent::SolveRooted(const FVector& _TraceStart, const FVector&
 	const UWorld* World = GetWorld();
 	if (World == nullptr) { return false; }
 
+	const UBuildingSubsystem* Subsystem = World->GetSubsystem<UBuildingSubsystem>();
+	if (Subsystem == nullptr) { return false; }
+
 	FHitResult Hit;
 	FCollisionQueryParams Params;
 	Params.AddIgnoredActor(GetOwner());
 
-	if (!World->LineTraceSingleByChannel(Hit, _TraceStart, _TraceEnd, ECC_Visibility, Params)) { return false; }
-
 	// A free-placed piece starts a base, so it goes on the ground and nowhere
-	// else
-	if (!Hit.GetActor()->IsA<ALandscape>()) { return false; }
+	// else. Anything solid in the way is refused here; landscape is not in the
+	// way, it is what the piece is being put on, and a miss is the player
+	// looking out past the ground rather than at nothing.
+	if (World->LineTraceSingleByChannel(Hit, _TraceStart, _TraceEnd, ECC_Visibility, Params)
+	    && !Hit.GetActor()->IsA<ALandscape>())
+	{
+		return false;
+	}
 
-	const float SlopeDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Hit.ImpactNormal.Z, -1.0f, 1.0f)));
-	if (SlopeDegrees > SelectedAsset->MaxGroundSlopeDegrees) { return false; }
+	const float Yaw = YawFromStep(RootYawStep);
+
+	// The end of the aim ray rather than where it met the ground, and this is
+	// the whole of the depth control. The endpoint sits at a fixed distance from
+	// the camera, so pitching down swings it nearer *and* below the surface
+	// while pitching up lifts it back into the air: one movement the player is
+	// making anyway, giving position and depth together.
+	const FVector Proposed = _TraceEnd;
+
+	const FFootprintSupport Support =
+		Subsystem->SampleFootprintSupport(SelectedAsset, Proposed, Yaw, GetOwner());
+
+	_Out.Support = Support;
+
+	// Nothing under a corner, ground too broken for the piece to bridge, or a
+	// hillside no base belongs on
+	if (!Support.bSupported || !Support.bHasWindow) { return false; }
+	if (Support.SlopeDegrees > SelectedAsset->MaxGroundSlopeDegrees) { return false; }
+
+	// The ray proposes and the window disposes. Aimed into the sky the endpoint
+	// is above the ground and comes back down to rest on it; aimed straight down
+	// it is deeper than the piece can go and stops with MinExposedHeight still
+	// showing, which is what keeps the ghost from sinking clean through.
+	const float OriginZ = FMath::Clamp(
+		static_cast<float>(Proposed.Z), Support.MinOriginZ, Support.MaxOriginZ);
 
 	_Out.bValid = true;
 	_Out.bRooted = true;
-	_Out.Transform = FTransform(FRotator(0.0f, YawFromStep(RootYawStep), 0.0f), Hit.ImpactPoint);
+	_Out.Transform = FTransform(FRotator(0.0f, Yaw, 0.0f), FVector(Proposed.X, Proposed.Y, OriginZ));
 	return true;
 }
 
@@ -601,31 +636,35 @@ bool UPlacementComponent::ServerCheckRateLimit()
 }
 
 bool UPlacementComponent::ServerValidateGround(const UBuildingPieceAsset* _Asset, const FVector& _Location,
-                                               float _Yaw) const
+                                               float _Yaw, FFootprintSupport& _OutSupport) const
 {
 	const UWorld* World = GetWorld();
-	if (World == nullptr) { return false; }
+	if (World == nullptr || _Asset == nullptr) { return false; }
 
-	// The client sent a point it claims is on the ground. Re-trace it: a short
-	// probe from just above to just below, which finds the terrain if the point
-	// is honest and finds nothing if it was invented.
-	FHitResult Hit;
-	FCollisionQueryParams Params;
-	Params.AddIgnoredActor(GetOwner());
+	const UBuildingSubsystem* Subsystem = World->GetSubsystem<UBuildingSubsystem>();
+	if (Subsystem == nullptr) { return false; }
 
-	const FVector Start = _Location + FVector(0.0f, 0.0f, 100.0f);
-	const FVector End = _Location - FVector(0.0f, 0.0f, 100.0f);
+	// The client sent an origin it claims it was entitled to. Rather than probe
+	// around that point — which finds nothing at all once the piece is sunk, the
+	// probe starting inside the landscape — the footprint is re-sampled from the
+	// server's own terrain and the range the client had to be inside is derived
+	// again from scratch.
+	_OutSupport = Subsystem->SampleFootprintSupport(_Asset, _Location, _Yaw, GetOwner());
 
-	if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)) { return false; }
-	if (!Hit.GetActor()->IsA<ALandscape>()) { return false; }
+	if (!_OutSupport.bSupported || !_OutSupport.bHasWindow) { return false; }
+	if (_OutSupport.SlopeDegrees > _Asset->MaxGroundSlopeDegrees) { return false; }
 
-	const float SlopeDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Hit.ImpactNormal.Z, -1.0f, 1.0f)));
-	if (SlopeDegrees > _Asset->MaxGroundSlopeDegrees) { return false; }
+	// Burying a foundation until nothing can shoot it is the raid-proofing trick
+	// this bound exists for. The tolerance covers FVector_NetQuantize rounding
+	// and any difference in landscape collision between the two machines, and is
+	// small enough to be worth nothing to a cheat.
+	if (_Location.Z < _OutSupport.MinOriginZ - FootprintDepthTolerance) { return false; }
+	if (_Location.Z > _OutSupport.MaxOriginZ + FootprintDepthTolerance) { return false; }
 
 	// Clipping a foundation into a rock to make a base nothing can be raided
 	// through is the standard exploit here, so the space the piece will occupy
 	// has to actually be empty
-	const FTransform Transform(FRotator(0.0f, _Yaw, 0.0f), Hit.ImpactPoint);
+	const FTransform Transform(FRotator(0.0f, _Yaw, 0.0f), _Location);
 	const FVector BoxCentre = Transform.TransformPosition(FVector(0.0f, 0.0f, _Asset->ClearanceExtent.Z));
 
 	TArray<FOverlapResult> Overlaps;
@@ -693,8 +732,15 @@ void UPlacementComponent::Server_PlaceFoundation_Implementation(uint16 _AssetInd
 
 	const float Yaw = YawFromStep(_YawStep);
 
-	if (!ServerCanPlace(Asset, _Location)) { return; }
-	if (!ServerValidateGround(Asset, _Location, Yaw)) { return; }
+	FFootprintSupport Support;
+	if (!ServerValidateGround(Asset, _Location, Yaw, Support)) { return; }
+
+	// Reach is measured against the ground the piece is standing on rather than
+	// against its origin, which on a deeply sunk foundation is metres further
+	// away than the player ever was from the spot they were pointing at
+	const FVector ReachPoint(_Location.X, _Location.Y, Support.GroundMaxZ);
+	if (!ServerCanPlace(Asset, ReachPoint)) { return; }
+
 	if (!ServerTryPayCost(Tier->Cost)) { return; }
 
 	const uint32 PieceId = Subsystem->PlaceRooted(_AssetIndex, _Location, Yaw, GetOwnerPlayerId());

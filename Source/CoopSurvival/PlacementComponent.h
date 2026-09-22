@@ -47,6 +47,11 @@ struct FPlacementSolution
 	// several connectors lands somewhere different depending on the answer, so
 	// it travels with the placement rather than being re-derived.
 	int32 MountIndex = INDEX_NONE;
+
+	// The ground the free-placement solve read, kept so the debug draw can show
+	// what the refusal was about without tracing the footprint a second time.
+	// Untouched on the snapped path, where the ground is not consulted.
+	FFootprintSupport Support;
 };
 
 /**
@@ -241,8 +246,16 @@ protected:
 	// server's own state rather than from anything the client asserted.
 	bool ServerCanPlace(const UBuildingPieceAsset* _Asset, const FVector& _Location) const;
 
-	// Whether the terrain under a foundation is flat enough and clear enough
-	bool ServerValidateGround(const UBuildingPieceAsset* _Asset, const FVector& _Location, float _Yaw) const;
+	// Whether the terrain under a foundation is flat enough and clear enough,
+	// and whether the depth the client asked for was one it was entitled to.
+	//
+	// The window is recomputed here from the server's own landscape rather than
+	// taken on trust, which is what stops a client burying a foundation until
+	// nothing can shoot it. The support it derived comes back out so the reach
+	// check can be measured against the ground rather than against an origin
+	// that may be metres underneath it.
+	bool ServerValidateGround(const UBuildingPieceAsset* _Asset, const FVector& _Location, float _Yaw,
+	                          FFootprintSupport& _OutSupport) const;
 
 	// Checks every line of the cost, then spends every line. Separate passes so
 	// a player who cannot afford the last item is not charged for the first.

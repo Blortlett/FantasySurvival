@@ -54,6 +54,19 @@ public:
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "0.0"))
 	float ServerDistanceSlack = 150.0f;
 
+	// How much of a free-placed piece must stand above the highest ground under
+	// its footprint. The floor of the depth window, and the reason a foundation
+	// cannot be buried until nothing can shoot it.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "1.0"))
+	float MinExposedHeight = 25.0f;
+
+	// How far above the lowest ground under its footprint a free-placed piece
+	// may be lifted. Zero keeps the bottom face covered everywhere, which is the
+	// rule a foundation is meant to obey; raising it buys a piece standing proud
+	// of the terrain at the cost of a gap under the low corner.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "0.0"))
+	float MaxFreePlaceLift = 0.0f;
+
 	// Overlay put on the ghost while the placement is legal
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (AllowedClasses = "/Script/Engine.MaterialInterface"))
 	FSoftObjectPath GhostValidMaterial;
