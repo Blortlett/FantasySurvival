@@ -2,6 +2,7 @@
 
 
 #include "PlayerCharacter.h"
+#include "Bed.h"
 #include "CoopGameState.h"
 #include "FootstepSettings.h"
 #include "WaterBodyComponent.h"
@@ -755,12 +756,30 @@ void APlayerCharacter::Respawn()
 
 	AController* OwningController = GetController();
 
-	// Falls back to where the body is if the level has no player start, so a
-	// level missing one respawns in place rather than at the world origin.
+	// The player's own bed first, a player start second, and where the body is
+	// last, so a level missing both respawns in place rather than at the world
+	// origin.
 	FVector RespawnLocation = GetActorLocation();
 	FRotator RespawnRotation = GetActorRotation();
 
-	if (AGameModeBase* GameMode = GetWorld()->GetAuthGameMode<AGameModeBase>())
+	// Read off the server's own state rather than sent up with the request:
+	// Server_RequestRespawn carries no payload at all, so a client has nothing
+	// it could name as its spawn.
+	const ACoopPlayerState* CoopState = GetPlayerState<ACoopPlayerState>();
+	const ABed* HomeBed = CoopState != nullptr ? CoopState->GetHomeBed() : nullptr;
+
+	if (HomeBed != nullptr)
+	{
+		// The bed names where a player's feet go and the capsule is positioned
+		// by its middle, so the pawn's own half-height is what turns one into
+		// the other.
+		const float CapsuleHalfHeight =
+			GetCapsuleComponent() != nullptr ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0f;
+
+		RespawnLocation = HomeBed->GetRespawnLocation() + FVector(0.0f, 0.0f, CapsuleHalfHeight);
+		RespawnRotation = FRotator(0.0f, HomeBed->GetRespawnYaw(), 0.0f);
+	}
+	else if (AGameModeBase* GameMode = GetWorld()->GetAuthGameMode<AGameModeBase>())
 	{
 		if (const AActor* PlayerStart = GameMode->FindPlayerStart(OwningController))
 		{

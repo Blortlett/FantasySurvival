@@ -7,6 +7,15 @@
 
 #include "DeployableComponent.generated.h"
 
+class UBuildingSubsystem;
+class UDeployableAsset;
+class UHealthComponent;
+
+// Fired on the server once the subsystem has told the actor which record it is.
+// The one moment a deployable learns who put it down, which is what ABed needs
+// to claim itself for that player.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDeployablePlacedSignature, int32, OwnerPlayerId);
+
 /**
  * Marks an actor as the view of one placed deployable, and carries the little
  * that is deployable-specific about it.
@@ -40,12 +49,21 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	// Told to the actor once by the subsystem that spawned it
-	void InitialiseFromRecord(uint32 _DeployableId, int32 _CatalogIndex);
+	// Told to the actor once by the subsystem that spawned it. Binds the owner's
+	// health component, if it has one, so that damage lands on the record and a
+	// dead deployable takes itself off the map.
+	void InitialiseFromRecord(uint32 _DeployableId, int32 _CatalogIndex, int32 _OwnerPlayerId, float _Health);
 
 	uint32 GetDeployableId() const { return DeployableId; }
 
 	int32 GetCatalogIndex() const { return CatalogIndex; }
+
+	int32 GetOwnerPlayerId() const { return OwnerPlayerId; }
+
+	UDeployableAsset* GetAsset() const;
+
+	UPROPERTY(BlueprintAssignable, Category = "Deployable")
+	FOnDeployablePlacedSignature OnPlaced;
 
 	// Called only from the save path today. Deployables are not dehydrated, so
 	// nothing else needs a deployable's state to survive leaving memory — but
@@ -65,4 +83,33 @@ protected:
 	// Index into UBuildingCatalog::Deployables
 	UPROPERTY(Replicated)
 	int32 CatalogIndex = INDEX_NONE;
+
+	// Who placed it, mirrored off the record. APlayerState::GetPlayerId, which
+	// is per-session: a player who reconnects gets a new one and no longer
+	// matches anything they placed before. The same limitation the key lock's
+	// ownership check carries, and it wants the same fix — a stable account id —
+	// rather than a local workaround here.
+	UPROPERTY(Replicated)
+	int32 OwnerPlayerId = INDEX_NONE;
+
+	// Deployables route damage the opposite way round to building pieces. A
+	// piece goes through its record because it can be dehydrated mid-raid, so
+	// the record has to be the live truth; a deployable always has its actor, so
+	// the actor's health component is the truth and the record is written
+	// through behind it for the save path.
+	//
+	// A deployable authored without a health component is simply indestructible,
+	// which is why nothing here creates one.
+	void BindHealth(float _Health);
+
+	UFUNCTION()
+	void HandleHit(AActor* _Attacker);
+
+	UFUNCTION()
+	void HandleDeath(AActor* _Attacker);
+
+	// Found once while binding, since the two handlers below run on every hit
+	TWeakObjectPtr<UHealthComponent> Health;
+
+	UBuildingSubsystem* GetSubsystem() const;
 };

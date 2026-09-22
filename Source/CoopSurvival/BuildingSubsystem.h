@@ -144,6 +144,11 @@ public:
 
 	void RemoveDeployable(uint32 _DeployableId);
 
+	// Write-through from a deployable actor's health component. A deployable is
+	// never dehydrated, so unlike SetRecordHealth below this keeps the record
+	// honest for the save path rather than for the actor coming back.
+	void SetDeployableRecordHealth(uint32 _DeployableId, float _Health);
+
 	const FDeployableRecord* FindDeployable(uint32 _DeployableId) const { return Deployables.Find(_DeployableId); }
 	uint32 PlaceAttached(int32 _AssetIndex, uint32 _ParentId, int32 _SocketIndex, int32 _MountIndex,
 	                     int32 _OwnerPlayerId);

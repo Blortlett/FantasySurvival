@@ -2,6 +2,7 @@
 
 
 #include "CoopPlayerState.h"
+#include "Bed.h"
 #include "PlayerCharacter.h"
 
 ACoopPlayerState::ACoopPlayerState()
@@ -12,6 +13,19 @@ ACoopPlayerState::ACoopPlayerState()
 void ACoopPlayerState::BeginPlay()
 {
 	Super::BeginPlay();
+}
+
+void ACoopPlayerState::SetHomeBed(ABed* _Bed)
+{
+	HomeBed = _Bed;
+}
+
+void ACoopPlayerState::ClearHomeBedIfCurrent(const ABed* _Bed)
+{
+	if (HomeBed.Get() == _Bed)
+	{
+		HomeBed = nullptr;
+	}
 }
 
 TObjectPtr<UCoopVOIPTalker> ACoopPlayerState::GetVOIPTalker()

@@ -177,18 +177,29 @@ uint32 UBuildingSubsystem::PlaceDeployable(int32 _CatalogIndex, const FTransform
 		Deployable->RegisterComponent();
 	}
 
-	Deployable->InitialiseFromRecord(Record.DeployableId, _CatalogIndex);
-
 	Record.LiveActor = Actor;
 
 	const uint32 DeployableId = Record.DeployableId;
+	const float RecordHealth = Record.GetHealth();
 	Deployables.Add(DeployableId, MoveTemp(Record));
 
 	// Indexed by chunk for the save path rather than for spawning — a deployable
 	// always has its actor
 	ChunkDeployables.FindOrAdd(ChunkCoordFor(_Transform.GetLocation())).Add(DeployableId);
 
+	// After the record is registered, so that anything the component tells about
+	// the placement can already look the deployable up by the id it is handed
+	Deployable->InitialiseFromRecord(DeployableId, _CatalogIndex, _OwnerPlayerId, RecordHealth);
+
 	return DeployableId;
+}
+
+void UBuildingSubsystem::SetDeployableRecordHealth(uint32 _DeployableId, float _Health)
+{
+	if (FDeployableRecord* Record = Deployables.Find(_DeployableId))
+	{
+		Record->SetHealth(_Health);
+	}
 }
 
 void UBuildingSubsystem::RemoveDeployable(uint32 _DeployableId)
