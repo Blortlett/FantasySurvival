@@ -3,6 +3,10 @@
 
 #include "PlayerCharacter.h"
 #include "CoopGameState.h"
+#include "FootstepSettings.h"
+#include "WaterBodyComponent.h"
+#include "WaterBodyManager.h"
+#include "WaterBodyTypes.h"
 #include "CoopPlayerState.h"
 #include "QuestComponent.h"
 #include "EquippableItemData.h"
@@ -363,8 +367,6 @@ void APlayerCharacter::Tick(float DeltaTime)
 
 void APlayerCharacter::UpdateFootsteps(float _DeltaTime)
 {
-	if (!IsValid(FootstepSound)) { return; }
-
 	const UCharacterMovementComponent* Movement = GetCharacterMovement();
 	if (!IsValid(Movement)) { return; }
 
@@ -403,15 +405,149 @@ void APlayerCharacter::UpdateFootsteps(float _DeltaTime)
 	DistanceSinceFootstep -= StrideLength;
 
 	// At the capsule's base, so the sound comes from the feet rather than the
-	// chest. Played straight to this machine's audio device — every machine runs
-	// this for every pawn, so replicating it would stack duplicates.
+	// chest.
 	FVector FeetLocation = GetActorLocation();
 	if (const UCapsuleComponent* Capsule = GetCapsuleComponent())
 	{
 		FeetLocation.Z -= Capsule->GetScaledCapsuleHalfHeight();
 	}
 
-	UGameplayStatics::PlaySoundAtLocation(this, FootstepSound, FeetLocation);
+	PlayFootstep(FeetLocation);
+}
+
+void APlayerCharacter::PlayFootstep(const FVector& _FeetLocation)
+{
+	// Ahead of the trace and the water query, both of which are only ever spent
+	// on something audible
+	if (!IsWithinEarshot(_FeetLocation)) { return; }
+
+	const UFootstepSettings& Settings = UFootstepSettings::Get();
+
+	// A pawn with its own cue takes it on every surface, so nothing below needs
+	// working out
+	if (IsValid(FootstepSound))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, FootstepSound, _FeetLocation);
+		return;
+	}
+
+	TSoftObjectPtr<USoundBase> Sound = Settings.DefaultSound;
+
+	// Water is decided before the surface and overrides it. Wading through the
+	// shallows sounds like water whatever the foot is actually resting on, while
+	// a jetty over the same water sits above the surface and keeps its own sound.
+	const float ImmersionDepth = GetWaterImmersionDepth(_FeetLocation);
+	if (ImmersionDepth > 0.0f)
+	{
+		// Chest-deep and still walking rather than swimming. The steps are
+		// inaudible from the surface and the character is mostly floating.
+		if (ImmersionDepth > Settings.MaxWadingDepth) { return; }
+
+		Sound = Settings.WaterSound;
+	}
+	else
+	{
+		const EPhysicalSurface Surface = FindSurfaceUnderFoot(_FeetLocation);
+		if (const TSoftObjectPtr<USoundBase>* SurfaceSound = Settings.SurfaceSounds.Find(Surface))
+		{
+			Sound = *SurfaceSound;
+		}
+	}
+
+	// Returns what's already resident after the first footfall on a surface, so
+	// the load cost lands once
+	USoundBase* Resolved = Sound.LoadSynchronous();
+	if (!IsValid(Resolved)) { return; }
+
+	UGameplayStatics::PlaySoundAtLocation(this, Resolved, _FeetLocation);
+}
+
+EPhysicalSurface APlayerCharacter::FindSurfaceUnderFoot(const FVector& _FeetLocation) const
+{
+	const UWorld* World = GetWorld();
+	if (!IsValid(World)) { return SurfaceType_Default; }
+
+	const UFootstepSettings& Settings = UFootstepSettings::Get();
+
+	// Starts above the feet so a foot planted slightly inside a slope or a step
+	// still finds the surface it's standing on
+	const FVector TraceStart = _FeetLocation + FVector(0.0f, 0.0f, Settings.TraceStartHeight);
+	const FVector TraceEnd = _FeetLocation - FVector(0.0f, 0.0f, Settings.TraceDepth);
+
+	FCollisionQueryParams QueryParams;
+	QueryParams.AddIgnoredActor(this);
+
+	// The whole point of the trace. Landscape collision bakes a dominant
+	// physical material out of its painted layers and a mesh carries one on its
+	// material and its body setup, so both answer here in the same field.
+	QueryParams.bReturnPhysicalMaterial = true;
+
+	FHitResult Hit;
+	if (!World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Visibility, QueryParams))
+	{
+		return SurfaceType_Default;
+	}
+
+	return UGameplayStatics::GetSurfaceType(Hit);
+}
+
+float APlayerCharacter::GetWaterImmersionDepth(const FVector& _Location) const
+{
+	const UWorld* World = GetWorld();
+	if (!IsValid(World)) { return -1.0f; }
+
+	float Depth = -1.0f;
+
+	// Walked through the manager rather than a list cached at BeginPlay because
+	// the island is World Partition: water bodies stream in and out, and the
+	// manager is what tracks their registration.
+	FWaterBodyManager::ForEachWaterBodyComponent(World,
+		[&_Location, &Depth](UWaterBodyComponent* _WaterBody)
+		{
+			if (!IsValid(_WaterBody)) { return true; }
+
+			const EWaterBodyQueryFlags QueryFlags =
+				EWaterBodyQueryFlags::ComputeImmersionDepth
+				| EWaterBodyQueryFlags::IncludeWaves
+				| EWaterBodyQueryFlags::SimpleWaves;
+
+			auto Query = _WaterBody->TryQueryWaterInfoClosestToWorldLocation(_Location, QueryFlags);
+			if (Query.HasError()) { return true; }
+
+			const FWaterBodyQueryResult& Result = Query.GetValue();
+
+			// An exclusion volume is a hole cut in the water — a harbour wall,
+			// the inside of a hull. The query still reports a surface there.
+			if (Result.IsInExclusionVolume() || !Result.IsInWater()) { return true; }
+
+			// Deepest wins where bodies overlap, so a river mouth running into
+			// the sea doesn't read as ankle deep
+			Depth = FMath::Max(Depth, Result.GetImmersionDepth());
+			return true;
+		});
+
+	return Depth;
+}
+
+bool APlayerCharacter::IsWithinEarshot(const FVector& _Location) const
+{
+	const UWorld* World = GetWorld();
+	if (!IsValid(World) || GEngine == nullptr) { return false; }
+
+	// No local controller means no audio device to play to, which is the
+	// dedicated server's answer to every footfall in the game.
+	const APlayerController* Listener = GEngine->GetFirstLocalPlayerController(World);
+	if (!IsValid(Listener)) { return false; }
+
+	// The listener's own position rather than its pawn's — in first person they
+	// are close, but the camera is what the attenuation is measured from.
+	FVector ListenerLocation;
+	FVector ListenerFront;
+	FVector ListenerRight;
+	Listener->GetAudioListenerPosition(ListenerLocation, ListenerFront, ListenerRight);
+
+	const float MaxDistance = UFootstepSettings::Get().MaxAudibleDistance;
+	return FVector::DistSquared(ListenerLocation, _Location) <= FMath::Square(MaxDistance);
 }
 
 void APlayerCharacter::UpdateViewPitch(float _DeltaTime)

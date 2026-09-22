@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "CastMontageSet.h"
 #include "MagicTypes.h"
+#include "Chaos/ChaosEngineInterface.h"
 #include "GameFramework/Character.h"
 
 #include "Camera/CameraComponent.h"
@@ -283,8 +284,9 @@ protected:
 	// Footsteps
 	//
 
-	// Point this at a cue that picks its own variation per play — every footfall
-	// on this pawn goes through this one asset.
+	// Overrides the whole surface lookup for this pawn, on every surface. Left
+	// empty in the normal case, where what's underfoot picks the cue; set it to
+	// give one character a fixed sound regardless of where it walks.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sound|Footsteps")
 	TObjectPtr<USoundBase> FootstepSound;
 
@@ -306,6 +308,23 @@ protected:
 	// worth has gone by. Runs on every machine for every player — velocity is
 	// known locally on proxies too, so nothing about this travels over the wire.
 	void UpdateFootsteps(float _DeltaTime);
+
+	// Works out what the foot came down on and plays the matching cue. Played
+	// straight to this machine's audio device — every machine runs footsteps for
+	// every pawn, so replicating it would stack duplicates.
+	void PlayFootstep(const FVector& _FeetLocation);
+
+	// Traces down for the ground and reports its physical surface.
+	// SurfaceType_Default covers both untagged geometry and finding no ground.
+	EPhysicalSurface FindSurfaceUnderFoot(const FVector& _FeetLocation) const;
+
+	// How far the point sits below a water surface, or a negative depth when it
+	// is above one or there is no water here.
+	float GetWaterImmersionDepth(const FVector& _Location) const;
+
+	// Whether the local listener is close enough for a footfall here to be worth
+	// resolving at all. False on a dedicated server, which has no listener.
+	bool IsWithinEarshot(const FVector& _Location) const;
 
 	// Distance travelled since the last footfall
 	float DistanceSinceFootstep = 0.0f;
