@@ -7,6 +7,9 @@
 #include "BuildingPiece.h"
 #include "BuildingPieceAsset.h"
 #include "BuildingSettings.h"
+#include "DeployableAsset.h"
+#include "DeployableComponent.h"
+#include "PlaceableAsset.h"
 
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -23,10 +26,10 @@ namespace
 	// side of a cell boundary.
 	constexpr float ConnectionCellSize = 25.0f;
 
-	// Headroom the footprint probes get above and below the piece, on top of the
-	// piece's own height. Covers a piece sunk to the floor of its window plus
-	// whatever the terrain does across the footprint.
-	constexpr float FootprintProbeMargin = 1000.0f;
+	// How far above and below the reference point the footprint probes reach.
+	// Comfortably clears the tallest placeable sunk to the floor of its window
+	// plus whatever the terrain does across a footprint.
+	constexpr float FootprintProbeSpan = 2000.0f;
 
 	// Stability never wraps. A joint costing more than reaches it leaves nothing,
 	// rather than a very large number — which is also what makes BlockedSupport
@@ -95,6 +98,8 @@ void UBuildingSubsystem::Deinitialize()
 	}
 
 	Records.Empty();
+	Deployables.Empty();
+	ChunkDeployables.Empty();
 	ConnectionGrid.Empty();
 	ChunkPieces.Empty();
 	HydratedChunks.Empty();
@@ -120,6 +125,87 @@ bool UBuildingSubsystem::HasAuthority() const
 UBuildingPieceAsset* UBuildingSubsystem::GetAsset(int32 _AssetIndex) const
 {
 	return Catalog != nullptr ? Catalog->Get(_AssetIndex) : nullptr;
+}
+
+UDeployableAsset* UBuildingSubsystem::GetDeployableAsset(int32 _CatalogIndex) const
+{
+	return Catalog != nullptr ? Catalog->GetDeployable(_CatalogIndex) : nullptr;
+}
+
+uint32 UBuildingSubsystem::PlaceDeployable(int32 _CatalogIndex, const FTransform& _Transform, uint32 _ParentPieceId,
+                                           int32 _OwnerPlayerId)
+{
+	if (!HasAuthority()) { return InvalidPieceId; }
+
+	UWorld* World = GetWorld();
+	const UDeployableAsset* Asset = GetDeployableAsset(_CatalogIndex);
+	if (World == nullptr || Asset == nullptr) { return InvalidPieceId; }
+
+	// Synchronous, and deliberately so. The class is soft to keep the catalog
+	// from dragging every deployable Blueprint into memory, but by the time a
+	// player has committed a placement the thing has to exist this frame.
+	UClass* ActorClass = Asset->ActorClass.LoadSynchronous();
+	if (ActorClass == nullptr)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UBuildingSubsystem: deployable %d has no loadable ActorClass, so nothing was placed."),
+			_CatalogIndex);
+		return InvalidPieceId;
+	}
+
+	FDeployableRecord Record;
+	Record.DeployableId = NextPieceId++;
+	Record.CatalogIndex = static_cast<uint16>(_CatalogIndex);
+	Record.SetHealth(Asset->MaxHealth);
+	Record.WorldTransform = _Transform;
+	Record.ParentPieceId = _ParentPieceId;
+	Record.OwnerPlayerId = _OwnerPlayerId;
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	AActor* Actor = World->SpawnActor<AActor>(ActorClass, _Transform, Params);
+	if (Actor == nullptr) { return InvalidPieceId; }
+
+	// The component is what makes the actor the view of this record. Added here
+	// when the Blueprint does not already carry one, so a deployable can be
+	// authored as a plain actor and still be tracked.
+	UDeployableComponent* Deployable = Actor->FindComponentByClass<UDeployableComponent>();
+	if (Deployable == nullptr)
+	{
+		Deployable = NewObject<UDeployableComponent>(Actor, TEXT("Deployable"));
+		Deployable->RegisterComponent();
+	}
+
+	Deployable->InitialiseFromRecord(Record.DeployableId, _CatalogIndex);
+
+	Record.LiveActor = Actor;
+
+	const uint32 DeployableId = Record.DeployableId;
+	Deployables.Add(DeployableId, MoveTemp(Record));
+
+	// Indexed by chunk for the save path rather than for spawning — a deployable
+	// always has its actor
+	ChunkDeployables.FindOrAdd(ChunkCoordFor(_Transform.GetLocation())).Add(DeployableId);
+
+	return DeployableId;
+}
+
+void UBuildingSubsystem::RemoveDeployable(uint32 _DeployableId)
+{
+	if (!HasAuthority()) { return; }
+
+	FDeployableRecord* Record = Deployables.Find(_DeployableId);
+	if (Record == nullptr) { return; }
+
+	if (AActor* Actor = Record->LiveActor.Get()) { Actor->Destroy(); }
+
+	if (TSet<uint32>* Cell = ChunkDeployables.Find(ChunkCoordFor(Record->WorldTransform.GetLocation())))
+	{
+		Cell->Remove(_DeployableId);
+	}
+
+	Deployables.Remove(_DeployableId);
 }
 
 //
@@ -209,8 +295,9 @@ bool UBuildingSubsystem::WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Ass
 	return false;
 }
 
-FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UBuildingPieceAsset* _Asset, const FVector& _Centre,
-                                                            float _Yaw, const AActor* _IgnoreActor) const
+FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UPlaceableAsset* _Asset, const FVector& _Centre,
+                                                            float _Yaw, EPlaceableSurface _Surfaces,
+                                                            const AActor* _IgnoreActor) const
 {
 	FFootprintSupport Support;
 
@@ -230,11 +317,11 @@ FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UBuildingPiec
 
 	const FQuat Rotation(FRotator(0.0f, _Yaw, 0.0f));
 
-	// Derived from the piece rather than fixed, because on the server the
-	// reference Z arrives already buried by however far the player sank it and
-	// a probe starting inside the landscape finds nothing
-	const double ProbeAbove = _Asset->PieceHeight + FootprintProbeMargin;
-	const double ProbeBelow = _Asset->PieceHeight + FootprintProbeMargin;
+	// Generous on both sides, because on the server the reference Z arrives
+	// already buried by however far the player sank the thing, and a probe
+	// starting inside the landscape finds nothing
+	const double ProbeAbove = FootprintProbeSpan;
+	const double ProbeBelow = FootprintProbeSpan;
 
 	FCollisionQueryParams Params;
 	if (_IgnoreActor != nullptr) { Params.AddIgnoredActor(_IgnoreActor); }
@@ -251,14 +338,24 @@ FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UBuildingPiec
 			Column - FVector(0.0, 0.0, ProbeBelow),
 			ECC_Visibility, Params);
 
-		// Multi rather than single, and the first landscape hit rather than the
-		// first hit of any kind. A rock or a placed piece standing under one
-		// corner is not ground, and letting it count is the same mistake as
-		// reading one triangle's normal and calling it the slope.
+		// Multi rather than single, and the first hit this placeable will *stand
+		// on* rather than the first hit of any kind. A rock under one corner is
+		// not ground for anything, and a floor piece is ground for a bed but not
+		// for the foundation that would start a base.
 		const FHitResult* Ground = nullptr;
 		for (const FHitResult& Hit : Hits)
 		{
-			if (Hit.GetActor() != nullptr && Hit.GetActor()->IsA<ALandscape>())
+			const AActor* HitActor = Hit.GetActor();
+			if (HitActor == nullptr) { continue; }
+
+			const bool bLandscape = HitActor->IsA<ALandscape>();
+			const bool bPiece = HitActor->IsA<ABuildingPiece>();
+
+			const bool bAccepted =
+				(bLandscape && EnumHasAnyFlags(_Surfaces, EPlaceableSurface::Landscape))
+				|| (bPiece && EnumHasAnyFlags(_Surfaces, EPlaceableSurface::BuildingPiece));
+
+			if (bAccepted)
 			{
 				Ground = &Hit;
 				break;
@@ -299,22 +396,27 @@ FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UBuildingPiec
 		}
 	}
 
+	return Support;
+}
+
+void UBuildingSubsystem::FillDepthWindow(FFootprintSupport& _Support, const UBuildingPieceAsset* _Piece) const
+{
+	if (!_Support.bSupported || _Piece == nullptr) { return; }
+
 	const UBuildingSettings& Settings = UBuildingSettings::Get();
 
 	// Where the bottom face stops being covered by ground. The placement is
 	// illegal above this; the ghost is not stopped by it.
-	Support.CoveringOriginZ = Support.GroundMinZ + Settings.MaxFreePlaceLift;
+	_Support.CoveringOriginZ = _Support.GroundMinZ + Settings.MaxFreePlaceLift;
 
 	// Where the piece bottoms out. The authored depth is what the player feels,
 	// and the exposure backstop is what keeps a piece too short to afford that
 	// depth from vanishing into the hill — so the shallower of the two wins.
-	Support.DeepestOriginZ = FMath::Max(
-		Support.GroundMinZ - Settings.MaxFreePlaceDepth,
-		Support.GroundMaxZ + Settings.MinExposedHeight - _Asset->PieceHeight);
+	_Support.DeepestOriginZ = FMath::Max(
+		_Support.GroundMinZ - Settings.MaxFreePlaceDepth,
+		_Support.GroundMaxZ + Settings.MinExposedHeight - _Piece->PieceHeight);
 
-	Support.bHasWindow = Support.DeepestOriginZ <= Support.CoveringOriginZ;
-
-	return Support;
+	_Support.bHasWindow = _Support.DeepestOriginZ <= _Support.CoveringOriginZ;
 }
 
 FIntVector UBuildingSubsystem::QuantisePoint(const FVector& _WorldLocation) const

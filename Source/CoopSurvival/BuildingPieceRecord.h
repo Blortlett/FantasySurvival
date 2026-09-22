@@ -113,6 +113,52 @@ struct FBuildingPieceRecord
 };
 
 /**
+ * What a placed deployable actually is.
+ *
+ * The same idea as FBuildingPieceRecord and deliberately much smaller. A
+ * deployable carries no load, offers no sockets, upgrades through no tiers and
+ * has no neighbours; it stands where it was put and rides whatever it was put
+ * on.
+ *
+ * The id is drawn from the same allocator as the pieces'. That shared numbering
+ * is what lets ParentPieceId below name a floor without a discriminator on every
+ * cross-reference, and the first place such a discriminator gets forgotten is
+ * the one that leaves a bed hovering over a hole.
+ *
+ * Unlike a piece, this one always has its actor. See UDeployableComponent for
+ * why deployables are not dehydrated.
+ */
+struct FDeployableRecord
+{
+	uint32 DeployableId = InvalidPieceId;
+
+	// Index into UBuildingCatalog::Deployables, not a pointer
+	uint16 CatalogIndex = 0;
+
+	uint16 Health = 0;
+
+	// Where it stands. Stored rather than derived: there is no parent socket to
+	// re-solve it from, and a deployable put on bare ground has nothing to hang
+	// off at all.
+	FTransform WorldTransform = FTransform::Identity;
+
+	// The building piece it is standing on, or InvalidPieceId on open ground.
+	// Written at placement so that destroying the floor can find its riders.
+	uint32 ParentPieceId = InvalidPieceId;
+
+	int32 OwnerPlayerId = INDEX_NONE;
+
+	TWeakObjectPtr<AActor> LiveActor;
+
+	float GetHealth() const { return static_cast<float>(Health); }
+
+	void SetHealth(float _Health)
+	{
+		Health = static_cast<uint16>(FMath::Clamp(FMath::RoundToInt(_Health), 0, 65535));
+	}
+};
+
+/**
  * One end of a structural connection — a socket a piece offers, or the mount it
  * hangs by.
  *

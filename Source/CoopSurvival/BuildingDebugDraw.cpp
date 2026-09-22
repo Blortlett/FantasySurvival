@@ -487,7 +487,7 @@ namespace BuildingDebug
 			DrawPiece(World, Piece);
 		}
 
-		if (const UBuildingPieceAsset* Selected = _Placement->GetSelectedAsset())
+		if (const UBuildingPieceAsset* Selected = _Placement->GetSelectedPiece())
 		{
 			DrawGhost(World, Selected, _Placement->GetSolution());
 		}

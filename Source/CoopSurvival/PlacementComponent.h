@@ -12,6 +12,8 @@
 
 class ABuildingPiece;
 class UBuildingPieceAsset;
+class UDeployableAsset;
+class UPlaceableAsset;
 class UBuildingPlanItemData;
 class UCameraComponent;
 class UInventoryComponent;
@@ -105,8 +107,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Placement|Menu")
 	void GetBuildMenu(TArray<FBuildMenuCategory>& _OutCategories) const;
 
+	// The selection as a building piece, or null when what is held places
+	// something else. Every piece-only path — sockets, mounts, tiers, the depth
+	// window — asks through this rather than assuming.
 	UFUNCTION(BlueprintPure, Category = "Placement|Menu")
-	UBuildingPieceAsset* GetSelectedPiece() const { return SelectedAsset; }
+	UBuildingPieceAsset* GetSelectedPiece() const;
 
 	// Whether the player can pay for this piece at tier zero right now. Reads
 	// the replicated inventory, so it is answerable on the owning client and the
@@ -134,10 +139,13 @@ public:
 	// one rung up its tier chain. The hammer's whole behaviour.
 	bool UpgradeTarget(float _Reach);
 
-	// What the building plan currently has selected. Null puts the ghost away.
-	void SetSelectedAsset(UBuildingPieceAsset* _Asset);
+	// What is currently going to be placed. Null puts the ghost away.
+	void SetSelectedAsset(UPlaceableAsset* _Asset);
 
-	UBuildingPieceAsset* GetSelectedAsset() const { return SelectedAsset; }
+	UPlaceableAsset* GetSelectedAsset() const { return SelectedAsset; }
+
+	// The selection as a deployable, or null when it is a building piece
+	UDeployableAsset* GetSelectedDeployable() const;
 
 	// Build mode swallows the primary click, so the caller has to know before
 	// deciding whether that click was a swing or a wall
@@ -168,8 +176,11 @@ protected:
 	UFUNCTION()
 	void HandleActiveSlotChanged(int32 _NewSlotIndex, int32 _OldSlotIndex);
 
+	// A piece or a deployable. The two share the ghost, the ground sampling, the
+	// clearance test and the reach check, and differ only where the solve
+	// branches — which is the whole reason UPlaceableAsset exists.
 	UPROPERTY()
-	TObjectPtr<UBuildingPieceAsset> SelectedAsset;
+	TObjectPtr<UPlaceableAsset> SelectedAsset;
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> Ghost;
@@ -204,6 +215,11 @@ protected:
 	bool SolveSnapped(const FVector& _TracePoint, const TArray<ABuildingPiece*>& _Nearby, FPlacementSolution& _Out) const;
 
 	bool SolveRooted(const FVector& _TraceStart, const FVector& _TraceEnd, FPlacementSolution& _Out) const;
+
+	// Where a deployable would stand. Rests on the highest ground under its
+	// footprint rather than sinking into it: the depth window is a foundation's
+	// problem, and furniture has no business underground.
+	bool SolveDeployable(const FVector& _TraceStart, const FVector& _TraceEnd, FPlacementSolution& _Out) const;
 
 	// Every hydrated piece within the socket search radius of a point
 	void GatherNearbyPieces(const FVector& _Point, TArray<ABuildingPiece*>& _OutPieces) const;
@@ -248,6 +264,12 @@ protected:
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_PlaceAttached(uint16 _AssetIndex, ABuildingPiece* _Parent, uint8 _SocketIndex, uint8 _MountIndex);
 
+	// Shaped like the foundation's RPC and checked the same way: the client says
+	// where, and the server re-derives from its own ground whether that was a
+	// place the thing could stand.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_PlaceDeployable(uint16 _CatalogIndex, FVector_NetQuantize _Location, uint8 _YawStep);
+
 	// The client names a piece it can see; the server decides whether it is in
 	// reach, which tier it is going to, and whether the player can pay for it.
 	UFUNCTION(Server, Reliable, WithValidation)
@@ -260,7 +282,17 @@ protected:
 
 	// Shared gate for both paths: piece budget and reach, answered from the
 	// server's own state rather than from anything the client asserted.
-	bool ServerCanPlace(const UBuildingPieceAsset* _Asset, const FVector& _Location) const;
+	bool ServerCanPlace(const UPlaceableAsset* _Asset, const FVector& _Location) const;
+
+	// Spends the held item that names this deployable. Placing consumes it — one
+	// bed in the bag, one bed on the ground — and there is no refund, because
+	// destroying it is the only way to be rid of a deployable.
+	bool ServerConsumeDeployableItem(const UDeployableAsset* _Asset) const;
+
+	// Whether the ground under a deployable will hold it, and whether the height
+	// the client asked for is the one that ground implies
+	bool ServerValidateDeployableGround(const UDeployableAsset* _Asset, const FVector& _Location, float _Yaw,
+	                                    FFootprintSupport& _OutSupport) const;
 
 	// Whether the terrain under a foundation is flat enough and clear enough,
 	// and whether the depth the client asked for was one it was entitled to.

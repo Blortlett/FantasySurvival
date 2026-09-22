@@ -11,7 +11,9 @@
 
 class ABuildingPiece;
 class UBuildingCatalog;
+class UDeployableAsset;
 class UBuildingPieceAsset;
+class UPlaceableAsset;
 
 /**
  * The server's record of every building piece on the map.
@@ -53,6 +55,8 @@ public:
 	UBuildingCatalog* GetCatalog() const { return Catalog; }
 
 	UBuildingPieceAsset* GetAsset(int32 _AssetIndex) const;
+
+	UDeployableAsset* GetDeployableAsset(int32 _CatalogIndex) const;
 
 	//
 	// Queries. Safe to call anywhere; on a client they simply find nothing.
@@ -96,8 +100,16 @@ public:
 	// Here beside WouldOverlapPlacedPiece, and for the reason given there: the
 	// ghost asks it every frame and the commit asks it again, and the two must
 	// not be able to disagree about what is buildable.
-	FFootprintSupport SampleFootprintSupport(const UBuildingPieceAsset* _Asset, const FVector& _Centre,
-	                                         float _Yaw, const AActor* _IgnoreActor) const;
+	FFootprintSupport SampleFootprintSupport(const UPlaceableAsset* _Asset, const FVector& _Centre, float _Yaw,
+	                                         EPlaceableSurface _Surfaces, const AActor* _IgnoreActor) const;
+
+	// Fills the depth window on a support the sampler has already produced.
+	//
+	// Separate because only a free-placing building piece has a window: it is the
+	// range of heights at which a tall block both covers its own bottom face and
+	// keeps its top face clear. A deployable rests on GroundMaxZ and has no
+	// vertical freedom for a window to describe.
+	void FillDepthWindow(FFootprintSupport& _Support, const UBuildingPieceAsset* _Piece) const;
 
 	// Whether a named socket already has a piece hanging off it.
 	//
@@ -116,6 +128,15 @@ public:
 
 	// InvalidPieceId if the placement was refused
 	uint32 PlaceRooted(int32 _AssetIndex, const FVector& _Location, float _Yaw, int32 _OwnerPlayerId);
+
+	// Spawns a deployable and records it. InvalidPieceId if the catalog entry is
+	// missing or its actor class will not load.
+	uint32 PlaceDeployable(int32 _CatalogIndex, const FTransform& _Transform, uint32 _ParentPieceId,
+	                       int32 _OwnerPlayerId);
+
+	void RemoveDeployable(uint32 _DeployableId);
+
+	const FDeployableRecord* FindDeployable(uint32 _DeployableId) const { return Deployables.Find(_DeployableId); }
 	uint32 PlaceAttached(int32 _AssetIndex, uint32 _ParentId, int32 _SocketIndex, int32 _MountIndex,
 	                     int32 _OwnerPlayerId);
 
@@ -158,6 +179,13 @@ protected:
 
 	// Which pieces sit in which chunk
 	TMap<FIntPoint, TSet<uint32>> ChunkPieces;
+
+	// Deployables by id, on the same numbering as the pieces. Always hydrated,
+	// so unlike ChunkPieces the index below exists for the save path rather than
+	// for spawning.
+	TMap<uint32, FDeployableRecord> Deployables;
+
+	TMap<FIntPoint, TSet<uint32>> ChunkDeployables;
 
 	// Chunks that currently have their actors spawned
 	TSet<FIntPoint> HydratedChunks;

@@ -10,6 +10,8 @@
 #include "BuildingPlanItemData.h"
 #include "BuildingSettings.h"
 #include "BuildingSubsystem.h"
+#include "DeployableAsset.h"
+#include "DeployableItemData.h"
 #include "HotbarComponent.h"
 #include "InventoryComponent.h"
 #include "PlayerCharacter.h"
@@ -97,9 +99,21 @@ void UPlacementComponent::HandleActiveSlotChanged(int32 _NewSlotIndex, int32 _Ol
 	UHotbarComponent* Hotbar = Player != nullptr ? Player->GetHotbarComponent() : nullptr;
 	if (Hotbar == nullptr) { return; }
 
+	UItemDefinition* Active = Hotbar->GetActiveItem();
+
+	// A deployable item names one thing and has no menu, so it bypasses the plan
+	// entirely and selects its placeable directly
+	if (const UDeployableItemData* DeployableItem = Cast<UDeployableItemData>(Active))
+	{
+		ActivePlan = nullptr;
+		SelectedPieceIndex = 0;
+		SetSelectedAsset(DeployableItem->Deployable);
+		return;
+	}
+
 	// Anything that is not a plan takes the ghost down, so putting the plan
 	// away and leaving placement mode are the same action
-	SetActivePlan(Cast<UBuildingPlanItemData>(Hotbar->GetActiveItem()));
+	SetActivePlan(Cast<UBuildingPlanItemData>(Active));
 }
 
 void UPlacementComponent::SetActivePlan(UBuildingPlanItemData* _Plan)
@@ -243,7 +257,17 @@ int32 UPlacementComponent::GetOwnerPlayerId() const
 // Selection and ghost lifetime
 //
 
-void UPlacementComponent::SetSelectedAsset(UBuildingPieceAsset* _Asset)
+UBuildingPieceAsset* UPlacementComponent::GetSelectedPiece() const
+{
+	return Cast<UBuildingPieceAsset>(SelectedAsset);
+}
+
+UDeployableAsset* UPlacementComponent::GetSelectedDeployable() const
+{
+	return Cast<UDeployableAsset>(SelectedAsset);
+}
+
+void UPlacementComponent::SetSelectedAsset(UPlaceableAsset* _Asset)
 {
 	SelectedAsset = _Asset;
 
@@ -289,14 +313,24 @@ void UPlacementComponent::SetSelectedAsset(UBuildingPieceAsset* _Asset)
 		Ghost->RegisterComponent();
 	}
 
-	if (const FBuildingTier* Tier = SelectedAsset->GetTier(0))
+	// A piece shows the mesh of the tier it will be built in; a deployable shows
+	// the preview mesh authored beside its actor class, so that putting a ghost
+	// up costs no Blueprint load
+	UStaticMesh* GhostMesh = nullptr;
+	if (const UBuildingPieceAsset* Piece = GetSelectedPiece())
 	{
-		Ghost->SetStaticMesh(Tier->Mesh);
-
-		// The new mesh arrives with its own slots and its own materials, so
-		// nothing is on the ghost until the next solve puts it there
-		AppliedGhostMaterial = nullptr;
+		if (const FBuildingTier* Tier = Piece->GetTier(0)) { GhostMesh = Tier->Mesh; }
 	}
+	else if (const UDeployableAsset* Deployable = GetSelectedDeployable())
+	{
+		GhostMesh = Deployable->GhostMesh;
+	}
+
+	Ghost->SetStaticMesh(GhostMesh);
+
+	// The new mesh arrives with its own slots and its own materials, so nothing
+	// is on the ghost until the next solve puts it there
+	AppliedGhostMaterial = nullptr;
 
 	SetComponentTickEnabled(true);
 }
@@ -401,7 +435,10 @@ bool UPlacementComponent::SolveSnapped(const FVector& _TracePoint, const TArray<
 {
 	float BestDistanceSq = TNumericLimits<float>::Max();
 
-	const int32 NumMounts = SelectedAsset->GetNumMounts();
+	const UBuildingPieceAsset* Placing = GetSelectedPiece();
+	if (Placing == nullptr) { return false; }
+
+	const int32 NumMounts = Placing->GetNumMounts();
 
 	for (ABuildingPiece* Piece : _Nearby)
 	{
@@ -420,9 +457,9 @@ bool UPlacementComponent::SolveSnapped(const FVector& _TracePoint, const TArray<
 
 			for (int32 MountIndex = 0; MountIndex < NumMounts; ++MountIndex)
 			{
-				if (!SelectedAsset->MountAcceptsSocket(MountIndex, Socket.SocketType)) { continue; }
+				if (!Placing->MountAcceptsSocket(MountIndex, Socket.SocketType)) { continue; }
 
-				const FBuildMount* Mount = SelectedAsset->GetMount(MountIndex);
+				const FBuildMount* Mount = Placing->GetMount(MountIndex);
 				const FTransform Candidate = Mount->LocalTransform.Inverse() * SocketWorld;
 
 				// Scored on where the piece itself lands rather than on where
@@ -454,7 +491,8 @@ bool UPlacementComponent::SolveRooted(const FVector& _TraceStart, const FVector&
 	if (World == nullptr) { return false; }
 
 	const UBuildingSubsystem* Subsystem = World->GetSubsystem<UBuildingSubsystem>();
-	if (Subsystem == nullptr) { return false; }
+	const UBuildingPieceAsset* Piece = GetSelectedPiece();
+	if (Subsystem == nullptr || Piece == nullptr) { return false; }
 
 	FHitResult Hit;
 	FCollisionQueryParams Params;
@@ -479,8 +517,10 @@ bool UPlacementComponent::SolveRooted(const FVector& _TraceStart, const FVector&
 	// making anyway, giving position and depth together.
 	const FVector Proposed = _TraceEnd;
 
-	const FFootprintSupport Support =
-		Subsystem->SampleFootprintSupport(SelectedAsset, Proposed, Yaw, GetOwner());
+	FFootprintSupport Support =
+		Subsystem->SampleFootprintSupport(Piece, Proposed, Yaw, EPlaceableSurface::Landscape, GetOwner());
+
+	Subsystem->FillDepthWindow(Support, Piece);
 
 	_Out.Support = Support;
 
@@ -506,11 +546,54 @@ bool UPlacementComponent::SolveRooted(const FVector& _TraceStart, const FVector&
 	// Nothing under a corner, ground too broken for the piece to bridge, or a
 	// hillside no base belongs on
 	if (!Support.bSupported || !Support.bHasWindow) { return false; }
-	if (Support.SlopeDegrees > SelectedAsset->MaxGroundSlopeDegrees) { return false; }
+	if (Support.SlopeDegrees > Piece->MaxGroundSlopeDegrees) { return false; }
 
 	// Lifted clear of the ground, so there is no longer enough piece to cover its
 	// own bottom face
 	if (OriginZ > Support.CoveringOriginZ) { return false; }
+
+	_Out.bValid = true;
+	_Out.bRooted = true;
+	_Out.Transform = _Out.FallbackTransform;
+	return true;
+}
+
+bool UPlacementComponent::SolveDeployable(const FVector& _TraceStart, const FVector& _TraceEnd,
+                                          FPlacementSolution& _Out) const
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr) { return false; }
+
+	const UBuildingSubsystem* Subsystem = World->GetSubsystem<UBuildingSubsystem>();
+	const UDeployableAsset* Asset = GetSelectedDeployable();
+	if (Subsystem == nullptr || Asset == nullptr) { return false; }
+
+	FHitResult Hit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(GetOwner());
+
+	// Furniture goes where the player is looking, so unlike a foundation this
+	// wants the point the aim ray actually met rather than the ray's far end. A
+	// miss is a miss: there is no surface out there to stand it on.
+	if (!World->LineTraceSingleByChannel(Hit, _TraceStart, _TraceEnd, ECC_Visibility, Params)) { return false; }
+
+	const float Yaw = YawFromStep(RootYawStep);
+
+	const FFootprintSupport Support = Subsystem->SampleFootprintSupport(
+		Asset, Hit.ImpactPoint, Yaw, Asset->GetAllowedSurfaces(), GetOwner());
+
+	_Out.Support = Support;
+
+	// Resting on the *highest* ground under the footprint rather than the
+	// lowest, so a bed on rumpled terrain stands clear of the rise instead of
+	// having its corner swallowed. The slope cap is what refuses ground too
+	// uneven for that to look like anything.
+	const FVector Origin(Hit.ImpactPoint.X, Hit.ImpactPoint.Y, Support.GroundMaxZ);
+
+	_Out.FallbackTransform = FTransform(FRotator(0.0f, Yaw, 0.0f), Origin);
+
+	if (!Support.bSupported) { return false; }
+	if (Support.SlopeDegrees > Asset->MaxGroundSlopeDegrees) { return false; }
 
 	_Out.bValid = true;
 	_Out.bRooted = true;
@@ -545,10 +628,21 @@ void UPlacementComponent::SolvePlacement()
 	const FTransform Fallback(FRotator(0.0f, YawFromStep(RootYawStep), 0.0f), TracePoint);
 	Solution.FallbackTransform = Fallback;
 
+	// A deployable has no lattice to snap into and no depth to dial, so it takes
+	// the short path and is done
+	if (GetSelectedDeployable() != nullptr)
+	{
+		SolveDeployable(Start, End, Solution);
+		return;
+	}
+
+	const UBuildingPieceAsset* Piece = GetSelectedPiece();
+	if (Piece == nullptr) { return; }
+
 	// A snap wins wherever one is on offer. Walking up to a standing base and
 	// having the next foundation click into place is the whole feel of it, and
 	// open ground is the fallback rather than the other way round.
-	if (SelectedAsset->CanSnap())
+	if (Piece->CanSnap())
 	{
 		TArray<ABuildingPiece*> Nearby;
 		GatherNearbyPieces(TracePoint, Nearby);
@@ -563,7 +657,7 @@ void UPlacementComponent::SolvePlacement()
 				World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
 
 			if (Subsystem == nullptr
-			    || !Subsystem->WouldOverlapPlacedPiece(SelectedAsset, Solution.Transform, Solution.Parent.Get()))
+			    || !Subsystem->WouldOverlapPlacedPiece(Piece, Solution.Transform, Solution.Parent.Get()))
 			{
 				return;
 			}
@@ -575,7 +669,7 @@ void UPlacementComponent::SolvePlacement()
 		}
 	}
 
-	if (SelectedAsset->CanFreePlace())
+	if (Piece->CanFreePlace())
 	{
 		SolveRooted(Start, End, Solution);
 	}
@@ -585,10 +679,17 @@ void UPlacementComponent::UpdateGhost()
 {
 	if (Ghost == nullptr || SelectedAsset == nullptr) { return; }
 
-	// The same offset the placed piece will use, so what the ghost shows is
-	// where the art actually lands rather than where the piece's origin is
-	const FBuildingTier* Tier = SelectedAsset->GetTier(0);
-	const FTransform MeshOffset = Tier != nullptr ? Tier->MeshOffset : FTransform::Identity;
+	// The same offset the placed thing will use, so what the ghost shows is where
+	// the art actually lands rather than where its origin is
+	FTransform MeshOffset = FTransform::Identity;
+	if (const UBuildingPieceAsset* Piece = GetSelectedPiece())
+	{
+		if (const FBuildingTier* Tier = Piece->GetTier(0)) { MeshOffset = Tier->MeshOffset; }
+	}
+	else if (const UDeployableAsset* Deployable = GetSelectedDeployable())
+	{
+		MeshOffset = Deployable->MeshOffset;
+	}
 
 	Ghost->SetVisibility(true);
 	Ghost->SetWorldTransform(MeshOffset * (Solution.bValid ? Solution.Transform : Solution.FallbackTransform));
@@ -628,7 +729,27 @@ bool UPlacementComponent::CommitPlacement()
 	const UBuildingCatalog* Catalog = Subsystem != nullptr ? Subsystem->GetCatalog() : nullptr;
 	if (Catalog == nullptr) { return false; }
 
-	const int32 AssetIndex = Catalog->IndexOf(SelectedAsset);
+	// A deployable is named out of the catalog second array, so its index means
+	// nothing in the pieces numbering and vice versa
+	if (const UDeployableAsset* Deployable = GetSelectedDeployable())
+	{
+		const int32 DeployableIndex = Catalog->IndexOfDeployable(Deployable);
+		if (DeployableIndex == INDEX_NONE)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("UPlacementComponent: %s is not in the building catalog Deployables list, so it cannot be placed."),
+				*Deployable->GetName());
+			return false;
+		}
+
+		Server_PlaceDeployable(static_cast<uint16>(DeployableIndex), Solution.Transform.GetLocation(), RootYawStep);
+		return true;
+	}
+
+	const UBuildingPieceAsset* Piece = GetSelectedPiece();
+	if (Piece == nullptr) { return false; }
+
+	const int32 AssetIndex = Catalog->IndexOf(Piece);
 	if (AssetIndex == INDEX_NONE) { return false; }
 
 	if (Solution.bRooted)
@@ -651,7 +772,7 @@ bool UPlacementComponent::CommitPlacement()
 // Server
 //
 
-bool UPlacementComponent::ServerCanPlace(const UBuildingPieceAsset* _Asset, const FVector& _Location) const
+bool UPlacementComponent::ServerCanPlace(const UPlaceableAsset* _Asset, const FVector& _Location) const
 {
 	if (_Asset == nullptr) { return false; }
 
@@ -708,7 +829,10 @@ bool UPlacementComponent::ServerValidateGround(const UBuildingPieceAsset* _Asset
 	// probe starting inside the landscape — the footprint is re-sampled from the
 	// server's own terrain and the range the client had to be inside is derived
 	// again from scratch.
-	_OutSupport = Subsystem->SampleFootprintSupport(_Asset, _Location, _Yaw, GetOwner());
+	_OutSupport = Subsystem->SampleFootprintSupport(
+		_Asset, _Location, _Yaw, EPlaceableSurface::Landscape, GetOwner());
+
+	Subsystem->FillDepthWindow(_OutSupport, _Asset);
 
 	if (!_OutSupport.bSupported || !_OutSupport.bHasWindow)
 	{
@@ -847,6 +971,103 @@ void UPlacementComponent::Server_PlaceFoundation_Implementation(uint16 _AssetInd
 	if (PieceId == InvalidPieceId) { return; }
 
 	Client_PlacementConfirmed(_Location);
+}
+
+bool UPlacementComponent::ServerValidateDeployableGround(const UDeployableAsset* _Asset, const FVector& _Location,
+                                                        float _Yaw, FFootprintSupport& _OutSupport) const
+{
+	const UWorld* World = GetWorld();
+	if (World == nullptr || _Asset == nullptr) { return false; }
+
+	const UBuildingSubsystem* Subsystem = World->GetSubsystem<UBuildingSubsystem>();
+	if (Subsystem == nullptr) { return false; }
+
+	_OutSupport = Subsystem->SampleFootprintSupport(
+		_Asset, _Location, _Yaw, _Asset->GetAllowedSurfaces(), GetOwner());
+
+	if (!_OutSupport.bSupported)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UPlacementComponent: deployable refused, nothing under its footprint."));
+		return false;
+	}
+
+	if (_OutSupport.SlopeDegrees > _Asset->MaxGroundSlopeDegrees)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: deployable refused, ground slopes %.1f degrees against a cap of %.1f."),
+			_OutSupport.SlopeDegrees, _Asset->MaxGroundSlopeDegrees);
+		return false;
+	}
+
+	// A deployable rests on the ground rather than choosing a height, so there is
+	// one legal Z and the client either sent it or did not
+	if (!FMath::IsNearlyEqual(static_cast<float>(_Location.Z), _OutSupport.GroundMaxZ, FootprintDepthTolerance))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: deployable refused, Z %.0f is not the ground at %.0f."),
+			_Location.Z, _OutSupport.GroundMaxZ);
+		return false;
+	}
+
+	return true;
+}
+
+bool UPlacementComponent::Server_PlaceDeployable_Validate(uint16 _CatalogIndex, FVector_NetQuantize _Location,
+                                                          uint8 _YawStep)
+{
+	return !_Location.ContainsNaN();
+}
+
+void UPlacementComponent::Server_PlaceDeployable_Implementation(uint16 _CatalogIndex, FVector_NetQuantize _Location,
+                                                                uint8 _YawStep)
+{
+	UWorld* World = GetWorld();
+	UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	if (Subsystem == nullptr) { return; }
+
+	if (!ServerCheckRateLimit()) { return; }
+
+	const UDeployableAsset* Asset = Subsystem->GetDeployableAsset(_CatalogIndex);
+	if (Asset == nullptr) { return; }
+
+	const float Yaw = YawFromStep(_YawStep);
+
+	FFootprintSupport Support;
+	if (!ServerValidateDeployableGround(Asset, _Location, Yaw, Support)) { return; }
+
+	const FVector ReachPoint(_Location.X, _Location.Y, Support.GroundMaxZ);
+	if (!ServerCanPlace(Asset, ReachPoint)) { return; }
+
+	// The item in the bag *is* the deployable, so it goes before anything is
+	// spawned. Any extra cost the asset names is paid on top and separately.
+	if (!ServerConsumeDeployableItem(Asset)) { return; }
+	if (!ServerTryPayCost(Asset->Cost)) { return; }
+
+	const FTransform Transform(FRotator(0.0f, Yaw, 0.0f), FVector(_Location.X, _Location.Y, Support.GroundMaxZ));
+
+	const uint32 DeployableId =
+		Subsystem->PlaceDeployable(_CatalogIndex, Transform, InvalidPieceId, GetOwnerPlayerId());
+	if (DeployableId == InvalidPieceId) { return; }
+
+	Client_PlacementConfirmed(Transform.GetLocation());
+}
+
+bool UPlacementComponent::ServerConsumeDeployableItem(const UDeployableAsset* _Asset) const
+{
+	UInventoryComponent* Inventory = GetOwnerInventory();
+	if (Inventory == nullptr) { return false; }
+
+	// Read off the server own hotbar rather than trusting the client to say
+	// which slot it came out of. The held item that names this deployable is the
+	// one that pays for it.
+	APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner());
+	UHotbarComponent* Hotbar = Player != nullptr ? Player->GetHotbarComponent() : nullptr;
+	UDeployableItemData* Held =
+		Hotbar != nullptr ? Cast<UDeployableItemData>(Hotbar->GetActiveItem()) : nullptr;
+
+	if (Held == nullptr || Held->Deployable != _Asset) { return false; }
+
+	return Inventory->ConsumeItem(Held, 1);
 }
 
 bool UPlacementComponent::Server_PlaceAttached_Validate(uint16 _AssetIndex, ABuildingPiece* _Parent,

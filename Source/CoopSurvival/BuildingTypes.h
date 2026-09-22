@@ -140,6 +140,22 @@ struct FBuildingTier
 	TArray<FBuildingCost> Cost;
 };
 
+/**
+ * What a placeable will stand on.
+ *
+ * A foundation starts a base and so wants bare ground and nothing else. A bed is
+ * furniture and is as happy on a floor piece as on the grass. The ground sampler
+ * takes this as a filter rather than each caller re-tracing with its own rule.
+ */
+UENUM(BlueprintType, meta = (Bitflags, UseEnumValuesAsMaskValuesInEditor = "true"))
+enum class EPlaceableSurface : uint8
+{
+	None = 0,
+	Landscape = 1 << 0,
+	BuildingPiece = 1 << 1,
+};
+ENUM_CLASS_FLAGS(EPlaceableSurface);
+
 // How many points the terrain under a free-placed piece is sampled at: the
 // centre, the four corners and the four edge midpoints. The corners find the
 // drop, the edge midpoints find a ridge running under an edge, and the centre
@@ -147,13 +163,14 @@ struct FBuildingTier
 constexpr int32 FootprintSampleCount = 9;
 
 /**
- * The ground under one free-placed piece, and the range of heights the piece may
- * sit at because of it.
+ * The ground under one placeable's footprint, and — for a piece that free-places
+ * — the range of heights it may sit at because of it.
  *
- * Free placement has one vertical degree of freedom, and the whole of what
- * constrains it is here: the piece's bottom face has to stay covered by ground,
- * and its top face has to stay clear of it. Those two bounds are the window, and
- * the player's depth control does nothing but slide the origin inside it.
+ * The sampling half is common to everything placed on a surface. The window half
+ * is a foundation's problem: a 4 m block has to be buried to sit level, while a
+ * bed rests on top of the ground and has no vertical freedom to constrain. So
+ * SampleFootprintSupport reports what the ground *is*, and FillDepthWindow is
+ * asked separately by the one caller that needs it.
  *
  * Solved on the owning client every frame to drive the ghost, and solved again
  * on the server from its own landscape when the placement is committed. As with
@@ -167,9 +184,10 @@ struct FFootprintSupport
 	// face to be covered by, so there is no window to speak of.
 	bool bSupported = false;
 
-	// False when the ground varies by more than the piece is tall. The piece
-	// cannot bridge it, so there is no height that is both deep enough to be
-	// reachable and shallow enough to still be covered.
+	// Filled by FillDepthWindow, and meaningless until it has been. False when
+	// the ground varies by more than the piece is tall: the piece cannot bridge
+	// it, so there is no height that is both deep enough to be reachable and
+	// shallow enough to still be covered.
 	bool bHasWindow = false;
 
 	float GroundMinZ = 0.0f;

@@ -8,6 +8,7 @@
 #include "BuildingCatalog.generated.h"
 
 class UBuildingPieceAsset;
+class UDeployableAsset;
 
 /**
  * Every building piece in the game, in a fixed order.
@@ -31,6 +32,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Catalog")
 	TArray<TObjectPtr<UBuildingPieceAsset>> Pieces;
 
+	// Deployables, numbered separately from the pieces above.
+	//
+	// A second array rather than one array of UPlaceableAsset, because merging
+	// them would renumber every piece already standing in every save. Two index
+	// spaces cost a record knowing which kind it is, which it knows anyway.
+	//
+	// Append-only on the same terms as Pieces.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Catalog")
+	TArray<TObjectPtr<UDeployableAsset>> Deployables;
+
 	UBuildingPieceAsset* Get(int32 _Index) const
 	{
 		return Pieces.IsValidIndex(_Index) ? Pieces[_Index].Get() : nullptr;
@@ -45,4 +56,17 @@ public:
 	}
 
 	int32 Num() const { return Pieces.Num(); }
+
+	UDeployableAsset* GetDeployable(int32 _Index) const
+	{
+		return Deployables.IsValidIndex(_Index) ? Deployables[_Index].Get() : nullptr;
+	}
+
+	int32 IndexOfDeployable(const UDeployableAsset* _Asset) const
+	{
+		return Deployables.IndexOfByPredicate(
+			[_Asset](const TObjectPtr<UDeployableAsset>& _Entry) { return _Entry.Get() == _Asset; });
+	}
+
+	int32 NumDeployables() const { return Deployables.Num(); }
 };
