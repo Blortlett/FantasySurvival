@@ -11,7 +11,7 @@
 #include "BuildingSettings.h"
 #include "BuildingSubsystem.h"
 #include "DeployableAsset.h"
-#include "DeployableItemData.h"
+#include "PlaceableItemData.h"
 #include "HotbarComponent.h"
 #include "InventoryComponent.h"
 #include "PlayerCharacter.h"
@@ -103,11 +103,11 @@ void UPlacementComponent::HandleActiveSlotChanged(int32 _NewSlotIndex, int32 _Ol
 
 	// A deployable item names one thing and has no menu, so it bypasses the plan
 	// entirely and selects its placeable directly
-	if (const UDeployableItemData* DeployableItem = Cast<UDeployableItemData>(Active))
+	if (const UPlaceableItemData* PlaceableItem = Cast<UPlaceableItemData>(Active))
 	{
 		ActivePlan = nullptr;
 		SelectedPieceIndex = 0;
-		SetSelectedAsset(DeployableItem->Deployable);
+		SetSelectedAsset(PlaceableItem->Placeable);
 		return;
 	}
 
@@ -965,7 +965,7 @@ void UPlacementComponent::Server_PlaceFoundation_Implementation(uint16 _AssetInd
 	const FVector ReachPoint(_Location.X, _Location.Y, Support.GroundMaxZ);
 	if (!ServerCanPlace(Asset, ReachPoint)) { return; }
 
-	if (!ServerTryPayCost(Tier->Cost)) { return; }
+	if (!ServerPayForPlacement(Asset, Tier->Cost)) { return; }
 
 	const uint32 PieceId = Subsystem->PlaceRooted(_AssetIndex, _Location, Yaw, GetOwnerPlayerId());
 	if (PieceId == InvalidPieceId) { return; }
@@ -1038,10 +1038,7 @@ void UPlacementComponent::Server_PlaceDeployable_Implementation(uint16 _CatalogI
 	const FVector ReachPoint(_Location.X, _Location.Y, Support.GroundMaxZ);
 	if (!ServerCanPlace(Asset, ReachPoint)) { return; }
 
-	// The item in the bag *is* the deployable, so it goes before anything is
-	// spawned. Any extra cost the asset names is paid on top and separately.
-	if (!ServerConsumeDeployableItem(Asset)) { return; }
-	if (!ServerTryPayCost(Asset->Cost)) { return; }
+	if (!ServerPayForPlacement(Asset, Asset->Cost)) { return; }
 
 	const FTransform Transform(FRotator(0.0f, Yaw, 0.0f), FVector(_Location.X, _Location.Y, Support.GroundMaxZ));
 
@@ -1052,38 +1049,52 @@ void UPlacementComponent::Server_PlaceDeployable_Implementation(uint16 _CatalogI
 	Client_PlacementConfirmed(Transform.GetLocation());
 }
 
-bool UPlacementComponent::ServerConsumeDeployableItem(const UDeployableAsset* _Asset) const
+bool UPlacementComponent::ServerPayForPlacement(const UPlaceableAsset* _Asset, const TArray<FBuildingCost>& _Cost)
 {
-	// The hotbar, not the backpack. Materials come out of the backpack, which is
-	// what ServerTryPayCost does and is right for them — but the deployable
-	// itself is the item in the player's hand, and being in the active hotbar
-	// slot is what put it there.
 	APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner());
 	UHotbarComponent* Hotbar = Player != nullptr ? Player->GetHotbarComponent() : nullptr;
 	if (Hotbar == nullptr) { return false; }
 
-	// Read off the server's own hotbar rather than trusting the client to say
-	// what it was holding
-	const UDeployableItemData* Held = Cast<UDeployableItemData>(Hotbar->GetActiveItem());
-	if (Held == nullptr || Held->Deployable != _Asset)
+	// Decided from what the server sees in the player's hand, never from a field
+	// on the RPC. A flag saying "this came from the plan" is one a client would
+	// simply always set, and placing from a plan is the path that does not spend
+	// an item.
+	UItemDefinition* Held = Hotbar->GetActiveItem();
+
+	if (const UPlaceableItemData* PlaceableItem = Cast<UPlaceableItemData>(Held))
 	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("UPlacementComponent: deployable refused, the held item does not name it."));
-		return false;
+		if (PlaceableItem->Placeable != _Asset)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("UPlacementComponent: placement refused, the held item does not name what was placed."));
+			return false;
+		}
+
+		// The hotbar, not the backpack. Materials come out of the backpack,
+		// which is what ServerTryPayCost does and is right for them — but the
+		// thing being placed *is* the item in the player's hand, and being in
+		// the active hotbar slot is what put it there.
+		//
+		// By slot rather than by item: the slot is already known, and searching
+		// by item would let a second stack of the same thing elsewhere in the
+		// hotbar pay for this one.
+		const int32 Slot = Hotbar->GetActiveSlotIndex();
+		if (!Hotbar->RemoveItem(Slot, 1))
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("UPlacementComponent: placement refused, hotbar slot %d would not give up the item."), Slot);
+			return false;
+		}
+
+		return true;
 	}
 
-	// By slot rather than by item. The slot is already known — it is what makes
-	// this the held item — and searching by item would let a second stack of the
-	// same thing elsewhere in the hotbar pay for this one.
-	const int32 Slot = Hotbar->GetActiveSlotIndex();
-	if (!Hotbar->RemoveItem(Slot, 1))
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("UPlacementComponent: deployable refused, hotbar slot %d would not give up the item."), Slot);
-		return false;
-	}
+	// Placed from the building plan, which spends materials instead
+	if (Cast<UBuildingPlanItemData>(Held) != nullptr) { return ServerTryPayCost(_Cost); }
 
-	return true;
+	UE_LOG(LogTemp, Warning,
+		TEXT("UPlacementComponent: placement refused, nothing in hand that places anything."));
+	return false;
 }
 
 bool UPlacementComponent::Server_PlaceAttached_Validate(uint16 _AssetIndex, ABuildingPiece* _Parent,
@@ -1117,7 +1128,7 @@ void UPlacementComponent::Server_PlaceAttached_Implementation(uint16 _AssetIndex
 	}
 
 	if (!ServerCanPlace(Asset, Transform.GetLocation())) { return; }
-	if (!ServerTryPayCost(Tier->Cost)) { return; }
+	if (!ServerPayForPlacement(Asset, Tier->Cost)) { return; }
 
 	// Occupancy is rechecked inside PlaceAttached against the claim table,
 	// which knows about pieces the client's overlap could not see

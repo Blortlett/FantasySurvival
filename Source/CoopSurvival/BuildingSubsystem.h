@@ -119,6 +119,14 @@ public:
 	// those have to be claimable independently.
 	bool IsSocketClaimed(uint32 _ParentId, int32 _SocketIndex) const;
 
+	// Which piece is hanging off that socket, or InvalidPieceId if it is free.
+	//
+	// The same table IsSocketClaimed reads, answering the other question about
+	// it. A door finds the lock bolted to it this way: the lock is simply the
+	// piece occupying the door's lock socket, and who placed it is already on
+	// that piece's record.
+	uint32 GetSocketOccupant(uint32 _ParentId, int32 _SocketIndex) const;
+
 	// How many pieces a player currently has standing, for the budget check
 	int32 CountPiecesOwnedBy(int32 _PlayerId) const;
 

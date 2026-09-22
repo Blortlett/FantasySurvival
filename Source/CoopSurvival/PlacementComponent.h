@@ -284,10 +284,15 @@ protected:
 	// server's own state rather than from anything the client asserted.
 	bool ServerCanPlace(const UPlaceableAsset* _Asset, const FVector& _Location) const;
 
-	// Spends the held item that names this deployable. Placing consumes it — one
-	// bed in the bag, one bed on the ground — and there is no refund, because
-	// destroying it is the only way to be rid of a deployable.
-	bool ServerConsumeDeployableItem(const UDeployableAsset* _Asset) const;
+	// Charges for one placement, whichever way it was made.
+	//
+	// The building plan spends materials; an item that names one placeable
+	// spends itself — one bed in the bag, one bed on the ground, and no refund,
+	// because destroying it is the only way to be rid of one. Which of the two
+	// applies is read off the player's hand on the server rather than claimed by
+	// the client, since a flag saying "from the plan" is one a client would
+	// always set.
+	bool ServerPayForPlacement(const UPlaceableAsset* _Asset, const TArray<FBuildingCost>& _Cost);
 
 	// Whether the ground under a deployable will hold it, and whether the height
 	// the client asked for is the one that ground implies

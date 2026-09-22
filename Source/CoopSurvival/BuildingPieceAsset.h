@@ -67,6 +67,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
 	TArray<FBuildingTier> Tiers;
 
+	// The actor hydration spawns for this piece, or null for the one named in
+	// project settings.
+	//
+	// Almost every piece is a mesh with health and wants the default. A door is
+	// not: it has to answer an interact, replicate whether it is open, and swing.
+	// Soft for the same reason the deployable's is — the catalog names every
+	// piece in the game and resolving it must not pull a Blueprint for each.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
+	TSoftClassPtr<class ABuildingPiece> ActorClassOverride;
+
 	// Origin to top face. The whole depth a free-placed piece has to give: it may
 	// sink until the ground is MinExposedHeight from its top, and no further.
 	//

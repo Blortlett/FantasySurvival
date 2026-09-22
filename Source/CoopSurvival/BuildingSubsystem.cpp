@@ -502,6 +502,12 @@ void UBuildingSubsystem::UnindexConnections(const FBuildingPieceRecord& _Record)
 	}
 }
 
+uint32 UBuildingSubsystem::GetSocketOccupant(uint32 _ParentId, int32 _SocketIndex) const
+{
+	const uint32* Occupant = SocketClaims.Find(MakeSocketKey(_ParentId, _SocketIndex));
+	return Occupant != nullptr ? *Occupant : InvalidPieceId;
+}
+
 bool UBuildingSubsystem::IsSocketClaimed(uint32 _ParentId, int32 _SocketIndex) const
 {
 	return SocketClaims.Contains(MakeSocketKey(_ParentId, _SocketIndex));
@@ -1132,11 +1138,23 @@ void UBuildingSubsystem::HydratePiece(FBuildingPieceRecord& _Record)
 	UWorld* World = GetWorld();
 	if (World == nullptr || PieceActorClass == nullptr) { return; }
 
+	// A piece that names its own actor gets it; everything else gets the one
+	// from project settings. Loaded synchronously because hydration is what puts
+	// a base in front of a player who has just walked up to it.
+	UClass* SpawnClass = PieceActorClass;
+	if (const UBuildingPieceAsset* Asset = GetAsset(_Record.AssetIndex))
+	{
+		if (!Asset->ActorClassOverride.IsNull())
+		{
+			if (UClass* Override = Asset->ActorClassOverride.LoadSynchronous()) { SpawnClass = Override; }
+		}
+	}
+
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
 	ABuildingPiece* Actor = World->SpawnActor<ABuildingPiece>(
-		PieceActorClass, _Record.WorldTransform, Params);
+		SpawnClass, _Record.WorldTransform, Params);
 	if (Actor == nullptr) { return; }
 
 	Actor->InitialiseFromRecord(_Record.PieceId, _Record.AssetIndex, _Record.Tier, _Record.MountIndex,
