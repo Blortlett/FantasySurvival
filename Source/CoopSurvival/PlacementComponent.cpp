@@ -53,6 +53,25 @@ void UPlacementComponent::BeginPlay()
 	GhostValidMaterial = Cast<UMaterialInterface>(Settings.GhostValidMaterial.TryLoad());
 	GhostInvalidMaterial = Cast<UMaterialInterface>(Settings.GhostInvalidMaterial.TryLoad());
 
+	// Said out loud, because the failure is otherwise invisible in the worst
+	// way: the ghost comes up wearing the finished building's own material and
+	// reads as a piece that is already there.
+	if (GhostValidMaterial == nullptr)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: GhostValidMaterial did not load from '%s'. ")
+			TEXT("Set it under Project Settings > Game > Building."),
+			*Settings.GhostValidMaterial.ToString());
+	}
+
+	if (GhostInvalidMaterial == nullptr)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: GhostInvalidMaterial did not load from '%s'. ")
+			TEXT("Set it under Project Settings > Game > Building."),
+			*Settings.GhostInvalidMaterial.ToString());
+	}
+
 	if (APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner()))
 	{
 		if (UHotbarComponent* Hotbar = Player->GetHotbarComponent())
@@ -273,6 +292,10 @@ void UPlacementComponent::SetSelectedAsset(UBuildingPieceAsset* _Asset)
 	if (const FBuildingTier* Tier = SelectedAsset->GetTier(0))
 	{
 		Ghost->SetStaticMesh(Tier->Mesh);
+
+		// The new mesh arrives with its own slots and its own materials, so
+		// nothing is on the ghost until the next solve puts it there
+		AppliedGhostMaterial = nullptr;
 	}
 
 	SetComponentTickEnabled(true);
@@ -569,7 +592,27 @@ void UPlacementComponent::UpdateGhost()
 
 	Ghost->SetVisibility(true);
 	Ghost->SetWorldTransform(MeshOffset * (Solution.bValid ? Solution.Transform : Solution.FallbackTransform));
-	Ghost->SetOverlayMaterial(Solution.bValid ? GhostValidMaterial : GhostInvalidMaterial);
+
+	UMaterialInterface* Wanted = Solution.bValid ? GhostValidMaterial : GhostInvalidMaterial;
+	if (Wanted != AppliedGhostMaterial)
+	{
+		ApplyGhostMaterial(Wanted);
+		AppliedGhostMaterial = Wanted;
+	}
+}
+
+void UPlacementComponent::ApplyGhostMaterial(UMaterialInterface* _Material)
+{
+	if (Ghost == nullptr || _Material == nullptr) { return; }
+
+	// Every slot, because a piece whose mesh is split into wood and metal would
+	// otherwise show the ghost on one of them and the finished article on the
+	// rest
+	const int32 SlotCount = Ghost->GetNumMaterials();
+	for (int32 Slot = 0; Slot < SlotCount; ++Slot)
+	{
+		Ghost->SetMaterial(Slot, _Material);
+	}
 }
 
 //

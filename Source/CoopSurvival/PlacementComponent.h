@@ -180,6 +180,11 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> GhostInvalidMaterial;
 
+	// What is currently on the ghost's slots, so the material is pushed on the
+	// frame the verdict changes rather than on every frame
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> AppliedGhostMaterial;
+
 	// Yaw the player has dialled in for free-placed foundations, quantised to
 	// the 256 steps the RPC carries so the ghost shows exactly what the server
 	// will be told
@@ -220,6 +225,17 @@ protected:
 	                          const TArray<ABuildingPiece*>& _Nearby) const;
 
 	void UpdateGhost();
+
+	// Puts one material on every slot the ghost's mesh has.
+	//
+	// An override rather than SetOverlayMaterial. An overlay draws the mesh a
+	// second time on top of its real material, which needs the renderer to emit
+	// that extra pass for this mesh type — a Nanite static mesh does not — and
+	// which is not the look the ghost wants anyway: a translucent unlit
+	// blueprint reads as a hologram when it replaces the wood, and as a coloured
+	// film over the wood when it is laid on top of it.
+	void ApplyGhostMaterial(UMaterialInterface* _Material);
+
 	void DestroyGhost();
 
 	//
