@@ -667,21 +667,57 @@ bool UPlacementComponent::ServerValidateGround(const UBuildingPieceAsset* _Asset
 	// again from scratch.
 	_OutSupport = Subsystem->SampleFootprintSupport(_Asset, _Location, _Yaw, GetOwner());
 
-	if (!_OutSupport.bSupported || !_OutSupport.bHasWindow) { return false; }
-	if (_OutSupport.SlopeDegrees > _Asset->MaxGroundSlopeDegrees) { return false; }
+	if (!_OutSupport.bSupported || !_OutSupport.bHasWindow)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: foundation refused, ground under the footprint is %s."),
+			_OutSupport.bSupported ? TEXT("too broken for the piece to bridge") : TEXT("missing"));
+		return false;
+	}
+
+	if (_OutSupport.SlopeDegrees > _Asset->MaxGroundSlopeDegrees)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: foundation refused, ground slopes %.1f degrees against a cap of %.1f."),
+			_OutSupport.SlopeDegrees, _Asset->MaxGroundSlopeDegrees);
+		return false;
+	}
 
 	// Burying a foundation until nothing can shoot it is the raid-proofing trick
 	// this bound exists for. The tolerance covers FVector_NetQuantize rounding
 	// and any difference in landscape collision between the two machines, and is
 	// small enough to be worth nothing to a cheat.
-	if (_Location.Z < _OutSupport.DeepestOriginZ - FootprintDepthTolerance) { return false; }
-	if (_Location.Z > _OutSupport.CoveringOriginZ + FootprintDepthTolerance) { return false; }
+	if (_Location.Z < _OutSupport.DeepestOriginZ - FootprintDepthTolerance
+	    || _Location.Z > _OutSupport.CoveringOriginZ + FootprintDepthTolerance)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: foundation refused, origin Z %.0f is outside the depth the ground allows ")
+			TEXT("(%.0f to %.0f)."),
+			_Location.Z, _OutSupport.DeepestOriginZ, _OutSupport.CoveringOriginZ);
+		return false;
+	}
 
 	// Clipping a foundation into a rock to make a base nothing can be raided
 	// through is the standard exploit here, so the space the piece will occupy
-	// has to actually be empty
-	const FTransform Transform(FRotator(0.0f, _Yaw, 0.0f), _Location);
-	const FVector BoxCentre = Transform.TransformPosition(FVector(0.0f, 0.0f, _Asset->ClearanceExtent.Z));
+	// has to actually be empty — but only the space it occupies *above ground*.
+	//
+	// The buried part is not free space and was never meant to be. Sinking the
+	// piece is the whole point of free placement, and the volume it sinks into
+	// is by construction full: the terrain itself, the sunk half of every rock
+	// resting on it, the base of a foliage instance. Sweeping that volume
+	// refuses every deep placement and guards nothing, because the exploit this
+	// box exists for is clipping *sideways* into a rock face — and a rock face
+	// stands above the ground, where the box still reaches it.
+	const double ExposedBottom = FMath::Max(_Location.Z, static_cast<double>(_OutSupport.GroundMaxZ));
+	const double ExposedTop = _Location.Z + 2.0 * _Asset->ClearanceExtent.Z;
+
+	// A piece with nothing above ground has no space to claim. MinExposedHeight
+	// already forbids it; this only keeps the box from inverting if it ever did.
+	if (ExposedTop <= ExposedBottom) { return true; }
+
+	const FVector BoxCentre(_Location.X, _Location.Y, (ExposedBottom + ExposedTop) * 0.5);
+	const FVector BoxExtent(_Asset->ClearanceExtent.X, _Asset->ClearanceExtent.Y,
+	                        (ExposedTop - ExposedBottom) * 0.5);
 
 	TArray<FOverlapResult> Overlaps;
 	FCollisionObjectQueryParams ObjectParams;
@@ -689,13 +725,18 @@ bool UPlacementComponent::ServerValidateGround(const UBuildingPieceAsset* _Asset
 	ObjectParams.AddObjectTypesToQuery(ECC_Building);
 
 	World->OverlapMultiByObjectType(
-		Overlaps, BoxCentre, Transform.GetRotation(), ObjectParams,
-		FCollisionShape::MakeBox(_Asset->ClearanceExtent));
+		Overlaps, BoxCentre, FQuat(FRotator(0.0f, _Yaw, 0.0f)), ObjectParams,
+		FCollisionShape::MakeBox(BoxExtent));
 
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		const AActor* Other = Overlap.GetActor();
 		if (Other == nullptr || Other->IsA<ALandscape>()) { continue; }
+
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: foundation refused, %s is standing in the space above ground. ")
+			TEXT("Origin Z %.0f, ground %.0f."),
+			*Other->GetName(), _Location.Z, _OutSupport.GroundMaxZ);
 
 		return false;
 	}
