@@ -1054,20 +1054,36 @@ void UPlacementComponent::Server_PlaceDeployable_Implementation(uint16 _CatalogI
 
 bool UPlacementComponent::ServerConsumeDeployableItem(const UDeployableAsset* _Asset) const
 {
-	UInventoryComponent* Inventory = GetOwnerInventory();
-	if (Inventory == nullptr) { return false; }
-
-	// Read off the server own hotbar rather than trusting the client to say
-	// which slot it came out of. The held item that names this deployable is the
-	// one that pays for it.
+	// The hotbar, not the backpack. Materials come out of the backpack, which is
+	// what ServerTryPayCost does and is right for them — but the deployable
+	// itself is the item in the player's hand, and being in the active hotbar
+	// slot is what put it there.
 	APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwner());
 	UHotbarComponent* Hotbar = Player != nullptr ? Player->GetHotbarComponent() : nullptr;
-	UDeployableItemData* Held =
-		Hotbar != nullptr ? Cast<UDeployableItemData>(Hotbar->GetActiveItem()) : nullptr;
+	if (Hotbar == nullptr) { return false; }
 
-	if (Held == nullptr || Held->Deployable != _Asset) { return false; }
+	// Read off the server's own hotbar rather than trusting the client to say
+	// what it was holding
+	const UDeployableItemData* Held = Cast<UDeployableItemData>(Hotbar->GetActiveItem());
+	if (Held == nullptr || Held->Deployable != _Asset)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: deployable refused, the held item does not name it."));
+		return false;
+	}
 
-	return Inventory->ConsumeItem(Held, 1);
+	// By slot rather than by item. The slot is already known — it is what makes
+	// this the held item — and searching by item would let a second stack of the
+	// same thing elsewhere in the hotbar pay for this one.
+	const int32 Slot = Hotbar->GetActiveSlotIndex();
+	if (!Hotbar->RemoveItem(Slot, 1))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("UPlacementComponent: deployable refused, hotbar slot %d would not give up the item."), Slot);
+		return false;
+	}
+
+	return true;
 }
 
 bool UPlacementComponent::Server_PlaceAttached_Validate(uint16 _AssetIndex, ABuildingPiece* _Parent,
