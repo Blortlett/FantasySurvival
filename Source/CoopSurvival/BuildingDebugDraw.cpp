@@ -374,18 +374,18 @@ namespace
 
 		if (Support.bHasWindow)
 		{
-			const FVector WindowFloor(Centre.X, Centre.Y, Support.MinOriginZ);
-			const FVector WindowCeiling(Centre.X, Centre.Y, Support.MaxOriginZ);
+			const FVector WindowFloor(Centre.X, Centre.Y, Support.DeepestOriginZ);
+			const FVector WindowCeiling(Centre.X, Centre.Y, Support.CoveringOriginZ);
 
 			DrawDebugLine(_World, WindowFloor, WindowCeiling, FootprintWindowColour, false, Lifetime, 0,
 			              LineThickness * 2.0f);
 		}
 
 		DrawLabel(_World, Centre,
-		          FString::Printf(TEXT("footprint  ground %.0f..%.0f  slope %.1f/%.1f  window %.0f..%.0f%s"),
+		          FString::Printf(TEXT("footprint  ground %.0f..%.0f  slope %.1f/%.1f  floor %.0f  covered to %.0f%s"),
 		                          Support.GroundMinZ, Support.GroundMaxZ,
 		                          Support.SlopeDegrees, _Asset->MaxGroundSlopeDegrees,
-		                          Support.MinOriginZ, Support.MaxOriginZ,
+		                          Support.DeepestOriginZ, Support.CoveringOriginZ,
 		                          Support.bHasWindow ? TEXT("") : TEXT("  (none)")),
 		          FootprintWindowColour, -3);
 	}

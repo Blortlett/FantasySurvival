@@ -54,16 +54,33 @@ public:
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "0.0"))
 	float ServerDistanceSlack = 150.0f;
 
+	// How far below the lowest ground under its footprint a free-placed piece may
+	// be pushed. The depth the ghost bottoms out at, and the one number that
+	// decides how much burying leeway a foundation gets.
+	//
+	// Expressed as a depth rather than as leftover exposure so that it means the
+	// same thing on a piece of any height — a taller foundation gets more room
+	// above the ground, not more room under it.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "0.0"))
+	float MaxFreePlaceDepth = 100.0f;
+
 	// How much of a free-placed piece must stand above the highest ground under
-	// its footprint. The floor of the depth window, and the reason a foundation
-	// cannot be buried until nothing can shoot it.
+	// its footprint.
+	//
+	// A backstop under MaxFreePlaceDepth rather than the depth control itself: it
+	// is what stops a piece shorter than that limit disappearing entirely, and
+	// what stops a foundation being buried until nothing can shoot it. On a piece
+	// tall enough to afford the full depth it never binds.
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "1.0"))
 	float MinExposedHeight = 25.0f;
 
-	// How far above the lowest ground under its footprint a free-placed piece
-	// may be lifted. Zero keeps the bottom face covered everywhere, which is the
-	// rule a foundation is meant to obey; raising it buys a piece standing proud
-	// of the terrain at the cost of a gap under the low corner.
+	// How far above the lowest ground under its footprint a free-placed piece may
+	// still be *placed*. Zero keeps the bottom face covered everywhere, which is
+	// the rule a foundation is meant to obey; raising it buys a piece standing
+	// proud of the terrain at the cost of a gap under the low corner.
+	//
+	// It does not limit how far the ghost may be lifted, only how far it may be
+	// lifted and still go down.
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "0.0"))
 	float MaxFreePlaceLift = 0.0f;
 

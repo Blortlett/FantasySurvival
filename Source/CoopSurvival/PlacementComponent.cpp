@@ -461,21 +461,37 @@ bool UPlacementComponent::SolveRooted(const FVector& _TraceStart, const FVector&
 
 	_Out.Support = Support;
 
+	// The two bounds are not the same kind of thing, and clamping to both was
+	// the bug this replaces.
+	//
+	// The floor is a stop. Pitching further down past it moves nothing, and the
+	// piece reads as having bottomed out in the ground.
+	//
+	// The ceiling is not. Pitching up carries the ghost off the ground and into
+	// the air exactly as aimed, where it goes red and refuses to be built —
+	// showing the player a piece they cannot place says far more than pinning it
+	// to the surface with no explanation.
+	const float OriginZ = Support.bSupported
+		                      ? FMath::Max(static_cast<float>(Proposed.Z), Support.DeepestOriginZ)
+		                      : static_cast<float>(Proposed.Z);
+
+	// Written before the legality tests, so the ghost tracks the aim whatever
+	// they decide. Anything that returns false below is drawn from here.
+	_Out.FallbackTransform =
+		FTransform(FRotator(0.0f, Yaw, 0.0f), FVector(Proposed.X, Proposed.Y, OriginZ));
+
 	// Nothing under a corner, ground too broken for the piece to bridge, or a
 	// hillside no base belongs on
 	if (!Support.bSupported || !Support.bHasWindow) { return false; }
 	if (Support.SlopeDegrees > SelectedAsset->MaxGroundSlopeDegrees) { return false; }
 
-	// The ray proposes and the window disposes. Aimed into the sky the endpoint
-	// is above the ground and comes back down to rest on it; aimed straight down
-	// it is deeper than the piece can go and stops with MinExposedHeight still
-	// showing, which is what keeps the ghost from sinking clean through.
-	const float OriginZ = FMath::Clamp(
-		static_cast<float>(Proposed.Z), Support.MinOriginZ, Support.MaxOriginZ);
+	// Lifted clear of the ground, so there is no longer enough piece to cover its
+	// own bottom face
+	if (OriginZ > Support.CoveringOriginZ) { return false; }
 
 	_Out.bValid = true;
 	_Out.bRooted = true;
-	_Out.Transform = FTransform(FRotator(0.0f, Yaw, 0.0f), FVector(Proposed.X, Proposed.Y, OriginZ));
+	_Out.Transform = _Out.FallbackTransform;
 	return true;
 }
 
@@ -658,8 +674,8 @@ bool UPlacementComponent::ServerValidateGround(const UBuildingPieceAsset* _Asset
 	// this bound exists for. The tolerance covers FVector_NetQuantize rounding
 	// and any difference in landscape collision between the two machines, and is
 	// small enough to be worth nothing to a cheat.
-	if (_Location.Z < _OutSupport.MinOriginZ - FootprintDepthTolerance) { return false; }
-	if (_Location.Z > _OutSupport.MaxOriginZ + FootprintDepthTolerance) { return false; }
+	if (_Location.Z < _OutSupport.DeepestOriginZ - FootprintDepthTolerance) { return false; }
+	if (_Location.Z > _OutSupport.CoveringOriginZ + FootprintDepthTolerance) { return false; }
 
 	// Clipping a foundation into a rock to make a base nothing can be raided
 	// through is the standard exploit here, so the space the piece will occupy

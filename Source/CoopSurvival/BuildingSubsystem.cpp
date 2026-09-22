@@ -301,11 +301,18 @@ FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UBuildingPiec
 
 	const UBuildingSettings& Settings = UBuildingSettings::Get();
 
-	// The bottom face stays covered by ground, and the top face stays clear of
-	// it. Everything the player's depth control is allowed to do lies between.
-	Support.MaxOriginZ = Support.GroundMinZ + Settings.MaxFreePlaceLift;
-	Support.MinOriginZ = Support.GroundMaxZ + Settings.MinExposedHeight - _Asset->PieceHeight;
-	Support.bHasWindow = Support.MinOriginZ <= Support.MaxOriginZ;
+	// Where the bottom face stops being covered by ground. The placement is
+	// illegal above this; the ghost is not stopped by it.
+	Support.CoveringOriginZ = Support.GroundMinZ + Settings.MaxFreePlaceLift;
+
+	// Where the piece bottoms out. The authored depth is what the player feels,
+	// and the exposure backstop is what keeps a piece too short to afford that
+	// depth from vanishing into the hill — so the shallower of the two wins.
+	Support.DeepestOriginZ = FMath::Max(
+		Support.GroundMinZ - Settings.MaxFreePlaceDepth,
+		Support.GroundMaxZ + Settings.MinExposedHeight - _Asset->PieceHeight);
+
+	Support.bHasWindow = Support.DeepestOriginZ <= Support.CoveringOriginZ;
 
 	return Support;
 }

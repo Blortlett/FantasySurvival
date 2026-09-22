@@ -168,7 +168,8 @@ struct FFootprintSupport
 	bool bSupported = false;
 
 	// False when the ground varies by more than the piece is tall. The piece
-	// cannot bridge it, so no height satisfies both bounds at once.
+	// cannot bridge it, so there is no height that is both deep enough to be
+	// reachable and shallow enough to still be covered.
 	bool bHasWindow = false;
 
 	float GroundMinZ = 0.0f;
@@ -179,10 +180,17 @@ struct FFootprintSupport
 	// crosshair
 	float SlopeDegrees = 0.0f;
 
-	// Deepest and highest the origin may go. Empty when bHasWindow is false, in
-	// which case MinOriginZ is above MaxOriginZ.
-	float MinOriginZ = 0.0f;
-	float MaxOriginZ = 0.0f;
+	// Deepest the origin may go. A hard stop: the ghost refuses to descend past
+	// it, which is what the player feels as the piece bottoming out.
+	float DeepestOriginZ = 0.0f;
+
+	// Highest origin at which the bottom face is still covered by ground.
+	//
+	// Not a stop. The ghost follows the aim straight past it into the air and
+	// simply stops being placeable, because a piece the player can see and
+	// cannot build tells them more than one stuck to the ground that will not
+	// say why.
+	float CoveringOriginZ = 0.0f;
 
 	// Where each sample landed, kept for the debug draw. Inline because this is
 	// built once a frame while the ghost is up and has no business allocating.
