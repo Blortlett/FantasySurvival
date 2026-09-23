@@ -473,6 +473,12 @@ protected:
 	// FPWeaponSocketName the arms skeleton doesn't actually have.
 	void ValidateFPRig(float _AuthoredCameraFOV) const;
 
+	// Whether either list below is handed out at all. Off, so a pawn that ships
+	// with a demo loadout still authored on it spawns empty until someone asks
+	// for it.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug")
+	bool bGiveDebugItems = false;
+
 	// Handed to the player on spawn, into the hotbar only. AddItem fills empty
 	// slots in order, so the list order is the hotbar order — put the axe first
 	// and it lands on key 1.
@@ -485,8 +491,8 @@ protected:
 	TArray<FDebugItemGrant> InventoryTestItemGrants;
 
 	// Fills the hotbar from HotbarTestItemGrants and the backpack from
-	// InventoryTestItemGrants. Server only, since the slots replicate down from
-	// there.
+	// InventoryTestItemGrants, and does nothing at all unless bGiveDebugItems is
+	// set. Server only, since the slots replicate down from there.
 	void GiveDebugItems();
 
 	//

@@ -346,6 +346,11 @@ static void ApplyDebugGrants(UInventoryComponent* _Target, const TArray<FDebugIt
 
 void APlayerCharacter::GiveDebugItems()
 {
+	// The gate is here rather than at the call, so both containers are covered
+	// by the one check and a second caller cannot hand out a loadout the pawn
+	// was set not to give
+	if (!bGiveDebugItems) { return; }
+
 	ApplyDebugGrants(HotbarComponent, HotbarTestItemGrants);
 	ApplyDebugGrants(InventoryComponent, InventoryTestItemGrants);
 }
