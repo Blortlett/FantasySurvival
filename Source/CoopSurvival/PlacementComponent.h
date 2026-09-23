@@ -54,6 +54,13 @@ struct FPlacementSolution
 	// what the refusal was about without tracing the footprint a second time.
 	// Untouched on the snapped path, where the ground is not consulted.
 	FFootprintSupport Support;
+
+	// Whether the aim ray met anything at all. The two ways a deployable ends up
+	// with no ground look identical from the outside — an empty Support — and
+	// they want opposite things done about them: aiming at the sky is the player
+	// pointing at nothing, while a footprint column finding nothing is a
+	// footprint too big for where they are pointing.
+	bool bAimHitSurface = false;
 };
 
 /**

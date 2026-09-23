@@ -163,6 +163,31 @@ ENUM_CLASS_FLAGS(EPlaceableSurface);
 constexpr int32 FootprintSampleCount = 9;
 
 /**
+ * How high above the reference point a footprint column may accept ground.
+ *
+ * The sampler probes each column from well above the reference point downward
+ * and takes the first surface the placeable may stand on. That is right for a
+ * piece being dialled to a depth and wrong for one being aimed at a surface: a
+ * player standing inside their base and pointing at the foundation has a floor
+ * above their head, and the floor is the first thing every column meets on the
+ * way down.
+ */
+enum class EFootprintProbe : uint8
+{
+	// Anything the column finds. What a free-placed foundation needs, since its
+	// origin arrives already sunk by however far the player dialled it and the
+	// ground it stands on is above that origin by an unbounded amount.
+	FullSpan,
+
+	// Only ground the placeable could legally stand on, which is the slope cap
+	// re-expressed as a height: a sample at run d may be no more than
+	// d * tan(MaxGroundSlopeDegrees) above the reference point, or the pair of
+	// it and the centre sample fails the slope test anyway. So the ceiling
+	// discards only ground that was going to be refused, and needs no tuning.
+	AimedSurface
+};
+
+/**
  * The ground under one placeable's footprint, and — for a piece that free-places
  * — the range of heights it may sit at because of it.
  *

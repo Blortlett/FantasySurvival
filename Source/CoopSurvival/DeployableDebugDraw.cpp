@@ -14,7 +14,19 @@
 
 #if ENABLE_DRAW_DEBUG
 
-namespace
+// Everything, helpers included, inside the named namespace rather than in an
+// anonymous one beside it.
+//
+// A unity build stitches this file into one translation unit with
+// BuildingDebugDraw.cpp, which reaches for the same words — DrawLabel,
+// DrawGhost, ClearanceColour, CVarDebugDraw — in an anonymous namespace of its
+// own, and two anonymous namespaces in one translation unit are the same
+// namespace. Pulling those names into a namespace of their own is not enough on
+// its own either: a using-directive for it would bring them into the global
+// scope the other file's names already occupy, and every shared name would be
+// ambiguous instead of redefined. Declaring them here means lookup from inside
+// this namespace finds them and stops before it ever reaches the other file's.
+namespace DeployableDebug
 {
 	TAutoConsoleVariable<int32> CVarDebugDraw(
 		TEXT("deployable.DebugDraw"),
@@ -277,10 +289,16 @@ namespace
 		const FFootprintSupport& Support = _Solution.Support;
 		if (Support.Samples.Num() == 0)
 		{
-			// The aim ray met nothing, so no ground was ever sampled. Said
-			// plainly, because an absent footprint otherwise reads as one that
-			// failed.
-			DrawLabel(_World, Origin, TEXT("no surface under the crosshair"), RefusedColour, 4);
+			// Two different problems with one appearance. Aiming at the sky
+			// samples no ground because there was nothing to sample; a column
+			// finding nothing means the footprint reaches somewhere the
+			// deployable cannot stand, and the fix for that is the extent rather
+			// than where the player is looking.
+			DrawLabel(_World, Origin,
+			          _Solution.bAimHitSurface
+				          ? TEXT("a footprint column found no ground it can stand on")
+				          : TEXT("aim ray hit nothing"),
+			          RefusedColour, 4);
 			return;
 		}
 
@@ -303,10 +321,6 @@ namespace
 		                          bTooSteep ? TEXT("  [too steep]") : TEXT("")),
 		          bTooSteep ? RefusedColour : SupportedColour, 4);
 	}
-}
-
-namespace DeployableDebug
-{
 	bool IsEnabled()
 	{
 		return CVarDebugDraw.GetValueOnGameThread() != 0;

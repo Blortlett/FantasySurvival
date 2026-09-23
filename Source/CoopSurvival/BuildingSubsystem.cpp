@@ -31,6 +31,17 @@ namespace
 	// plus whatever the terrain does across a footprint.
 	constexpr float FootprintProbeSpan = 2000.0f;
 
+	// Slack on the aimed-placement ceiling, so ground sitting exactly at the
+	// slope cap is not lost to a rounding error
+	constexpr float FootprintCeilingSlack = 2.0f;
+
+	// The ceiling is derived from the placeable's slope cap, and tan() of an
+	// angle any nearer 90 than this is a ceiling so high as to be none at all.
+	// Clamped rather than special-cased, since the ceiling is only ever an upper
+	// bound: an asset authored to stand on near-vertical ground has declared
+	// that almost anything is ground for it.
+	constexpr float MaxCeilingSlopeDegrees = 85.0f;
+
 	// Stability never wraps. A joint costing more than reaches it leaves nothing,
 	// rather than a very large number — which is also what makes BlockedSupport
 	// work without a special case, being larger than any stability there is.
@@ -308,7 +319,8 @@ bool UBuildingSubsystem::WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Ass
 
 FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UPlaceableAsset* _Asset, const FVector& _Centre,
                                                             float _Yaw, EPlaceableSurface _Surfaces,
-                                                            const AActor* _IgnoreActor) const
+                                                            const AActor* _IgnoreActor,
+                                                            EFootprintProbe _Probe) const
 {
 	FFootprintSupport Support;
 
@@ -328,11 +340,16 @@ FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UPlaceableAss
 
 	const FQuat Rotation(FRotator(0.0f, _Yaw, 0.0f));
 
-	// Generous on both sides, because on the server the reference Z arrives
-	// already buried by however far the player sank the thing, and a probe
-	// starting inside the landscape finds nothing
+	// Generous downward, because on the server the reference Z arrives already
+	// buried by however far the player sank the thing. Upward it is the start a
+	// full-span probe uses; an aimed one starts at its own ceiling instead.
 	const double ProbeAbove = FootprintProbeSpan;
 	const double ProbeBelow = FootprintProbeSpan;
+
+	// How steeply the ground may rise across the footprint, which is what turns
+	// a run into a ceiling below
+	const double CeilingTangent = FMath::Tan(FMath::DegreesToRadians(
+		FMath::Min(_Asset->MaxGroundSlopeDegrees, MaxCeilingSlopeDegrees)));
 
 	FCollisionQueryParams Params;
 	if (_IgnoreActor != nullptr) { Params.AddIgnoredActor(_IgnoreActor); }
@@ -342,22 +359,46 @@ FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UPlaceableAss
 		const FVector Offset = Rotation.RotateVector(FVector(LocalOffset.X, LocalOffset.Y, 0.0));
 		const FVector Column(_Centre.X + Offset.X, _Centre.Y + Offset.Y, _Centre.Z);
 
+		// Where the column starts, rather than a filter on what it finds.
+		//
+		// A channel trace stops dead at the first blocking hit — "no tests will
+		// be done after that" — and a building piece blocks every channel, so a
+		// column dropped from overhead inside a base comes back holding the roof
+		// and nothing else. Filtering the roof out of that would leave the column
+		// with no candidates at all rather than with the foundation under it.
+		//
+		// Starting at the ceiling instead cannot lose legal ground, because the
+		// ceiling *is* the highest ground this column could stand on.
+		const double CeilingZ = _Probe == EFootprintProbe::AimedSurface
+			                        ? _Centre.Z + LocalOffset.Size() * CeilingTangent + FootprintCeilingSlack
+			                        : _Centre.Z + ProbeAbove;
+
 		TArray<FHitResult> Hits;
 		World->LineTraceMultiByChannel(
 			Hits,
-			Column + FVector(0.0, 0.0, ProbeAbove),
+			FVector(Column.X, Column.Y, CeilingZ),
 			Column - FVector(0.0, 0.0, ProbeBelow),
 			ECC_Visibility, Params);
 
 		// Multi rather than single, and the first hit this placeable will *stand
-		// on* rather than the first hit of any kind. A rock under one corner is
-		// not ground for anything, and a floor piece is ground for a bed but not
-		// for the foundation that would start a base.
+		// on* rather than the first hit of any kind: a floor piece is ground for a
+		// bed but not for the foundation that would start a base.
+		//
+		// It reaches past a hit the placeable cannot stand on only while that hit
+		// does not block ECC_Visibility, since the trace itself stops at the first
+		// blocking one. So a blocking rock under one corner refuses the placement
+		// rather than being read past to the terrain beneath it.
 		const FHitResult* Ground = nullptr;
 		for (const FHitResult& Hit : Hits)
 		{
 			const AActor* HitActor = Hit.GetActor();
 			if (HitActor == nullptr) { continue; }
+
+			// A column whose XY falls inside a wall starts its trace inside that
+			// wall, and a trace beginning in geometry reports either nothing or a
+			// hit at its own origin. Dropped, so the column falls through to
+			// whatever the wall is standing on.
+			if (Hit.bStartPenetrating) { continue; }
 
 			const bool bLandscape = HitActor->IsA<ALandscape>();
 			const bool bPiece = HitActor->IsA<ABuildingPiece>();
@@ -366,7 +407,10 @@ FFootprintSupport UBuildingSubsystem::SampleFootprintSupport(const UPlaceableAss
 				(bLandscape && EnumHasAnyFlags(_Surfaces, EPlaceableSurface::Landscape))
 				|| (bPiece && EnumHasAnyFlags(_Surfaces, EPlaceableSurface::BuildingPiece));
 
-			if (bAccepted)
+			// The height compare is a guard rather than the mechanism — the
+			// start does that work — and catches a hit reported at the trace's
+			// own origin
+			if (bAccepted && Hit.ImpactPoint.Z <= CeilingZ)
 			{
 				Ground = &Hit;
 				break;

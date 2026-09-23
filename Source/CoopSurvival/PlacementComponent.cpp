@@ -582,10 +582,15 @@ bool UPlacementComponent::SolveDeployable(const FVector& _TraceStart, const FVec
 	// miss is a miss: there is no surface out there to stand it on.
 	if (!World->LineTraceSingleByChannel(Hit, _TraceStart, _TraceEnd, ECC_Visibility, Params)) { return false; }
 
+	_Out.bAimHitSurface = true;
+
 	const float Yaw = YawFromStep(RootYawStep);
 
+	// Aimed rather than full span: the impact point is the surface the player is
+	// pointing at, and a floor above it is not a candidate for standing on
 	const FFootprintSupport Support = Subsystem->SampleFootprintSupport(
-		Asset, Hit.ImpactPoint, Yaw, Asset->GetAllowedSurfaces(), GetOwner());
+		Asset, Hit.ImpactPoint, Yaw, Asset->GetAllowedSurfaces(), GetOwner(),
+		EFootprintProbe::AimedSurface);
 
 	_Out.Support = Support;
 
@@ -987,8 +992,16 @@ bool UPlacementComponent::ServerValidateDeployableGround(const UDeployableAsset*
 	const UBuildingSubsystem* Subsystem = World->GetSubsystem<UBuildingSubsystem>();
 	if (Subsystem == nullptr) { return false; }
 
+	// The same probe the client solved with. Its reference Z is the height the
+	// client says the thing rests at, which is at most the legal rise above the
+	// surface it was aiming at, so every ceiling here is the same or a little
+	// looser — the server cannot refuse a placement the ghost showed as good.
+	// Where the geometry is tight enough for the two to pick different surfaces,
+	// they disagree about GroundMaxZ and the height check below refuses the
+	// placement outright.
 	_OutSupport = Subsystem->SampleFootprintSupport(
-		_Asset, _Location, _Yaw, _Asset->GetAllowedSurfaces(), GetOwner());
+		_Asset, _Location, _Yaw, _Asset->GetAllowedSurfaces(), GetOwner(),
+		EFootprintProbe::AimedSurface);
 
 	if (!_OutSupport.bSupported)
 	{

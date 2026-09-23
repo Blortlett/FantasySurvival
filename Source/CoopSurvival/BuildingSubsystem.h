@@ -100,8 +100,15 @@ public:
 	// Here beside WouldOverlapPlacedPiece, and for the reason given there: the
 	// ghost asks it every frame and the commit asks it again, and the two must
 	// not be able to disagree about what is buildable.
+	//
+	// _Probe decides what a column may accept above that reference Z. A
+	// placement the player aims at a surface passes AimedSurface, so the floor
+	// over their head is not mistaken for the foundation under their crosshair;
+	// a placement dialled to a depth keeps the full span, which is the only way
+	// a sunk origin finds the terrain it is buried in.
 	FFootprintSupport SampleFootprintSupport(const UPlaceableAsset* _Asset, const FVector& _Centre, float _Yaw,
-	                                         EPlaceableSurface _Surfaces, const AActor* _IgnoreActor) const;
+	                                         EPlaceableSurface _Surfaces, const AActor* _IgnoreActor,
+	                                         EFootprintProbe _Probe = EFootprintProbe::FullSpan) const;
 
 	// Fills the depth window on a support the sampler has already produced.
 	//
