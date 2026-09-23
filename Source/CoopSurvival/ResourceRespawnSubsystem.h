@@ -67,7 +67,8 @@ struct FResourceRespawnRecord
  *   respawn due         sweep: --                   heap: O(log N) once
  *
  * Nothing here is about resources specifically. ScheduleActorRespawn takes a
- * class and a transform, which is all a loot crate would need too.
+ * class and a transform, which is all ALootContainer needs to cycle an emptied
+ * chest through the same queue.
  */
 UCLASS()
 class COOPSURVIVAL_API UResourceRespawnSubsystem : public UWorldSubsystem
@@ -79,8 +80,8 @@ public:
 	virtual void Deinitialize() override;
 	virtual bool DoesSupportWorldType(const EWorldType::Type _WorldType) const override;
 
-	// Puts one back after _Delay seconds. The general form — a resource node
-	// today, a loot crate whenever crates want it.
+	// Puts one back after _Delay seconds. The general form — resource nodes and
+	// emptied loot chests both arrive here.
 	void ScheduleActorRespawn(TSubclassOf<AActor> _Class, const FTransform& _Transform, float _Delay);
 
 	// Puts a suppressed foliage instance back after _Delay seconds, which is
