@@ -54,6 +54,20 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	bReplicates = true;
 	SetReplicateMovement(true);
 
+	// Every swing, shot and interaction in this project traces on
+	// ECC_Visibility, and the capsule's default Pawn profile ignores that
+	// channel — a trace aimed at a player passes through them and lands on
+	// whatever stands behind. AnimalCharacter, ACorpse, ALockedDoor and
+	// APowerLever all opt back in the same way; without this line the player is
+	// the one target an axe or a rifle cannot reach, and PvP runs on spell
+	// projectiles alone because those collide by object type instead of tracing.
+	//
+	// The body mesh is no substitute: CharacterMesh ignores Visibility too.
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	}
+
 	// The camera is built further down, once the arms rig it hangs off exists
 
 	VoiceLocation = CreateDefaultSubobject<USceneComponent>(TEXT("VoiceLocation"));
