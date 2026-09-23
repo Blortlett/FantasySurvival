@@ -60,7 +60,7 @@ void UNetworkedGameInstance::OnCreateSessionComplete(FName _SessionName, bool _I
         return;
     }
 
-    FString LevelOptions = "/Game/Levels/DevLevels/L_BartLevel2?listen";
+    FString LevelOptions = "/Game/Levels/L_Island?listen";
     if (SessionSettings->bIsLANMatch)
     {
         LevelOptions.Append("?IsLanMatch=1");
@@ -202,7 +202,7 @@ bool UNetworkedGameInstance::HostSession(TSharedPtr<const FUniqueNetId> _UserId,
     SessionSettings->bAllowJoinViaPresenceFriendsOnly = false;
     SessionSettings->bUseLobbiesIfAvailable = true;
 
-    SessionSettings->Set(SETTING_MAPNAME, FString("L_BartLevel2"), EOnlineDataAdvertisementType::ViaOnlineService);
+    SessionSettings->Set(SETTING_MAPNAME, FString("L_Island"), EOnlineDataAdvertisementType::ViaOnlineService);
     SessionSettings->Set(SEARCH_KEYWORDS, FString("CUSTOMTest298432"), EOnlineDataAdvertisementType::ViaOnlineService);
 
     return SessionInterface->CreateSession(*_UserId, _SessionName, *SessionSettings);
