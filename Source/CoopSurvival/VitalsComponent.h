@@ -48,7 +48,8 @@ protected:
 	// The player carries a body temperature in degrees rather than a warmth
 	// bar, so the number on the HUD is the model itself and not a reading taken
 	// off one. It drifts toward whatever the surroundings hold it at: the open
-	// snow, or a lit campfire standing nearer than its warmth radius.
+	// snow, a temperature volume the body is standing in, or a lit campfire
+	// standing nearer than its warmth radius.
 	//
 	// Warming is far faster than cooling, so the walk back out to the trees
 	// costs minutes and the fire pays it back in seconds.
@@ -63,8 +64,9 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold")
 	float ComfortTemperature = 20.0f;
 
-	// What the open world settles a body at. The floor of the whole system —
-	// nothing out here is colder than this.
+	// What the open world settles a body at, everywhere no ATemperatureVolume
+	// covers. The floor outdoors rather than the floor of the whole system —
+	// a volume is free to hold a body colder than this.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cold")
 	float AmbientTemperature = -15.0f;
 
@@ -105,8 +107,9 @@ protected:
 	// found by the last search
 	float TargetTemperature = 20.0f;
 
-	// Server only. Walks the level's campfires and writes the warmest one
-	// covering this player into TargetTemperature, or the ambient when none is.
+	// Server only. Settles on an ambient, being the temperature volume covering
+	// this player or AmbientTemperature when none does, then writes the warmest
+	// of that and any campfire reaching the player into TargetTemperature.
 	void UpdateTargetTemperature(float _DeltaTime);
 
 	// Server only. Moves Temperature toward TargetTemperature.

@@ -3,6 +3,7 @@
 
 #include "VitalsComponent.h"
 #include "Campfire.h"
+#include "TemperatureVolume.h"
 
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
@@ -82,11 +83,34 @@ void UVitalsComponent::UpdateTargetTemperature(float _DeltaTime)
 
 	const FVector OwnerLocation = GetOwner()->GetActorLocation();
 
-	// The open snow, until a fire says otherwise
+	// The open snow, until a volume or a fire says otherwise
 	TargetTemperature = AmbientTemperature;
 
+	// A volume replaces the ambient rather than competing with it, so one can
+	// hold a body below the open world's floor as well as above it. Only the
+	// winning volume is applied, so nesting them doesn't stack.
+	const ATemperatureVolume* Enclosing = nullptr;
+
+	for (TActorIterator<ATemperatureVolume> It(GetWorld()); It; ++It)
+	{
+		if (!It->EncompassesPoint(OwnerLocation)) { continue; }
+
+		if (Enclosing == nullptr || It->Outranks(*Enclosing))
+		{
+			Enclosing = *It;
+		}
+	}
+
+	if (Enclosing != nullptr)
+	{
+		TargetTemperature = Enclosing->GetTemperature();
+	}
+
 	// Warmest wins rather than nearest, so two overlapping fires behave like the
-	// hotter one instead of like whichever the player happens to be closer to
+	// hotter one instead of like whichever the player happens to be closer to.
+	// Measured against the volume's temperature when one is in play, so a lit
+	// fire still rescues a player standing in a cold volume and a volume hotter
+	// than any fire is left as it is.
 	for (TActorIterator<ACampfire> It(GetWorld()); It; ++It)
 	{
 		const TOptional<float> Warmth = It->GetWarmthAt(OwnerLocation);
