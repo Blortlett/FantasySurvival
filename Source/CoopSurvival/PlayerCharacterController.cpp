@@ -22,6 +22,8 @@
 #include "RadialMenuComponent.h"
 #include "BuildingPlanItemData.h"
 #include "BuildingPieceAsset.h"
+#include "BuildingPiece.h"
+#include "HammerItemData.h"
 
 APlayerCharacterController::APlayerCharacterController()
 {
@@ -367,10 +369,11 @@ void APlayerCharacterController::ClickReleased(const FInputActionValue& _Value)
 
 void APlayerCharacterController::AimStarted(const FInputActionValue & _Value)
 {
-    // Right click is the piece ring while a building plan is in hand and the
-    // sights the rest of the time. What is held decides, and the two can never
-    // both want the press: StartAiming refuses anything that is not a weapon,
-    // and the ring gathers nothing unless a plan is out.
+    // Right click is the piece ring while a building plan is in hand, the
+    // upgrade ring while the hammer is, and the sights the rest of the time.
+    // What is held decides, and the two can never both want the press:
+    // StartAiming refuses anything that is not a weapon, and the ring gathers
+    // nothing unless a plan or the hammer is out.
     bAimOpenedRadialMenu = OpenRadialMenu();
     if (bAimOpenedRadialMenu) { return; }
 
@@ -893,6 +896,12 @@ void APlayerCharacterController::GatherRadialMenuOptions_Implementation(TArray<F
     UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent();
     if (!IsValid(Placement)) { return; }
 
+    if (UHammerItemData* Hammer = Cast<UHammerItemData>(PlayerCharacter->GetEquippedItem()))
+    {
+        GatherHammerUpgradeOptions(Hammer, _OutOptions);
+        return;
+    }
+
     // Holding a plan is what placement mode is, so a player holding anything
     // else gathers nothing and the ring never comes up
     UBuildingPlanItemData* Plan = Placement->GetActivePlan();
@@ -940,18 +949,61 @@ void APlayerCharacterController::GatherRadialMenuOptions_Implementation(TArray<F
     }
 }
 
+void APlayerCharacterController::GatherHammerUpgradeOptions(UHammerItemData* _Hammer, TArray<FRadialMenuOption>& _OutOptions)
+{
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter) || !IsValid(_Hammer)) { return; }
+
+    UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent();
+    if (!IsValid(Placement)) { return; }
+
+    ABuildingPiece* Target = Placement->TraceForBuildingPiece(_Hammer->Reach);
+    if (!IsValid(Target)) { return; }
+
+    UBuildingPieceAsset* Asset = Target->GetAsset();
+    if (!IsValid(Asset)) { return; }
+
+    // A piece already at the top of its chain lists nothing, so the ring stays
+    // down
+    for (int32 TierIndex = Target->GetTier() + 1; TierIndex < Asset->GetNumTiers(); ++TierIndex)
+    {
+        const FBuildingTier* Tier = Asset->GetTier(TierIndex);
+        if (Tier == nullptr) { continue; }
+
+        FRadialMenuOption& Option = _OutOptions.AddDefaulted_GetRef();
+
+        Option.Id = FName(*LexToString(TierIndex));
+
+        Option.Label = Tier->DisplayName.IsEmpty()
+            ? FText::Format(NSLOCTEXT("Hammer", "TierFallback", "Tier {0}"), TierIndex)
+            : Tier->DisplayName;
+
+        Option.bSelectable = Placement->CanAffordTier(Asset, TierIndex);
+
+        Option.Payload = Target;
+    }
+}
+
 void APlayerCharacterController::HandleRadialOptionChosen(int32 _OptionIndex, const FRadialMenuOption& _Option)
 {
-    // Only a building piece is acted on here. The index is not used to find it —
-    // a Blueprint that overrides the gather puts its own things in the ring, and
-    // those are for the event below to deal with.
-    if (UBuildingPieceAsset* Piece = Cast<UBuildingPieceAsset>(_Option.Payload.Get()))
+    // Only building pieces are acted on here: a piece asset is a plan pick, a
+    // placed piece is a hammer upgrade. The index is not used to find either —
+    // a Blueprint that overrides the gather puts its own things in the ring,
+    // and those are for the event below to deal with.
+    if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()))
     {
-        if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()))
+        if (UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent())
         {
-            if (UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent())
+            if (UBuildingPieceAsset* Piece = Cast<UBuildingPieceAsset>(_Option.Payload.Get()))
             {
                 Placement->SelectPiece(Piece);
+            }
+            else if (ABuildingPiece* Target = Cast<ABuildingPiece>(_Option.Payload.Get()))
+            {
+                int32 TargetTier = INDEX_NONE;
+                LexFromString(TargetTier, *_Option.Id.ToString());
+
+                Placement->UpgradeTargetTo(Target, TargetTier);
             }
         }
     }

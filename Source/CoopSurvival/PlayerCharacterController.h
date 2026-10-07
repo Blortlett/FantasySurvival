@@ -24,6 +24,7 @@ class AInteractableContainer;
 class ACampfire;
 class ARuneAltar;
 class URadialMenuComponent;
+class UHammerItemData;
 
 /**
  * Which full-screen panel currently owns the mouse.
@@ -414,9 +415,10 @@ public:
 	//
 
 	// Fills the ring when the radial key goes down. Lists the held building
-	// plan's pieces, and nothing at all for a player holding anything else —
-	// an empty array is what keeps the ring down. Override in the controller
-	// Blueprint to list something other than pieces.
+	// plan's pieces, or with the hammer out the tiers above the piece under the
+	// crosshair, and nothing at all for a player holding anything else — an
+	// empty array is what keeps the ring down. Override in the controller
+	// Blueprint to list something else.
 	UFUNCTION(BlueprintNativeEvent, Category = "Radial Menu")
 	void GatherRadialMenuOptions(TArray<FRadialMenuOption>& _OutOptions);
 
@@ -432,6 +434,10 @@ protected:
 	// Owns the ring widget and the virtual pointer
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Radial Menu")
 	TObjectPtr<URadialMenuComponent> RadialMenu;
+
+	// One option per tier above the target's current one. Each option's Id is
+	// the tier index and its Payload the piece itself.
+	void GatherHammerUpgradeOptions(UHammerItemData* _Hammer, TArray<FRadialMenuOption>& _OutOptions);
 
 public:
 };

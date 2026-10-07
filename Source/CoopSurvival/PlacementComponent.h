@@ -126,6 +126,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Placement|Menu")
 	bool CanAfford(const UBuildingPieceAsset* _Piece) const;
 
+	// As above for any rung of the piece's tier chain. False for a tier the
+	// piece does not have.
+	UFUNCTION(BlueprintPure, Category = "Placement|Menu")
+	bool CanAffordTier(const UBuildingPieceAsset* _Piece, int32 _TierIndex) const;
+
 	// Picks a piece outright rather than stepping to it. Moves the cycle key's
 	// position with it, so cycling after a pick carries on from what was
 	// picked rather than from wherever the key had got to. False for a piece
@@ -143,8 +148,15 @@ public:
 	int32 GetSelectedPieceIndex() const { return SelectedPieceIndex; }
 
 	// Traces for a piece in front of the player and asks the server to move it
-	// one rung up its tier chain. The hammer's whole behaviour.
+	// one rung up its tier chain. The hammer's primary click.
 	bool UpgradeTarget(float _Reach);
+
+	// Asks the server to move a piece straight to a tier, skipping any rungs in
+	// between. The hammer's radial choice.
+	bool UpgradeTargetTo(ABuildingPiece* _Target, int32 _TargetTier);
+
+	// The building piece under the crosshair within reach, or null
+	ABuildingPiece* TraceForBuildingPiece(float _Reach) const;
 
 	// What is currently going to be placed. Null puts the ghost away.
 	void SetSelectedAsset(UPlaceableAsset* _Asset);
@@ -277,10 +289,11 @@ protected:
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_PlaceDeployable(uint16 _CatalogIndex, FVector_NetQuantize _Location, uint8 _YawStep);
 
-	// The client names a piece it can see; the server decides whether it is in
-	// reach, which tier it is going to, and whether the player can pay for it.
+	// The client names a piece it can see and the tier it wants; the server
+	// decides whether it is in reach, whether that tier is above the one the
+	// record holds, and whether the player can pay for it.
 	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_UpgradePiece(ABuildingPiece* _Target);
+	void Server_UpgradePiece(ABuildingPiece* _Target, uint8 _TargetTier);
 
 	// One second's worth of placements per player. Both placement paths pass
 	// through it before doing any work, so a scripted client cannot make the

@@ -214,9 +214,14 @@ bool UPlacementComponent::SelectPieceByIndex(int32 _Index)
 
 bool UPlacementComponent::CanAfford(const UBuildingPieceAsset* _Piece) const
 {
+	return CanAffordTier(_Piece, 0);
+}
+
+bool UPlacementComponent::CanAffordTier(const UBuildingPieceAsset* _Piece, int32 _TierIndex) const
+{
 	if (_Piece == nullptr) { return false; }
 
-	const FBuildingTier* Tier = _Piece->GetTier(0);
+	const FBuildingTier* Tier = _Piece->GetTier(_TierIndex);
 	if (Tier == nullptr) { return false; }
 
 	const UInventoryComponent* Inventory = GetOwnerInventory();
@@ -1157,11 +1162,11 @@ void UPlacementComponent::Server_PlaceAttached_Implementation(uint16 _AssetIndex
 	Client_PlacementConfirmed(Transform.GetLocation());
 }
 
-bool UPlacementComponent::UpgradeTarget(float _Reach)
+ABuildingPiece* UPlacementComponent::TraceForBuildingPiece(float _Reach) const
 {
 	const UCameraComponent* Camera = GetOwnerCamera();
 	const UWorld* World = GetWorld();
-	if (Camera == nullptr || World == nullptr) { return false; }
+	if (Camera == nullptr || World == nullptr) { return nullptr; }
 
 	FHitResult Hit;
 	FCollisionQueryParams Params;
@@ -1170,21 +1175,36 @@ bool UPlacementComponent::UpgradeTarget(float _Reach)
 	const FVector Start = Camera->GetComponentLocation();
 	const FVector End = Start + Camera->GetForwardVector() * _Reach;
 
-	if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)) { return false; }
+	if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params)) { return nullptr; }
 
-	ABuildingPiece* Target = Cast<ABuildingPiece>(Hit.GetActor());
+	return Cast<ABuildingPiece>(Hit.GetActor());
+}
+
+bool UPlacementComponent::UpgradeTarget(float _Reach)
+{
+	ABuildingPiece* Target = TraceForBuildingPiece(_Reach);
 	if (Target == nullptr) { return false; }
 
-	Server_UpgradePiece(Target);
+	return UpgradeTargetTo(Target, Target->GetTier() + 1);
+}
+
+bool UPlacementComponent::UpgradeTargetTo(ABuildingPiece* _Target, int32 _TargetTier)
+{
+	if (!IsValid(_Target)) { return false; }
+
+	const UBuildingPieceAsset* Asset = _Target->GetAsset();
+	if (Asset == nullptr || Asset->GetTier(_TargetTier) == nullptr) { return false; }
+
+	Server_UpgradePiece(_Target, static_cast<uint8>(_TargetTier));
 	return true;
 }
 
-bool UPlacementComponent::Server_UpgradePiece_Validate(ABuildingPiece* _Target)
+bool UPlacementComponent::Server_UpgradePiece_Validate(ABuildingPiece* _Target, uint8 _TargetTier)
 {
 	return true;
 }
 
-void UPlacementComponent::Server_UpgradePiece_Implementation(ABuildingPiece* _Target)
+void UPlacementComponent::Server_UpgradePiece_Implementation(ABuildingPiece* _Target, uint8 _TargetTier)
 {
 	UWorld* World = GetWorld();
 	UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
@@ -1204,15 +1224,18 @@ void UPlacementComponent::Server_UpgradePiece_Implementation(ABuildingPiece* _Ta
 	const UBuildingPieceAsset* Asset = Subsystem->GetAsset(Record->AssetIndex);
 	if (Asset == nullptr) { return; }
 
-	// One rung, decided from the record rather than from anything the client
-	// said about which tier it wanted
-	const int32 NextTier = Record->Tier + 1;
-	const FBuildingTier* Tier = Asset->GetTier(NextTier);
+	// Only ever upwards, checked against the record rather than the tier the
+	// client last saw replicated. A jump of several rungs pays the target
+	// tier's cost alone.
+	const int32 TargetTier = _TargetTier;
+	if (TargetTier <= Record->Tier) { return; }
+
+	const FBuildingTier* Tier = Asset->GetTier(TargetTier);
 	if (Tier == nullptr) { return; }
 
 	if (!ServerTryPayCost(Tier->Cost)) { return; }
 
-	Subsystem->UpgradePiece(_Target->GetPieceId(), NextTier);
+	Subsystem->UpgradePiece(_Target->GetPieceId(), TargetTier);
 }
 
 void UPlacementComponent::Client_PlacementConfirmed_Implementation(FVector_NetQuantize _Location)
