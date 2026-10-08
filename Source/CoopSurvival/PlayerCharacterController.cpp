@@ -266,6 +266,12 @@ void APlayerCharacterController::SetupInputComponent()
         // End sprint
         EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &APlayerCharacterController::SprintEnded);
 
+        // Start crouch
+        EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Started, this, &APlayerCharacterController::CrouchStarted);
+
+        // End crouch
+        EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Completed, this, &APlayerCharacterController::CrouchEnded);
+
         // Start jump
         EnhancedInputComponent->BindAction(JumpAction, ETriggerEvent::Started, this, &APlayerCharacterController::Jump);
 
@@ -461,6 +467,24 @@ void APlayerCharacterController::SprintEnded(const FInputActionValue & _Value)
     if (IsValid(PlayerCharacter))
     {
         PlayerCharacter->StopSprinting();
+    }
+}
+
+void APlayerCharacterController::CrouchStarted(const FInputActionValue& _Value)
+{
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (IsValid(PlayerCharacter))
+    {
+        PlayerCharacter->StartCrouching();
+    }
+}
+
+void APlayerCharacterController::CrouchEnded(const FInputActionValue& _Value)
+{
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (IsValid(PlayerCharacter))
+    {
+        PlayerCharacter->StopCrouching();
     }
 }
 

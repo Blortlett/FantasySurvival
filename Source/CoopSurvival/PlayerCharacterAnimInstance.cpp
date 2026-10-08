@@ -48,6 +48,7 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 	RightSpeed = LocalVelocity.Y;
 
 	IsSprinting = OwningCharacter->GetIsSprinting() && IsMoving;
+	IsCrouching = OwningCharacter->bIsCrouched;
 
 	if (const UCharacterMovementComponent* Movement = OwningCharacter->GetCharacterMovement())
 	{
@@ -89,6 +90,12 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 	}
 
 	LocomotionSpace = IsValid(Stance) ? Stance->Locomotion : nullptr;
+
+	CrouchLocomotionSpace = IsValid(Stance) ? Stance->CrouchLocomotion : nullptr;
+	if (CrouchLocomotionSpace == nullptr && IsValid(DefaultStance))
+	{
+		CrouchLocomotionSpace = DefaultStance->CrouchLocomotion;
+	}
 	HoldPose = IsValid(Stance) ? Stance->HoldPose : nullptr;
 	AimOffsetSpace = IsValid(Stance) ? Stance->AimOffset : nullptr;
 

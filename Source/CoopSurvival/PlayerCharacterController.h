@@ -86,6 +86,9 @@ protected:
 	TObjectPtr<UInputAction> SprintAction;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> CrouchAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> JumpAction;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
@@ -152,6 +155,12 @@ protected:
 
 	// Sprint ended
 	void SprintEnded(const FInputActionValue& _Value);
+
+	// Crouch started
+	void CrouchStarted(const FInputActionValue& _Value);
+
+	// Crouch ended
+	void CrouchEnded(const FInputActionValue& _Value);
 
 	// Jump
 	void Jump(const FInputActionValue& _Value);

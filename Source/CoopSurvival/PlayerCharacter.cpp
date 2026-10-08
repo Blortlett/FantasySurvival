@@ -54,6 +54,12 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	bReplicates = true;
 	SetReplicateMovement(true);
 
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->NavAgentProps.bCanCrouch = true;
+		Movement->SetCrouchedHalfHeight(60.0f);
+	}
+
 	// Every swing, shot and interaction in this project traces on
 	// ECC_Visibility, and the capsule's default Pawn profile ignores that
 	// channel — a trace aimed at a player passes through them and lands on
@@ -241,6 +247,7 @@ void APlayerCharacter::BeginPlay()
 	{
 		Movement->MaxWalkSpeed = WalkSpeed;
 		Movement->MaxSprintSpeed = SprintSpeed;
+		Movement->MaxWalkSpeedCrouched = CrouchSpeed;
 	}
 
 	// Set up anim instance
@@ -869,6 +876,16 @@ void APlayerCharacter::StopSprinting()
 	{
 		Movement->SetWantsToSprint(false);
 	}
+}
+
+void APlayerCharacter::StartCrouching()
+{
+	Crouch();
+}
+
+void APlayerCharacter::StopCrouching()
+{
+	UnCrouch();
 }
 
 bool APlayerCharacter::GetIsSprinting() const

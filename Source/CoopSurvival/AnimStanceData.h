@@ -71,6 +71,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stance|Locomotion")
 	TObjectPtr<UBlendSpace> Locomotion;
 
+	// The same for a crouched capsule, on the same axes as Locomotion. Left
+	// empty, the anim instance's DefaultStance supplies it, so only a stance
+	// whose base differs from unarmed needs its own.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Stance|Locomotion")
+	TObjectPtr<UBlendSpace> CrouchLocomotion;
+
 	//
 	// Upper body
 	//

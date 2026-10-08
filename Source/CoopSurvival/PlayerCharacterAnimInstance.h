@@ -83,6 +83,11 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	bool IsSprinting = false;
 
+	// Drives a Blend Poses by bool between the standing and crouched Blend Space
+	// Players, upstream of the cached locomotion pose so the arm masks pick it up
+	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
+	bool IsCrouching = false;
+
 	// Below this the rig plays idle. Guards against the character controller's
 	// residual velocity keeping a walk cycle alive after the key is released.
 	UPROPERTY(EditDefaultsOnly, Category = "Locomotion")
@@ -160,6 +165,11 @@ protected:
 	// has to share BS_Player's axes.
 	UPROPERTY(BlueprintReadOnly, Category = "Equipment")
 	TObjectPtr<UBlendSpace> LocomotionSpace;
+
+	// The stance's crouched blend space, or DefaultStance's when it names none.
+	// Bound to the second Blend Space Player the same way LocomotionSpace is.
+	UPROPERTY(BlueprintReadOnly, Category = "Equipment")
+	TObjectPtr<UBlendSpace> CrouchLocomotionSpace;
 
 	// The current stance's resting pose, for a sequence evaluator held at time
 	// zero. Feed it into the upper body slot's source pin: the slot passes its

@@ -415,6 +415,16 @@ protected:
 	float SprintSpeed = 600.0f;
 
 	//
+	// Crouch
+	//
+	// Rides the engine's own crouch: bWantsToCrouch travels in the saved move
+	// like the sprint flag does, and bIsCrouched replicates to simulated proxies.
+	// The capsule height is the movement component's CrouchedHalfHeight.
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Crouch")
+	float CrouchSpeed = 150.0f;
+
+	//
 	// Aim down sights
 	//
 	// Two halves. The weapon is brought to the eye by the stance's aim pose,
@@ -833,6 +843,11 @@ protected:
 public:
 	void StartSprinting();
 	void StopSprinting();
+
+	// Held, not toggled. Releasing under a low ceiling leaves the capsule
+	// crouched until there is room, which the movement component retries itself.
+	void StartCrouching();
+	void StopCrouching();
 
 
 	//
