@@ -5,8 +5,10 @@
 
 #include "RadialMenuEntryWidget.h"
 
+#include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/TextBlock.h"
 
 void URadialMenuWidget::NativeConstruct()
 {
@@ -32,6 +34,7 @@ void URadialMenuWidget::SetLayout(const FRadialMenuLayout& _Layout)
     Layout = _Layout;
 
     PositionEntries();
+    RefreshRing();
     RefreshHighlight();
     UpdatePointerWidget();
 }
@@ -100,6 +103,11 @@ void URadialMenuWidget::RebuildEntries()
                 TEXT("%s has options but no EntryWidgetClass, so the ring will be empty."), *GetName());
         }
 
+        HighlightedIndex = INDEX_NONE;
+
+        RefreshRing();
+        RefreshCentreText();
+
         return;
     }
 
@@ -125,6 +133,8 @@ void URadialMenuWidget::RebuildEntries()
     HighlightedIndex = INDEX_NONE;
 
     PositionEntries();
+    RefreshRing();
+    RefreshCentreText();
 
     if (IsValid(PointerWidget))
     {
@@ -169,8 +179,65 @@ void URadialMenuWidget::RefreshHighlight()
         EntryWidgets[NewIndex]->SetHighlighted(true);
     }
 
+    if (IsValid(Ring))
+    {
+        Ring->SetHighlightedIndex(NewIndex);
+    }
+
+    RefreshCentreText();
+
     BP_OnHighlightChanged(NewIndex, OldIndex);
     OnHighlightChanged.Broadcast(NewIndex, OldIndex);
+}
+
+void URadialMenuWidget::RefreshRing()
+{
+    if (!IsValid(EntryCanvas)) { return; }
+
+    if (!IsValid(Ring))
+    {
+        Ring = WidgetTree->ConstructWidget<URadialMenuRing>(URadialMenuRing::StaticClass());
+        if (!IsValid(Ring)) { return; }
+
+        Ring->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+        if (UCanvasPanelSlot* RingSlot = EntryCanvas->AddChildToCanvas(Ring))
+        {
+            // Under the entries, the pointer and anything the designer added
+            RingSlot->SetZOrder(-100);
+            RingSlot->SetAutoSize(true);
+        }
+
+        CentreSlot(Ring);
+    }
+
+    TArray<bool> Selectable;
+    Selectable.Reserve(Options.Num());
+
+    for (const FRadialMenuOption& Option : Options)
+    {
+        Selectable.Add(Option.bSelectable);
+    }
+
+    Ring->SetRingStyle(RingStyle);
+    Ring->SetLayout(Layout);
+    Ring->SetOptions(Selectable);
+    Ring->SetHighlightedIndex(HighlightedIndex);
+}
+
+void URadialMenuWidget::RefreshCentreText()
+{
+    const FRadialMenuOption* Highlighted = Options.IsValidIndex(HighlightedIndex) ? &Options[HighlightedIndex] : nullptr;
+
+    if (IsValid(CentreLabelText))
+    {
+        CentreLabelText->SetText(Highlighted != nullptr ? Highlighted->Label : FText::GetEmpty());
+    }
+
+    if (IsValid(CentreDescriptionText))
+    {
+        CentreDescriptionText->SetText(Highlighted != nullptr ? Highlighted->Description : FText::GetEmpty());
+    }
 }
 
 void URadialMenuWidget::UpdatePointerWidget()

@@ -24,6 +24,25 @@
 #include "BuildingPieceAsset.h"
 #include "BuildingPiece.h"
 #include "HammerItemData.h"
+#include "ItemDefinition.h"
+
+namespace
+{
+    // One line per material, for the centre of the ring
+    FText DescribeBuildingCost(const TArray<FBuildingCost>& _Cost)
+    {
+        TArray<FText> Lines;
+
+        for (const FBuildingCost& Line : _Cost)
+        {
+            if (Line.Item == nullptr) { continue; }
+
+            Lines.Add(FText::Format(NSLOCTEXT("Building", "CostLine", "{0} {1}"), Line.Count, Line.Item->DisplayName));
+        }
+
+        return FText::Join(FText::FromString(TEXT("\n")), Lines);
+    }
+}
 
 APlayerCharacterController::APlayerCharacterController()
 {
@@ -944,6 +963,11 @@ void APlayerCharacterController::GatherRadialMenuOptions_Implementation(TArray<F
             // so the menu stays the same shape as their materials come and go
             Option.bSelectable = Placement->CanAfford(Piece);
 
+            if (const FBuildingTier* FirstTier = Piece->GetTier(0))
+            {
+                Option.Description = DescribeBuildingCost(FirstTier->Cost);
+            }
+
             Option.Payload = Piece;
         }
     }
@@ -979,6 +1003,7 @@ void APlayerCharacterController::GatherHammerUpgradeOptions(UHammerItemData* _Ha
             : Tier->DisplayName;
 
         Option.bSelectable = Placement->CanAffordTier(Asset, TierIndex);
+        Option.Description = DescribeBuildingCost(Tier->Cost);
 
         Option.Payload = Target;
     }

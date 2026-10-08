@@ -5,11 +5,13 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 
+#include "RadialMenuRing.h"
 #include "RadialMenuTypes.h"
 
 #include "RadialMenuWidget.generated.h"
 
 class UCanvasPanel;
+class UTextBlock;
 class URadialMenuEntryWidget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnRadialOptionChosen, int32, OptionIndex, const FRadialMenuOption&, Option);
@@ -29,8 +31,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnRadialHighlightChanged, int32, N
  * chooses nothing, which is what makes tapping the key a cancel.
  *
  * Blueprint side: mark a canvas panel EntryCanvas and name an entry widget
- * class, and the ring lays itself out. An optional widget named PointerWidget
- * is moved to the pointer each frame if one is present.
+ * class, and the ring lays itself out. The panels behind the options are drawn
+ * into the same canvas, styled by RingStyle. An optional widget named
+ * PointerWidget is moved to the pointer each frame if one is present, and text
+ * blocks named CentreLabelText and CentreDescriptionText show the hovered
+ * option.
  */
 UCLASS(Abstract)
 class COOPSURVIVAL_API URadialMenuWidget : public UUserWidget
@@ -122,6 +127,22 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Radial Menu", meta = (BindWidgetOptional))
 	TObjectPtr<UWidget> PointerWidget;
 
+	// Optional — the hovered option's Label, empty in the dead zone
+	UPROPERTY(BlueprintReadOnly, Category = "Radial Menu", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> CentreLabelText;
+
+	// Optional — the hovered option's Description, empty in the dead zone
+	UPROPERTY(BlueprintReadOnly, Category = "Radial Menu", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> CentreDescriptionText;
+
+	// How the panels behind the options are drawn
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Radial Menu")
+	FRadialMenuRingStyle RingStyle;
+
+	// Built into EntryCanvas behind the entries on the first rebuild
+	UPROPERTY()
+	TObjectPtr<URadialMenuRing> Ring;
+
 	UPROPERTY(BlueprintReadOnly, Category = "Radial Menu")
 	TArray<FRadialMenuOption> Options;
 
@@ -144,6 +165,13 @@ protected:
 
 	// Moves the cursor widget, if there is one
 	void UpdatePointerWidget();
+
+	// Builds the ring into the canvas if it is not there yet, and hands it the
+	// current options and highlight
+	void RefreshRing();
+
+	// Fills the centre text blocks from the highlighted option
+	void RefreshCentreText();
 
 	// Centres a canvas slot's anchors on the panel and its alignment on itself,
 	// so its position reads as an offset from the middle

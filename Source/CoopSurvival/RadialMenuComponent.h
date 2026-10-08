@@ -82,7 +82,7 @@ protected:
 	// Pixels of pointer travel per unit of look input. The look axis is already
 	// a distance in pixels, so one is one-to-one with the desktop mouse.
 	UPROPERTY(EditDefaultsOnly, Category = "Radial Menu", meta = (ClampMin = "0.01"))
-	float PointerSensitivity = 1.f;
+	float PointerSensitivity = 1.75f;
 
 	// Screen Y grows downwards while a look axis usually grows upwards, so the
 	// two disagree and one of them has to be flipped. True suits this project,
