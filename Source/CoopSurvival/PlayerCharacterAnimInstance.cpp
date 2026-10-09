@@ -55,6 +55,8 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 		IsFalling = Movement->IsFalling();
 	}
 
+	UpdateAirPhase(_DeltaSeconds, Velocity.Z);
+
 	IsAiming = OwningCharacter->GetIsAiming();
 	AimAlpha = OwningCharacter->GetAimAlpha();
 
@@ -150,4 +152,50 @@ UAnimStanceData* UPlayerCharacterAnimInstance::ResolveStance(const UEquippableIt
 	if (IsValid(_Item) && IsValid(_Item->Stance)) { return _Item->Stance; }
 
 	return DefaultStance;
+}
+
+void UPlayerCharacterAnimInstance::UpdateAirPhase(float _DeltaSeconds, float _VerticalSpeed)
+{
+	AirPhaseTime += _DeltaSeconds;
+
+	if (IsFalling)
+	{
+		// Leaving the ground going up is a jump; going down is walking off an edge
+		if (!WasFalling)
+		{
+			AirTime = 0.0f;
+			SetAirPhase((_VerticalSpeed > 0.0f && IsValid(JumpAnim)) ? EAirPhase::Jump : EAirPhase::Fall);
+		}
+
+		AirTime += _DeltaSeconds;
+
+		// The jump clip holds its last frame while the blend crossfades into the loop
+		if (AirPhase == EAirPhase::Jump && AirPhaseTime >= JumpAnim->GetPlayLength())
+		{
+			SetAirPhase(EAirPhase::Fall);
+		}
+	}
+	else
+	{
+		if (WasFalling)
+		{
+			const bool PlaysLand = AirTime >= MinAirTimeForLand && IsValid(LandAnim) && !IsMoving;
+			SetAirPhase(PlaysLand ? EAirPhase::Land : EAirPhase::Grounded);
+		}
+
+		// Moving off a landing cuts it short, so the legs pick the stride straight
+		// back up rather than standing through the recovery
+		if (AirPhase == EAirPhase::Land && (IsMoving || AirPhaseTime >= LandAnim->GetPlayLength()))
+		{
+			SetAirPhase(EAirPhase::Grounded);
+		}
+	}
+
+	WasFalling = IsFalling;
+}
+
+void UPlayerCharacterAnimInstance::SetAirPhase(EAirPhase _Phase)
+{
+	AirPhase = _Phase;
+	AirPhaseTime = 0.0f;
 }

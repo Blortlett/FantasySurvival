@@ -29,6 +29,19 @@ enum class EEquippedCategory : uint8
 };
 
 /**
+ * Which part of a jump the rig is in. Grounded is the locomotion blend spaces;
+ * the other three each play one clip from the start as they're entered.
+ */
+UENUM(BlueprintType)
+enum class EAirPhase : uint8
+{
+	Grounded,
+	Jump,
+	Fall,
+	Land
+};
+
+/**
  * Anim data for the character's body, which is the only rig that animates.
  *
  * Everything here is computed natively and read as a variable in the AnimBP —
@@ -92,6 +105,36 @@ protected:
 	// residual velocity keeping a walk cycle alive after the key is released.
 	UPROPERTY(EditDefaultsOnly, Category = "Locomotion")
 	float MovingSpeedThreshold = 10.0f;
+
+	//
+	// Air
+	//
+
+	// Drives a Blend Poses by int, through To Integer, between the crouch/stand
+	// blend and the jump, fall and land Sequence Players. The pose pins follow
+	// the enum's order. It sits upstream of the cached locomotion pose so the
+	// arm masks and hold pose layer over it like any other stride, and its
+	// Child Update Mode is Reset Child On Activate so each clip starts from its
+	// first frame every time its phase is entered.
+	UPROPERTY(BlueprintReadOnly, Category = "Air")
+	EAirPhase AirPhase = EAirPhase::Grounded;
+
+	// Bind the three Sequence Players' Sequence pins to these. Jump and Land
+	// also set how long those phases last, so the clip and its timing can't
+	// drift apart.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Air")
+	TObjectPtr<UAnimSequenceBase> JumpAnim;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Air")
+	TObjectPtr<UAnimSequenceBase> FallAnim;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Air")
+	TObjectPtr<UAnimSequenceBase> LandAnim;
+
+	// Time off the ground below which touching down goes straight back to
+	// locomotion. Stepping off a kerb shouldn't buckle the knees.
+	UPROPERTY(EditDefaultsOnly, Category = "Air")
+	float MinAirTimeForLand = 0.3f;
 
 	//
 	// Aim
@@ -229,7 +272,19 @@ protected:
 	// the item names none.
 	UAnimStanceData* ResolveStance(const UEquippableItemData* _Item) const;
 
+	// Steps AirPhase from the movement mode and vertical speed. Reads only what
+	// replicates to simulated proxies, so other players' jumps play the same.
+	void UpdateAirPhase(float _DeltaSeconds, float _VerticalSpeed);
+
+	void SetAirPhase(EAirPhase _Phase);
+
 private:
+	bool WasFalling = false;
+
+	// Since the last change of AirPhase, and since leaving the ground
+	float AirPhaseTime = 0.0f;
+	float AirTime = 0.0f;
+
 	// The last montage found in a stance's hold pose field, so the warning
 	// about it fires on the equip rather than once per frame while it's held
 	UPROPERTY(Transient)
