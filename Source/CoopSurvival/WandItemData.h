@@ -172,6 +172,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
 	TObjectPtr<USoundBase> ChargeReadySound;
 
+	// Looped on top of ChargeLoopSound from the moment the charge is full
+	// until the wind-up ends, so a held full charge sounds different from one
+	// still filling
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	TObjectPtr<USoundBase> ChargeReadyLoopSound;
+
+	// Seconds ChargeReadyLoopSound takes to fade in from silence
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	float ChargeReadyLoopFadeInSeconds = 0.15f;
+
 	// Started on the caster's camera with the wind-up and stopped with it.
 	// Authored as a shake of infinite duration at the strength a full charge
 	// should have — its scale follows the square of the charge, so it is

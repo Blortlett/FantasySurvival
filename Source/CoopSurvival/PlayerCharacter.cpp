@@ -89,6 +89,10 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	ChargeAudio->SetupAttachment(SoundPlayLocation);
 	ChargeAudio->bAutoActivate = false;
 
+	ChargeReadyAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("ChargeReadyAudio"));
+	ChargeReadyAudio->SetupAttachment(SoundPlayLocation);
+	ChargeReadyAudio->bAutoActivate = false;
+
 	VitalsComponent = CreateDefaultSubobject<UVitalsComponent>(TEXT("VitalsComponent"));
 
 	SoundReplicationComponent = CreateDefaultSubobject<USoundReplicationComponent>(TEXT("SoundReplicationComponent"));
@@ -2072,9 +2076,18 @@ void APlayerCharacter::UpdateChargeFeedback(float _DeltaTime)
 		{
 			bChargeReadyPlayed = true;
 
-			if (GetNetMode() != NM_DedicatedServer && IsValid(Wand->ChargeReadySound))
+			if (GetNetMode() != NM_DedicatedServer)
 			{
-				UGameplayStatics::PlaySoundAtLocation(this, Wand->ChargeReadySound, GetSoundLocation());
+				if (IsValid(Wand->ChargeReadySound))
+				{
+					UGameplayStatics::PlaySoundAtLocation(this, Wand->ChargeReadySound, GetSoundLocation());
+				}
+
+				if (IsValid(ChargeReadyAudio) && IsValid(Wand->ChargeReadyLoopSound))
+				{
+					ChargeReadyAudio->SetSound(Wand->ChargeReadyLoopSound);
+					ChargeReadyAudio->FadeIn(Wand->ChargeReadyLoopFadeInSeconds);
+				}
 			}
 
 			if (Wand->ChargeReadyCameraShake)
@@ -2136,6 +2149,11 @@ void APlayerCharacter::StopChargeFeedback()
 	if (IsValid(ChargeAudio) && ChargeAudio->IsPlaying())
 	{
 		ChargeAudio->FadeOut(ChargeAudioFadeOutSeconds, 0.0f);
+	}
+
+	if (IsValid(ChargeReadyAudio) && ChargeReadyAudio->IsPlaying())
+	{
+		ChargeReadyAudio->FadeOut(ChargeAudioFadeOutSeconds, 0.0f);
 	}
 
 	if (IsValid(ChargeShakeInstance))

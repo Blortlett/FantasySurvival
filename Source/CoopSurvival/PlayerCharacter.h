@@ -274,6 +274,11 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Sound")
 	TObjectPtr<UAudioComponent> ChargeAudio;
 
+	// Carries a wand's full-charge loop, layered over ChargeAudio from the
+	// moment the charge is full. Started and stopped the same way.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Sound")
+	TObjectPtr<UAudioComponent> ChargeReadyAudio;
+
 	// The swing, hit and felling sounds moved onto UToolItemData, and the
 	// gunshot onto UWeaponTypeData::FireSound — they belong to what's being
 	// held rather than to whoever is holding it. What's left here is the
