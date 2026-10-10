@@ -10,7 +10,6 @@
 class APlayerCharacter;
 class UAttackTypeData;
 class UNiagaraComponent;
-class URuneItemData;
 class USphereComponent;
 class UStaticMeshComponent;
 
@@ -43,13 +42,13 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	// Copies the shape off the attack type and the colour off the rune, and
-	// remembers whose it is.
+	// Copies the shape and the colour off the attack type, and remembers whose
+	// it is.
 	//
 	// Called on the server between SpawnActorDeferred and FinishSpawning, so
 	// the arc and the colour are set before the actor first replicates.
-	void InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData* _Rune,
-	                        UAttackTypeData* _Source, float _ArcDegrees, float _DurationSeconds);
+	void InitialiseFromCast(APlayerCharacter* _Caster, UAttackTypeData* _Source,
+	                        float _ArcDegrees, float _DurationSeconds);
 
 	// Whether the arc covers the direction _WorldLocation lies in, measured
 	// from the barrier's own forward vector — which is the caster's, since the

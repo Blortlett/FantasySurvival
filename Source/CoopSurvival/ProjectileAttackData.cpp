@@ -4,12 +4,11 @@
 #include "ProjectileAttackData.h"
 
 #include "PlayerCharacter.h"
-#include "RuneItemData.h"
 #include "SpellProjectile.h"
 
-void UProjectileAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _Rune, float _ChargeSeconds)
+void UProjectileAttackData::Execute(APlayerCharacter* _Caster, float _ChargeSeconds)
 {
-	if (!IsValid(_Caster) || !IsValid(_Rune) || !ProjectileClass) { return; }
+	if (!IsValid(_Caster) || !ProjectileClass) { return; }
 
 	UWorld* World = _Caster->GetWorld();
 	if (!World) { return; }
@@ -22,19 +21,14 @@ void UProjectileAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _R
 	const FRotator AimRotation = _Caster->GetBaseAimRotation();
 	const FVector SpawnLocation = _Caster->GetPawnViewLocation() + (AimRotation.Vector() * SpawnDistance);
 
-	FActorSpawnParameters SpawnParameters;
-	SpawnParameters.Owner = _Caster;
-	SpawnParameters.Instigator = _Caster;
-
+	// Deferred so the damage and colour are in place before the actor first
+	// replicates — a bolt that finished spawning first would reach the other
+	// machines white and be tinted a frame later.
+	//
 	// The muzzle sits inside the caster's own capsule at close quarters, and a
 	// bolt that refused to spawn there would make casting against a wall fail
 	// silently. It ignores its caster once it exists, so letting it overlap on
 	// the first frame costs nothing.
-	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-
-	// Deferred so the rune's damage and colour are in place before the actor
-	// first replicates — a bolt that finished spawning first would reach the
-	// other machines white and be tinted a frame later.
 	ASpellProjectile* Projectile = World->SpawnActorDeferred<ASpellProjectile>(
 		ProjectileClass,
 		FTransform(AimRotation, SpawnLocation),
@@ -45,7 +39,7 @@ void UProjectileAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _R
 
 	if (!IsValid(Projectile)) { return; }
 
-	Projectile->InitialiseFromCast(_Caster, _Rune, GetDamageMultiplier(_ChargeSeconds));
+	Projectile->InitialiseFromCast(_Caster, this, GetDamageMultiplier(_ChargeSeconds));
 
 	Projectile->FinishSpawning(FTransform(AimRotation, SpawnLocation));
 }

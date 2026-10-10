@@ -6,8 +6,6 @@
 #include "AttackTypeData.h"
 #include "MagicTypes.h"
 #include "PlayerCharacter.h"
-#include "RuneItemData.h"
-#include "WandItemData.h"
 
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -61,8 +59,8 @@ void AShieldBarrier::BeginPlay()
 	ApplyBarrierColour();
 }
 
-void AShieldBarrier::InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData* _Rune,
-                                        UAttackTypeData* _Source, float _ArcDegrees, float _DurationSeconds)
+void AShieldBarrier::InitialiseFromCast(APlayerCharacter* _Caster, UAttackTypeData* _Source,
+                                        float _ArcDegrees, float _DurationSeconds)
 {
 	Caster = _Caster;
 	SourceAttackType = _Source;
@@ -72,9 +70,9 @@ void AShieldBarrier::InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData
 
 	ArcDegrees = FMath::Clamp(_ArcDegrees, 0.0f, 360.0f);
 
-	if (IsValid(_Rune))
+	if (IsValid(_Source))
 	{
-		BarrierColour = _Rune->ProjectileColour;
+		BarrierColour = _Source->GetSpellColour();
 	}
 
 	const UWorld* World = GetWorld();
@@ -108,12 +106,9 @@ bool AShieldBarrier::IsStillGranted() const
 {
 	if (!IsValid(Caster) || Caster->IsDead()) { return false; }
 
-	const UWandItemData* Wand = Caster->GetEquippedWand();
-	if (!Wand) { return false; }
-
 	// The same ability on the same button. A wand swapped for a staff mid
 	// shield is a different ability, so the old one comes down.
-	return Wand->GetAttackType(ECastSlot::Secondary) == SourceAttackType;
+	return Caster->GetCastAttack(ECastSlot::Secondary) == SourceAttackType;
 }
 
 bool AShieldBarrier::CoversLocation(const FVector& _WorldLocation) const

@@ -29,9 +29,9 @@ class COOPSURVIVAL_API UShieldAttackData : public UAttackTypeData
 	GENERATED_BODY()
 
 public:
-	// Puts one BarrierClass up on the caster, tinted with the rune's colour.
+	// Puts one BarrierClass up on the caster, tinted with the spell's colour.
 	// Server only — see UAttackTypeData::Execute.
-	virtual void Execute(APlayerCharacter* _Caster, URuneItemData* _Rune, float _ChargeSeconds) override;
+	virtual void Execute(APlayerCharacter* _Caster, float _ChargeSeconds) override;
 
 	// Takes down whichever barrier this ability raised, leaving anything else
 	// attached to the caster alone.

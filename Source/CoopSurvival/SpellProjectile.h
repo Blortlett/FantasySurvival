@@ -7,12 +7,13 @@
 
 #include "SpellProjectile.generated.h"
 
+class AShieldBarrier;
 class APlayerCharacter;
 class UAudioComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
+class UProjectileAttackData;
 class UProjectileMovementComponent;
-class URuneItemData;
 class USoundBase;
 class USphereComponent;
 class UStaticMeshComponent;
@@ -21,10 +22,9 @@ class UStaticMeshComponent;
  * What a projectile spell is once it has left the wand.
  *
  * Spawned on the server and replicated, so every machine watches the same bolt
- * travel. The element it was cast from reaches the other machines as a colour
- * rather than as a rune: ProjectileColour replicates and tints the mesh and the
- * trail, which is how a player on the far side of the map can tell fire from
- * water while it is still in the air.
+ * travel. Each spell names its own Blueprint subclass, so what a bolt looks
+ * like in flight — and so which element it is — comes with the class rather
+ * than with anything replicated.
  *
  * Damage stays on the server and is never replicated. Nothing on a client needs
  * to know the number, and anything a client is told it could also be made to
@@ -48,18 +48,14 @@ class COOPSURVIVAL_API ASpellProjectile : public AActor
 public:
 	ASpellProjectile();
 
-	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-
-	// Copies the payload off the rune and remembers who is responsible.
+	// Copies the damage and splash off the spell and remembers who is
+	// responsible. Called on the server between SpawnActorDeferred and
+	// FinishSpawning.
 	//
-	// Called on the server between SpawnActorDeferred and FinishSpawning, so
-	// the colour is set before the actor first replicates and arrives on the
-	// other machines already tinted rather than white for a frame.
-	//
-	// _DamageMultiplier scales the rune's number once, here, for a delivery
+	// _DamageMultiplier scales the spell's Damage once, here, for a delivery
 	// that was charged. It is applied at spawn and never replicated, so the
 	// bolt carries a single damage figure however it was paid for.
-	void InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData* _Rune, float _DamageMultiplier = 1.0f);
+	void InitialiseFromCast(APlayerCharacter* _Caster, const UProjectileAttackData* _Spell, float _DamageMultiplier = 1.0f);
 
 protected:
 	virtual void BeginPlay() override;
@@ -111,31 +107,12 @@ protected:
 	// Appearance
 	//
 
-	// Scalar-per-channel parameter on the mesh's material and on the trail
-	// system that the rune's colour is written into. Both are named the same so
-	// one field covers the pair; a system using neither simply ignores it.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile")
-	FName ColourParameterName = "SpellColour";
-
-	// Burst played where the bolt stops, tinted the same as the bolt was.
+	// Burst played where the bolt stops
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile")
 	TObjectPtr<UNiagaraSystem> ImpactEffect;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile")
 	TObjectPtr<USoundBase> ImpactSound;
-
-	// The element, as everyone else sees it. Replicated because the colour is
-	// the only account a player gets of what is flying at them.
-	UPROPERTY(ReplicatedUsing = OnRep_ProjectileColour)
-	FLinearColor ProjectileColour = FLinearColor::White;
-
-	UFUNCTION()
-	void OnRep_ProjectileColour();
-
-	// Writes ProjectileColour into the mesh material and the trail. Runs on
-	// every machine — the server from InitialiseFromCast, clients from the
-	// OnRep, since an OnRep never fires on the machine that set the value.
-	void ApplyProjectileColour();
 
 	//
 	// Flyby
@@ -210,9 +187,27 @@ protected:
 	// Server-only state
 	//
 
-	// Taken off whatever the bolt lands on, copied from the rune that paid for
+	// Taken off whatever the bolt lands on, copied from the spell that threw
 	// it. Never replicated.
 	float Damage = 0.0f;
+
+	// The spell's splash, copied with the damage. A radius of zero is no
+	// splash. Never replicated.
+	float SplashRadius = 0.0f;
+	float SplashDamageFraction = 0.0f;
+	float SelfSplashFraction = 0.0f;
+
+	// Hurts everything with health within SplashRadius of _Origin, falling off
+	// linearly to nothing at the edge. Server only.
+	//
+	// _DirectHit took the full damage already and is skipped. Anything the
+	// blast has no line of sight to is skipped too, so a wall between a player
+	// and the impact shelters them.
+	//
+	// _StoppedBy is the barrier the bolt died against, if it did. Everything
+	// nearer that barrier's centre than the impact is behind the shield, so
+	// only the side the bolt came from is hurt.
+	void ApplySplashDamage(const FVector& _Origin, const AActor* _DirectHit, const AShieldBarrier* _StoppedBy);
 
 	// Who cast it: credited as the attacker, and the one actor a bolt cannot
 	// hit.

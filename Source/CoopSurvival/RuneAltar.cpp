@@ -47,6 +47,7 @@ void ARuneAltar::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(ARuneAltar, bIsInfusing);
+    DOREPLIFETIME(ARuneAltar, SelectedRecipeIndex);
 }
 
 void ARuneAltar::BeginPlay()
@@ -66,22 +67,62 @@ URuneAltarInventoryComponent* ARuneAltar::GetAltarInventory() const
 bool ARuneAltar::CanInfuse() const
 {
     const URuneAltarInventoryComponent* AltarInventory = GetAltarInventory();
-    if (!IsValid(AltarInventory) || !AltarInventory->Infusion.IsComplete()) { return false; }
+    if (!IsValid(AltarInventory)) { return false; }
 
-    return AltarInventory->GetRawRuneCount() >= AltarInventory->Infusion.RawRuneCost
-        && AltarInventory->HasRoomForYield();
+    const FRuneInfusionRecipe* Recipe = GetSelectedRecipe();
+    if (!Recipe || !Recipe->IsComplete()) { return false; }
+
+    // The input slot takes the raw material of every recipe, so what is in it
+    // has to be this recipe's
+    const FInventorySlot* InputSlot = AltarInventory->GetSlot(URuneAltarInventoryComponent::InputSlotIndex);
+    if (!InputSlot || InputSlot->IsEmpty() || InputSlot->ItemDef != Recipe->RawRune) { return false; }
+
+    return AltarInventory->GetRawRuneCount() >= Recipe->RawRuneCost
+        && AltarInventory->HasRoomForYield(*Recipe);
 }
 
 FLinearColor ARuneAltar::GetInfusionColour() const
 {
-    const URuneAltarInventoryComponent* AltarInventory = GetAltarInventory();
-
-    if (IsValid(AltarInventory) && IsValid(AltarInventory->Infusion.InfusedRune))
+    if (const URuneItemData* Rune = GetSelectedRune())
     {
-        return AltarInventory->Infusion.InfusedRune->ProjectileColour;
+        return Rune->ElementColour;
     }
 
     return IdleGlowColour;
+}
+
+const FRuneInfusionRecipe* ARuneAltar::GetSelectedRecipe() const
+{
+    const URuneAltarInventoryComponent* AltarInventory = GetAltarInventory();
+
+    return IsValid(AltarInventory) ? AltarInventory->GetRecipe(SelectedRecipeIndex) : nullptr;
+}
+
+URuneItemData* ARuneAltar::GetSelectedRune() const
+{
+    const FRuneInfusionRecipe* Recipe = GetSelectedRecipe();
+
+    return Recipe ? Recipe->InfusedRune.Get() : nullptr;
+}
+
+void ARuneAltar::SetSelectedRecipe(int32 _RecipeIndex)
+{
+    if (!HasAuthority() || _RecipeIndex == SelectedRecipeIndex) { return; }
+
+    const URuneAltarInventoryComponent* AltarInventory = GetAltarInventory();
+    if (!IsValid(AltarInventory) || !AltarInventory->GetRecipe(_RecipeIndex)) { return; }
+
+    SetInfusing(false);
+
+    SelectedRecipeIndex = _RecipeIndex;
+
+    // An OnRep never runs on the machine that made the change
+    OnRecipeChanged.Broadcast();
+}
+
+void ARuneAltar::OnRep_SelectedRecipeIndex()
+{
+    OnRecipeChanged.Broadcast();
 }
 
 void ARuneAltar::SetInfusing(bool _bNewInfusing)
@@ -135,7 +176,8 @@ void ARuneAltar::InfuseTick()
         return;
     }
 
-    const FRuneInfusionRecipe& Recipe = AltarInventory->Infusion;
+    // CanInfuse has already found a complete recipe at this index
+    const FRuneInfusionRecipe& Recipe = *GetSelectedRecipe();
 
     // Taken before the yield is written. CanInfuse has already established
     // there's enough of it, so a failure here means the slot moved under us and

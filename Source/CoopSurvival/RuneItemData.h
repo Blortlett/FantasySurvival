@@ -8,21 +8,16 @@
 #include "RuneItemData.generated.h"
 
 /**
- * The payload half of a cast — fire, water, earth.
+ * An element's ammunition — fire, water, earth.
  *
  * A rune is an ordinary stackable inventory item. It inherits DisplayName,
  * Icon, MaxStackSize and ItemType from the base, so it sits in the backpack and
- * on the hotbar with nothing added, and it is spent out of the backpack on
- * every cast rather than loaded into the wand.
+ * on the hotbar with nothing added. Spells are paid for out of the backpack in
+ * the rune each spell names — see UAttackTypeData::CostRune.
  *
- * What it carries is what an element *is*: a damage number and a colour. The
- * two combine with an attack type to make a spell, so three runes and three
- * attack types give nine behaviours out of six assets and a fourth element
- * works with every attack type the day it is authored.
- *
- * No status effects and no knockback. An element differs by number and colour
- * alone, so a player watching a projectile land can say what hit them and how
- * hard without being told.
+ * Everything a spell does is on the spell. What the rune carries is the
+ * element's colour, which every spell paid for with it is tinted by, along with
+ * the altar that makes it.
  */
 UCLASS(BlueprintType)
 class COOPSURVIVAL_API URuneItemData : public UItemDefinition
@@ -30,16 +25,12 @@ class COOPSURVIVAL_API URuneItemData : public UItemDefinition
 	GENERATED_BODY()
 
 public:
-	// Taken off whatever the spell lands on. The attack type decides how the
-	// damage is delivered; this is how much of it there is.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune")
-	float Damage = 20.0f;
-
-	// Tints the projectile, its trail and its impact effect.
+	// Tints the projectile, its trail, its impact, the cast burst, the barrier
+	// and the altar's glow while it makes this rune.
 	//
 	// This is the only thing separating one element from another in flight, so
 	// it is the whole of a player's warning about what is coming at them. Pick
 	// colours that stay apart against snow.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune")
-	FLinearColor ProjectileColour = FLinearColor::White;
+	FLinearColor ElementColour = FLinearColor::White;
 };

@@ -11,7 +11,7 @@ class UItemDefinition;
 class URuneItemData;
 
 /**
- * One altar's whole job, in four numbers.
+ * One rune an altar can make, in four numbers.
  *
  * The output is typed to URuneItemData rather than the base item, so the asset
  * picker offers only runes and choosing the element an altar produces is a
@@ -31,7 +31,7 @@ struct FRuneInfusionRecipe
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Infusion", meta = (ClampMin = "1"))
     int32 RawRuneCost = 1;
 
-    // The element this altar produces
+    // The element this recipe produces
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Infusion")
     TObjectPtr<URuneItemData> InfusedRune = nullptr;
 
@@ -39,7 +39,7 @@ struct FRuneInfusionRecipe
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Infusion", meta = (ClampMin = "1"))
     int32 InfusedRuneYield = 1;
 
-    // Whether this altar has been given enough to do anything at all. A recipe
+    // Whether this recipe has been given enough to do anything at all. A recipe
     // missing either half leaves the altar inert rather than half-working.
     bool IsComplete() const;
 };
@@ -64,10 +64,11 @@ enum class ERuneAltarSlotRole : uint8
  * so "server authority only" is a matter of which function you can reach
  * rather than a flag anyone could set.
  *
- * The recipe lives here rather than on the altar actor because the input slot's
- * filter needs it, and a component reaching up to cast its own owner would
- * point the dependency the wrong way. The altar's infusion tick reads it back
- * off this component.
+ * The recipes live here rather than on the altar actor because the input
+ * slot's filter needs them, and a component reaching up to cast its own owner
+ * would point the dependency the wrong way. Which one is being made is the
+ * altar's state, and its infusion tick reads the recipe back off this
+ * component.
  */
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COOPSURVIVAL_API URuneAltarInventoryComponent : public UContainerInventoryComponent
@@ -80,9 +81,22 @@ public:
     static constexpr int32 InputSlotIndex = 0;
     static constexpr int32 OutputSlotIndex = 1;
 
-    // What this altar turns raw rune into, and at what rate
+    virtual void PostLoad() override;
+
+    // Every rune this altar can make, and at what rate. The player picks one at
+    // the altar — see ARuneAltar::SetSelectedRecipe.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune Altar")
+    TArray<FRuneInfusionRecipe> Recipes;
+
+#if WITH_EDITORONLY_DATA
+    // The single recipe an altar had before it could make every rune. Hidden,
+    // and copied into Recipes by PostLoad on an altar that lists none.
+    UPROPERTY()
     FRuneInfusionRecipe Infusion;
+#endif
+
+    // The recipe at _Index, or null past the end of the list
+    const FRuneInfusionRecipe* GetRecipe(int32 _Index) const;
 
     UFUNCTION(BlueprintPure, Category = "Rune Altar")
     ERuneAltarSlotRole GetSlotRole(int32 _SlotIndex) const;
@@ -92,10 +106,9 @@ public:
     UFUNCTION(BlueprintPure, Category = "Rune Altar")
     int32 GetRawRuneCount() const;
 
-    // Whether a full tick's yield would fit in the output slot. A slot holding
-    // a different item has no room at all, however empty its stack.
-    UFUNCTION(BlueprintPure, Category = "Rune Altar")
-    bool HasRoomForYield() const;
+    // Whether a full tick of _Recipe's yield would fit in the output slot. A
+    // slot holding a different item has no room at all, however empty its stack.
+    bool HasRoomForYield(const FRuneInfusionRecipe& _Recipe) const;
 
     virtual bool CanAcceptItemInSlot(int32 _SlotIndex, const UItemDefinition* _ItemDef) const override;
 };

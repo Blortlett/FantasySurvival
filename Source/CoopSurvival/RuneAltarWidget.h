@@ -51,6 +51,18 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category = "Rune Altar")
     FText StopText = NSLOCTEXT("RuneAltar", "Stop", "STOP");
 
+    // Step through the runes the altar can make, wrapping at either end. Both
+    // optional: a panel without them makes whichever rune is first.
+    UPROPERTY(meta = (BindWidgetOptional))
+    UButton* PreviousRecipeButton;
+
+    UPROPERTY(meta = (BindWidgetOptional))
+    UButton* NextRecipeButton;
+
+    // Names the rune the altar is set to make
+    UPROPERTY(meta = (BindWidgetOptional))
+    UTextBlock* RecipeLabel;
+
     virtual void BuildSlotGrid(int32 NumSlots) override;
 
     // Repaints the slot and then the button, which greys out on an empty input
@@ -63,7 +75,19 @@ protected:
     UFUNCTION()
     void HandleInfusingChanged(bool _bIsInfusing);
 
-    // Label and enabled state, both read off the altar and its slots
+    UFUNCTION()
+    void HandlePreviousRecipeClicked();
+
+    UFUNCTION()
+    void HandleNextRecipeClicked();
+
+    UFUNCTION()
+    void HandleRecipeChanged();
+
+    // Asks for the recipe _Step places along from the current one
+    void StepRecipe(int32 _Step);
+
+    // Labels and enabled states, all read off the altar and its slots
     void RefreshInfusionControls();
 
     // Weak — the altar can be destroyed while its panel is still on screen

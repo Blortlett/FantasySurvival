@@ -42,11 +42,29 @@ class UToolItemData;
 class UWandItemData;
 class UWeaponTypeData;
 
-// Fired when the player's rune or attack type changes, on the server and on
-// every client that receives the replicated change. Dynamic so the debug
-// readout and the Phase 2 radials can both bind to it.
+// Fired when the spell chosen for any hotbar slot changes, on the server and on
+// every client that receives the replicated change
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSpellSelectionChanged);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnChargingChanged);
+
+/**
+ * The spell chosen for the casting weapon in one hotbar slot.
+ *
+ * Kept per slot rather than per weapon asset, so two of the same staff on the
+ * hotbar remember a spell each. Any change to the slot forgets it: moving the
+ * weapon, dropping it, or anything else that touches what the slot holds.
+ */
+USTRUCT()
+struct FHotbarSpellChoice
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int32 SlotIndex = INDEX_NONE;
+
+	UPROPERTY()
+	TObjectPtr<UAttackTypeData> Attack;
+};
 
 /**
  * The running state of one of a casting weapon's two abilities, on one machine.
@@ -608,28 +626,36 @@ protected:
 	// Magic
 	//
 
-	// What the next cast will be made of.
+	// The left-button spell chosen for each hotbar slot that has one chosen. A
+	// slot with no entry casts its weapon's first listed spell.
 	//
-	// These live on the pawn rather than the player state because Respawn moves
-	// the pawn rather than replacing it, so a selection survives death either
-	// way, and this keeps the state next to the aiming and death state it is
-	// read alongside.
+	// Lives on the pawn rather than the player state because Respawn moves the
+	// pawn rather than replacing it, and this keeps the state next to the
+	// aiming and death state it is read alongside.
 	//
-	// Replicated to everyone rather than to the owner alone: Phase 2 wants
-	// other players to be able to see which element you are holding before you
-	// throw it at them.
+	// Replicated to everyone rather than to the owner alone: every machine
+	// animates every player's casts, and which montages a cast plays is the
+	// spell's to say.
 	//
-	// Null means "no choice made", not "cannot cast" — see ResolveCastRune for
-	// what an unmade choice falls back to.
-	//
-	// The element is the whole of the selection. Which delivery a press means
-	// is decided by the weapon and the button, so there is nothing else to
-	// choose and nothing else to validate.
-	//
-	// The server reads this, never a spell named in a client's message. A
-	// client that could name its own spell could name its own damage.
-	UPROPERTY(ReplicatedUsing = OnRep_SpellSelection, BlueprintReadOnly, Category = "Magic")
-	TObjectPtr<URuneItemData> SelectedRune;
+	// The server casts from its own copy of this, never from a spell named in a
+	// client's message. A client that could name its own spell could name one
+	// its weapon does not have.
+	UPROPERTY(ReplicatedUsing = OnRep_HotbarSpellChoices)
+	TArray<FHotbarSpellChoice> HotbarSpellChoices;
+
+	UFUNCTION()
+	void OnRep_HotbarSpellChoices();
+
+	// Server only. Forgets the choice for a hotbar slot whose contents changed,
+	// or every choice for INDEX_NONE.
+	UFUNCTION()
+	void HandleHotbarSlotChanged(int32 _SlotIndex);
+
+	// Writes _Attack as the choice for _SlotIndex, replacing any already there
+	void SetHotbarSpellChoice(int32 _SlotIndex, UAttackTypeData* _Attack);
+
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_SelectPrimaryAttack(UAttackTypeData* _Attack);
 
 	// Whether a cast is standing on a button, and which button it is: a staff
 	// winding up, or a shield being held out.
@@ -706,16 +732,16 @@ protected:
 	//
 	// Also what stamps CastAnimSlot, so a delivery deferring its cast to a
 	// notify has a button for the notify to find.
-	void PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot);
+	void PlayCastMontage(UWandItemData* _Wand, UAttackTypeData* _Attack, ECastSlot _Slot);
 
 	// Plays the recovery for the swing that just finished, or ends the chain
 	// where none is authored
 	void PlayCastRecover();
 
-	// How fast to play a swing so it fills the ability's cooldown, clamped to
-	// the set's bounds. One where the set asks for no scaling, where the clip is
-	// empty, or where the ability has no cooldown to fill.
-	float GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _Slot, const UAnimMontage* _Swing, float _StartTime) const;
+	// How fast to play a swing so it fills the spell's cooldown, clamped to the
+	// set's bounds. One where the set asks for no scaling, where the clip is
+	// empty, or where the spell has no cooldown to fill.
+	float GetCyclePlayRate(const UAttackTypeData* _Attack, const UAnimMontage* _Swing, float _StartTime) const;
 
 	// Which step of ActiveCastMontages.Cycle is playing, so the swing blending
 	// out can find its own recovery. INDEX_NONE while no chain is running.
@@ -733,17 +759,14 @@ protected:
 	// set the phase it wants, so those are left alone.
 	void OnCastMontageBlendOut(UAnimMontage* _Montage, bool _bInterrupted);
 
-	// The montages for one button of the weapon in hand, or an empty set when
-	// what is held casts nothing
+	// The montages for the spell on one button of the weapon in hand, or an
+	// empty set when what is held casts nothing
 	const FCastMontageSet& GetCastMontages(ECastSlot _Slot) const;
-
-	UFUNCTION()
-	void OnRep_SpellSelection();
 
 	// The button going down and coming back up, as the server hears them.
 	//
-	// They carry a slot and nothing else. The rune, the delivery and the weapon
-	// are all read from the server's own copy of this pawn, the same way
+	// They carry a slot and nothing else. The spell and the weapon are both
+	// read from the server's own copy of this pawn, the same way
 	// Server_ToolHit reads the axe from the server's own hotbar, and the slot
 	// only says which of the weapon's two buttons was pressed — see ECastSlot.
 	//
@@ -813,17 +836,9 @@ protected:
 	FCastSlotState& LocalState(ECastSlot _Slot) { return LocalCastState[static_cast<uint8>(_Slot)]; }
 	FCastSlotState& ServerState(ECastSlot _Slot) { return ServerCastState[static_cast<uint8>(_Slot)]; }
 
-	// What a cast will actually be made of and arrive as.
-	//
-	// The selection overrides these rather than enabling them: a wand picked up
-	// and clicked casts something without the player having chosen anything
-	// first, and choosing is how they cast something else. Selection as a
-	// prerequisite would mean a new player's first click does nothing at all,
-	// with no way to tell a broken wand from an unmade choice.
-	//
-	// Both halves of the cast resolve through this, so the client's montage and
-	// the server's projectile are always made of the same element.
-	URuneItemData* ResolveCastRune() const;
+	// Whether the player is carrying enough of _Attack's rune to pay for it.
+	// False for a spell with no rune set.
+	bool CanAffordCast(const UAttackTypeData* _Attack) const;
 
 	// The single-shot path: local checks, local feedback, one message. Returns
 	// whether it went, so the press can fizzle on a refusal and the hold can
@@ -837,20 +852,20 @@ protected:
 	// _ChargeAlpha is how full the wind-up was when it was released, 0 to 1,
 	// and zero for a cast that did not charge. It scales the caster's camera
 	// kick and nothing anyone else sees.
-	void PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot, float _ChargeAlpha = 0.0f);
+	void PlayCastFeedback(UWandItemData* _Wand, UAttackTypeData* _Attack, ECastSlot _Slot, float _ChargeAlpha = 0.0f);
 
-	// The half of that feedback which is not the animation: the wand's noise and
-	// the burst at the hands, tinted by the element.
+	// The half of that feedback which is not the animation: the spell's noise
+	// and the burst at the hands, tinted by its colour.
 	//
 	// Split out for a delivery that defers its cast to a notify, where the
 	// animation starts on the press and these wait for the frame the spell
 	// actually leaves.
-	void PlayCastEffects(UWandItemData* _Wand, URuneItemData* _Rune);
+	void PlayCastEffects(UAttackTypeData* _Attack);
 
-	// The caster's camera kick for a cast going out: the wand's shake, scaled
+	// The caster's camera kick for a cast going out: the spell's shake, scaled
 	// by the charge, and the field of view snapping wide out of the wind-up's
 	// zoom. Owner only.
-	void PlayCastCameraKick(UWandItemData* _Wand, float _ChargeAlpha);
+	void PlayCastCameraKick(UAttackTypeData* _Attack, float _ChargeAlpha);
 
 	// The camera manager of the controller possessing this pawn, or null on any
 	// machine but the one playing it
@@ -868,7 +883,7 @@ protected:
 	void UpdateChargeFeedback(float _DeltaTime);
 
 	// Starts or stops the loop and the looping shake together
-	void StartChargeFeedback(UWandItemData* _Wand);
+	void StartChargeFeedback(UAttackTypeData* _Attack);
 	void StopChargeFeedback();
 
 	// Whether the feedback for the wind-up now running has been started, and
@@ -894,14 +909,14 @@ protected:
 	// a release kicks it out. Read by UpdateAim.
 	float CastFOVOffset = 0.0f;
 
-	// How fast CastFOVOffset settles towards its target, copied from the wand
+	// How fast CastFOVOffset settles towards its target, copied from the spell
 	// on each kick so the recovery outlives the weapon being put away
 	float CastFOVRecoverSpeed = 10.0f;
 
 	// Whether _Cooldown seconds have passed since _LastCastTime
 	bool IsCastOffCooldown(float _LastCastTime, float _Cooldown) const;
 
-	// How far in front of the eye the wand's cast burst is played, in
+	// How far in front of the eye the spell's cast burst is played, in
 	// centimetres. Roughly where the wand tip sits in view; there is no socket
 	// involved, because the tip the caster sees and the tip everyone else sees
 	// belong to two different meshes in two different places.
@@ -911,17 +926,7 @@ protected:
 	// The owner's "that did not work" — no runes, or the cooldown still
 	// running. Played on the casting machine alone, since a spell that never
 	// happened is nobody else's business.
-	void PlayCastFizzle(UWandItemData* _Wand) const;
-
-	// How many of _Rune the player is carrying, hotbar and backpack together.
-	//
-	// Both, because the hotbar is an inventory like any other and a player may
-	// well keep their runes on it. Counting the backpack alone would tell a
-	// player holding a visible stack of ten that they cannot afford a cast,
-	// which is the worst kind of refusal — one the screen contradicts.
-	//
-	// Safe to call on clients: both components replicate their slots.
-	int32 CountCarriedRunes(const URuneItemData* _Rune) const;
+	void PlayCastFizzle(const UAttackTypeData* _Attack) const;
 
 	// Server only. Spends _Count of _Rune across the same two, backpack first
 	// so the stack the player can see on the hotbar is the last to go.
@@ -995,28 +1000,40 @@ public:
 	void HoldCast(UWandItemData* _Wand, ECastSlot _Slot);
 	void EndCast(UWandItemData* _Wand, ECastSlot _Slot);
 
-	// Sets what the next cast will be made of. Server authoritative.
+	// Sets the left-button spell for the weapon in the active hotbar slot.
+	// Refused unless that weapon lists _Attack, or while a cast is standing.
 	//
-	// The element is all there is to choose: which delivery a button means is
-	// the weapon's to decide, so there is nothing here to validate against it.
-	//
-	// BlueprintCallable because the selection is a debug key wired in
-	// BP_PlayerCharacterController until the rune radial replaces it.
-	UFUNCTION(Server, Reliable, WithValidation, BlueprintCallable, Category = "Magic")
-	void Server_SetSelectedRune(URuneItemData* _Rune);
+	// Applied here at once and sent to the server, which checks it again
+	// against its own copy of the weapon. The two messages travel in order, so
+	// a cast pressed straight after choosing is cast as the new spell on both
+	// machines.
+	UFUNCTION(BlueprintCallable, Category = "Magic")
+	void SelectPrimaryAttack(UAttackTypeData* _Attack);
 
 	// The wand in the player's hands, or null if they are holding anything
 	// else. What decides whether there is anything to cast with.
 	UFUNCTION(BlueprintPure, Category = "Magic")
 	UWandItemData* GetEquippedWand() const;
 
+	// The spell a button of the weapon in hand casts. The left button's is the
+	// one chosen for the active hotbar slot, or the weapon's first spell with
+	// none chosen. Null with no casting weapon held.
+	//
+	// Correct on every machine, which is what lets other players' machines
+	// animate this player's casts as the right spell.
 	UFUNCTION(BlueprintPure, Category = "Magic")
-	URuneItemData* GetSelectedRune() const { return SelectedRune; }
+	UAttackTypeData* GetCastAttack(ECastSlot _Slot) const;
 
-	// Every rune the player is carrying, in hotbar then backpack order, with
-	// duplicates collapsed — the list a cycle key or a radial walks.
+	// How many of _Rune the player is carrying, hotbar and backpack together.
+	//
+	// Both, because the hotbar is an inventory like any other and a player may
+	// well keep their runes on it. Counting the backpack alone would tell a
+	// player holding a visible stack of ten that they cannot afford a cast,
+	// which is the worst kind of refusal — one the screen contradicts.
+	//
+	// Safe to call on clients: both components replicate their slots.
 	UFUNCTION(BlueprintPure, Category = "Magic")
-	TArray<URuneItemData*> GetCarriedRunes() const;
+	int32 CountCarriedRunes(const URuneItemData* _Rune) const;
 
 	UPROPERTY(BlueprintAssignable, Category = "Magic")
 	FOnSpellSelectionChanged OnSpellSelectionChanged;

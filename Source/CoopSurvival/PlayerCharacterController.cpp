@@ -26,6 +26,8 @@
 #include "BuildingPiece.h"
 #include "HammerItemData.h"
 #include "WandItemData.h"
+#include "AttackTypeData.h"
+#include "RuneItemData.h"
 #include "ItemDefinition.h"
 
 namespace
@@ -724,6 +726,19 @@ void APlayerCharacterController::Server_SetRuneAltarInfusing_Implementation(ARun
     _Altar->SetInfusing(_bNewInfusing);
 }
 
+void APlayerCharacterController::Server_SetRuneAltarRecipe_Implementation(ARuneAltar* _Altar, int32 _RecipeIndex)
+{
+    if (!IsValid(_Altar)) { return; }
+
+    UContainerInventoryComponent* AltarInventory = _Altar->GetInventory();
+    if (!IsValid(AltarInventory)) { return; }
+
+    // The same reach check as starting it
+    if (!AltarInventory->CanBeAccessedBy(GetPawn())) { return; }
+
+    _Altar->SetSelectedRecipe(_RecipeIndex);
+}
+
 void APlayerCharacterController::Client_ShowPickupNotification_Implementation(UItemDefinition* _ItemDef, int32 _Quantity, int32 _NewTotal)
 {
     // On a listen server this arrives on the host's own controller and runs
@@ -916,7 +931,60 @@ bool APlayerCharacterController::OpenRadialMenu()
 
 void APlayerCharacterController::RadialMenuStarted(const FInputActionValue& _Value)
 {
+    if (OpenSpellMenu()) { return; }
+
     OpenRadialMenu();
+}
+
+bool APlayerCharacterController::OpenSpellMenu()
+{
+    if (!IsValid(RadialMenu) || IsAnyPanelOpen()) { return false; }
+
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter) || PlayerCharacter->IsCastSustained()) { return false; }
+
+    const UWandItemData* Wand = PlayerCharacter->GetEquippedWand();
+    if (!Wand) { return false; }
+
+    TArray<FRadialMenuOption> MenuOptions;
+    MenuOptions.Reserve(Wand->CastableAttacks.Num());
+
+    for (UAttackTypeData* Attack : Wand->CastableAttacks)
+    {
+        if (!IsValid(Attack)) { continue; }
+
+        FRadialMenuOption& Option = MenuOptions.AddDefaulted_GetRef();
+
+        Option.Id = Attack->GetFName();
+
+        // The asset's own name stands in for a spell nobody has named yet, so
+        // an unfinished data asset still reads as something
+        Option.Label = Attack->DisplayName.IsEmpty()
+            ? FText::FromName(Attack->GetFName())
+            : Attack->DisplayName;
+
+        Option.Icon = Attack->Icon.LoadSynchronous();
+
+        // What it costs against what is carried, so a spell the player cannot
+        // pay for says why it is greyed out
+        if (IsValid(Attack->CostRune))
+        {
+            Option.Description = FText::Format(
+                NSLOCTEXT("Magic", "SpellCost", "{0} {1} per cast\n{2} carried"),
+                Attack->RuneCost,
+                Attack->CostRune->DisplayName,
+                PlayerCharacter->CountCarriedRunes(Attack->CostRune));
+        }
+
+        Option.bSelectable = IsValid(Attack->CostRune)
+            && PlayerCharacter->CountCarriedRunes(Attack->CostRune) >= Attack->RuneCost;
+
+        Option.Payload = Attack;
+    }
+
+    RadialMenu->OpenMenu(MenuOptions);
+
+    return RadialMenu->IsOpen();
 }
 
 void APlayerCharacterController::RadialMenuCompleted(const FInputActionValue& _Value)
@@ -1032,13 +1100,17 @@ void APlayerCharacterController::GatherHammerUpgradeOptions(UHammerItemData* _Ha
 
 void APlayerCharacterController::HandleRadialOptionChosen(int32 _OptionIndex, const FRadialMenuOption& _Option)
 {
-    // Only building pieces are acted on here: a piece asset is a plan pick, a
-    // placed piece is a hammer upgrade. The index is not used to find either —
-    // a Blueprint that overrides the gather puts its own things in the ring,
-    // and those are for the event below to deal with.
+    // A spell is a left-button choice, a piece asset is a plan pick, and a
+    // placed piece is a hammer upgrade. The index is not used to find any of
+    // them — a Blueprint that overrides the gather puts its own things in the
+    // ring, and those are for the event below to deal with.
     if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()))
     {
-        if (UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent())
+        if (UAttackTypeData* Attack = Cast<UAttackTypeData>(_Option.Payload.Get()))
+        {
+            PlayerCharacter->SelectPrimaryAttack(Attack);
+        }
+        else if (UPlacementComponent* Placement = PlayerCharacter->GetPlacementComponent())
         {
             if (UBuildingPieceAsset* Piece = Cast<UBuildingPieceAsset>(_Option.Payload.Get()))
             {

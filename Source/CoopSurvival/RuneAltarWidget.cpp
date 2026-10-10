@@ -5,6 +5,7 @@
 #include "PlayerCharacterController.h"
 #include "RuneAltar.h"
 #include "RuneAltarInventoryComponent.h"
+#include "RuneItemData.h"
 #include "SlotWidget.h"
 
 #include "Components/Button.h"
@@ -19,6 +20,16 @@ void URuneAltarWidget::NativeOnInitialized()
     {
         StartInfusionButton->OnClicked.AddUniqueDynamic(this, &URuneAltarWidget::HandleStartInfusionClicked);
     }
+
+    if (IsValid(PreviousRecipeButton))
+    {
+        PreviousRecipeButton->OnClicked.AddUniqueDynamic(this, &URuneAltarWidget::HandlePreviousRecipeClicked);
+    }
+
+    if (IsValid(NextRecipeButton))
+    {
+        NextRecipeButton->OnClicked.AddUniqueDynamic(this, &URuneAltarWidget::HandleNextRecipeClicked);
+    }
 }
 
 void URuneAltarWidget::NativeDestruct()
@@ -27,6 +38,7 @@ void URuneAltarWidget::NativeDestruct()
     if (Altar.IsValid())
     {
         Altar->OnInfusingChanged.RemoveDynamic(this, &URuneAltarWidget::HandleInfusingChanged);
+        Altar->OnRecipeChanged.RemoveDynamic(this, &URuneAltarWidget::HandleRecipeChanged);
     }
 
     Super::NativeDestruct();
@@ -42,6 +54,7 @@ void URuneAltarWidget::SetContainerActor(AActor* _Container)
     if (Altar.IsValid())
     {
         Altar->OnInfusingChanged.RemoveDynamic(this, &URuneAltarWidget::HandleInfusingChanged);
+        Altar->OnRecipeChanged.RemoveDynamic(this, &URuneAltarWidget::HandleRecipeChanged);
     }
 
     Altar = NewAltar;
@@ -49,6 +62,7 @@ void URuneAltarWidget::SetContainerActor(AActor* _Container)
     if (Altar.IsValid())
     {
         Altar->OnInfusingChanged.AddUniqueDynamic(this, &URuneAltarWidget::HandleInfusingChanged);
+        Altar->OnRecipeChanged.AddUniqueDynamic(this, &URuneAltarWidget::HandleRecipeChanged);
     }
 
     RefreshInfusionControls();
@@ -112,11 +126,65 @@ void URuneAltarWidget::HandleStartInfusionClicked()
     Controller->Server_SetRuneAltarInfusing(Altar.Get(), !Altar->IsInfusing());
 }
 
+void URuneAltarWidget::HandlePreviousRecipeClicked()
+{
+    StepRecipe(-1);
+}
+
+void URuneAltarWidget::HandleNextRecipeClicked()
+{
+    StepRecipe(1);
+}
+
+void URuneAltarWidget::HandleRecipeChanged()
+{
+    RefreshInfusionControls();
+}
+
+void URuneAltarWidget::StepRecipe(int32 _Step)
+{
+    if (!Altar.IsValid()) { return; }
+
+    const URuneAltarInventoryComponent* AltarInventory = Altar->GetAltarInventory();
+    if (!IsValid(AltarInventory)) { return; }
+
+    const int32 NumRecipes = AltarInventory->Recipes.Num();
+    if (NumRecipes < 2) { return; }
+
+    APlayerCharacterController* Controller = Cast<APlayerCharacterController>(GetOwningPlayer());
+    if (!IsValid(Controller)) { return; }
+
+    const int32 NextIndex = ((Altar->GetSelectedRecipeIndex() + _Step) % NumRecipes + NumRecipes) % NumRecipes;
+
+    // Asked for, not done. The label moves when the altar's choice replicates
+    // back and fires OnRecipeChanged.
+    Controller->Server_SetRuneAltarRecipe(Altar.Get(), NextIndex);
+}
+
 void URuneAltarWidget::RefreshInfusionControls()
 {
+    const bool bValidAltar = Altar.IsValid();
+
+    if (IsValid(RecipeLabel))
+    {
+        const URuneItemData* Rune = bValidAltar ? Altar->GetSelectedRune() : nullptr;
+
+        RecipeLabel->SetText(IsValid(Rune) ? Rune->DisplayName : FText::GetEmpty());
+    }
+
+    const URuneAltarInventoryComponent* AltarInventory = bValidAltar ? Altar->GetAltarInventory() : nullptr;
+    const bool bHasChoice = IsValid(AltarInventory) && AltarInventory->Recipes.Num() > 1;
+
+    for (UButton* StepButton : { PreviousRecipeButton, NextRecipeButton })
+    {
+        if (IsValid(StepButton))
+        {
+            StepButton->SetIsEnabled(bHasChoice);
+        }
+    }
+
     if (!IsValid(StartInfusionButton)) { return; }
 
-    const bool bValidAltar = Altar.IsValid();
     const bool bInfusing = bValidAltar && Altar->IsInfusing();
 
     // A running altar can always be stopped; a stopped one needs a whole tick's

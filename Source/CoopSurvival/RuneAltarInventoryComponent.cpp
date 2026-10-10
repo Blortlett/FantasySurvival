@@ -22,6 +22,23 @@ URuneAltarInventoryComponent::URuneAltarInventoryComponent()
     NumSlots = 2;
 }
 
+void URuneAltarInventoryComponent::PostLoad()
+{
+    Super::PostLoad();
+
+#if WITH_EDITORONLY_DATA
+    if (Recipes.Num() == 0 && Infusion.IsComplete())
+    {
+        Recipes.Add(Infusion);
+    }
+#endif
+}
+
+const FRuneInfusionRecipe* URuneAltarInventoryComponent::GetRecipe(int32 _Index) const
+{
+    return Recipes.IsValidIndex(_Index) ? &Recipes[_Index] : nullptr;
+}
+
 ERuneAltarSlotRole URuneAltarInventoryComponent::GetSlotRole(int32 _SlotIndex) const
 {
     return (_SlotIndex == InputSlotIndex) ? ERuneAltarSlotRole::Input : ERuneAltarSlotRole::Output;
@@ -37,20 +54,20 @@ int32 URuneAltarInventoryComponent::GetRawRuneCount() const
     return (InputSlot && !InputSlot->IsEmpty()) ? InputSlot->Quantity : 0;
 }
 
-bool URuneAltarInventoryComponent::HasRoomForYield() const
+bool URuneAltarInventoryComponent::HasRoomForYield(const FRuneInfusionRecipe& _Recipe) const
 {
-    if (!Infusion.IsComplete()) { return false; }
+    if (!_Recipe.IsComplete()) { return false; }
 
     const FInventorySlot* OutputSlot = GetSlot(OutputSlotIndex);
     if (!OutputSlot) { return false; }
 
     // A leftover of some other element blocks the slot outright. Nothing clears
     // it but a player taking it out.
-    if (!OutputSlot->IsEmpty() && OutputSlot->ItemDef != Infusion.InfusedRune) { return false; }
+    if (!OutputSlot->IsEmpty() && OutputSlot->ItemDef != _Recipe.InfusedRune) { return false; }
 
     const int32 Existing = OutputSlot->IsEmpty() ? 0 : OutputSlot->Quantity;
 
-    return Infusion.InfusedRune->MaxStackSize - Existing >= Infusion.InfusedRuneYield;
+    return _Recipe.InfusedRune->MaxStackSize - Existing >= _Recipe.InfusedRuneYield;
 }
 
 bool URuneAltarInventoryComponent::CanAcceptItemInSlot(int32 _SlotIndex, const UItemDefinition* _ItemDef) const
@@ -61,9 +78,12 @@ bool URuneAltarInventoryComponent::CanAcceptItemInSlot(int32 _SlotIndex, const U
     switch (GetSlotRole(_SlotIndex))
     {
     case ERuneAltarSlotRole::Input:
-        // Matched against the recipe's own input, so an altar that has been
-        // given a raw material takes that one and nothing else
-        return IsValid(Infusion.RawRune) && _ItemDef == Infusion.RawRune;
+        // Matched against the recipes' own inputs, so an altar takes the raw
+        // materials it has been given recipes for and nothing else
+        return Recipes.ContainsByPredicate([_ItemDef](const FRuneInfusionRecipe& Recipe)
+        {
+            return IsValid(Recipe.RawRune) && Recipe.RawRune == _ItemDef;
+        });
 
     case ERuneAltarSlotRole::Output:
         // The infusion tick writes here through AddItemToSlot, which never asks

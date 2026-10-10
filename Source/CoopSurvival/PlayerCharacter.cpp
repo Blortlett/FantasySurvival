@@ -305,6 +305,12 @@ void APlayerCharacter::BeginPlay()
 	if (IsValid(HotbarComponent))
 	{
 		HotbarComponent->OnActiveSlotChanged.AddDynamic(this, &APlayerCharacter::HandleActiveSlotChanged);
+
+		// The server keeps the spell choices; clients receive them already pruned
+		if (HasAuthority())
+		{
+			HotbarComponent->OnSlotChanged.AddDynamic(this, &APlayerCharacter::HandleHotbarSlotChanged);
+		}
 	}
 
 	// Hand the equipment component what it drives. Everything past this point —
@@ -624,10 +630,9 @@ void APlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	// The owner already knows — it set the value before asking the server
 	DOREPLIFETIME_CONDITION(APlayerCharacter, IsAiming, COND_SkipOwner);
 
-	// To everyone rather than to the owner alone. The owner is the only one who
-	// needs it to cast, but Phase 2 wants the other players to be able to see
-	// which element is in your hand before it arrives in theirs.
-	DOREPLIFETIME(APlayerCharacter, SelectedRune);
+	// To everyone rather than to the owner alone: every machine animates this
+	// player's casts, and the chosen spell decides which montages that is
+	DOREPLIFETIME(APlayerCharacter, HotbarSpellChoices);
 	DOREPLIFETIME(APlayerCharacter, bCastSustained);
 	DOREPLIFETIME(APlayerCharacter, SustainSlot);
 }
@@ -1059,9 +1064,9 @@ const FCastMontageSet& APlayerCharacter::GetCastMontages(ECastSlot _Slot) const
 {
 	static const FCastMontageSet Empty;
 
-	const UWandItemData* Wand = GetEquippedWand();
+	const UAttackTypeData* Attack = GetCastAttack(_Slot);
 
-	return Wand ? Wand->GetCastMontages(_Slot) : Empty;
+	return IsValid(Attack) ? Attack->CastMontages : Empty;
 }
 
 void APlayerCharacter::BeginCastAnim(ECastSlot _Slot)
@@ -1117,11 +1122,11 @@ void APlayerCharacter::PlayCastHold()
 	AnimInstance->Montage_SetNextSection(FirstSection, FirstSection, ActiveCastMontages.Hold);
 }
 
-void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot)
+void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, UAttackTypeData* _Attack, ECastSlot _Slot)
 {
-	if (!IsValid(_Wand)) { return; }
+	if (!IsValid(_Wand) || !IsValid(_Attack)) { return; }
 
-	const FCastMontageSet& Montages = _Wand->GetCastMontages(_Slot);
+	const FCastMontageSet& Montages = _Attack->CastMontages;
 
 	// The button the notify belongs to. A notify carries nothing with it, so the
 	// slot the animation was started for is how PerformSpellCast finds one.
@@ -1177,7 +1182,7 @@ void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot)
 		? 0.0f
 		: FMath::Clamp(Montages.Cycle[Step].ContinuedStartSeconds, 0.0f, Swing->GetPlayLength());
 
-	const float PlayRate = GetCyclePlayRate(_Wand, _Slot, Swing, StartTime);
+	const float PlayRate = GetCyclePlayRate(_Attack, Swing, StartTime);
 
 	AnimInstance->Montage_Play(Swing, PlayRate, EMontagePlayReturnType::MontageLength, StartTime);
 
@@ -1195,14 +1200,15 @@ void APlayerCharacter::PlayCastMontage(UWandItemData* _Wand, ECastSlot _Slot)
 	AnimInstance->Montage_SetBlendingOutDelegate(BlendingOut, Swing);
 }
 
-float APlayerCharacter::GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _Slot, const UAnimMontage* _Swing, float _StartTime) const
+float APlayerCharacter::GetCyclePlayRate(const UAttackTypeData* _Attack, const UAnimMontage* _Swing, float _StartTime) const
 {
-	const FCastMontageSet& Montages = _Wand->GetCastMontages(_Slot);
+	if (!IsValid(_Attack) || !_Swing) { return 1.0f; }
 
-	if (!Montages.bScaleCycleToCooldown || !_Swing) { return 1.0f; }
+	const FCastMontageSet& Montages = _Attack->CastMontages;
 
-	const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
-	if (!IsValid(AttackType) || AttackType->Cooldown <= 0.0f) { return 1.0f; }
+	if (!Montages.bScaleCycleToCooldown) { return 1.0f; }
+
+	if (_Attack->Cooldown <= 0.0f) { return 1.0f; }
 
 	// Measured over the part that plays rather than the whole clip. A swing
 	// entered partway through has less left to fill the cooldown with, and
@@ -1223,12 +1229,12 @@ float APlayerCharacter::GetCyclePlayRate(const UWandItemData* _Wand, ECastSlot _
 		}
 	}
 
-	Overlap = FMath::Min(Overlap, AttackType->Cooldown);
+	Overlap = FMath::Min(Overlap, _Attack->Cooldown);
 
 	// Stretched to the cooldown plus that overlap, so the chain has no dead air
 	// between swings. Outside the bounds the clip keeps its own speed and the
 	// seam shows instead.
-	return FMath::Clamp(SwingLength / (AttackType->Cooldown + Overlap), Montages.MinCyclePlayRate, Montages.MaxCyclePlayRate);
+	return FMath::Clamp(SwingLength / (_Attack->Cooldown + Overlap), Montages.MinCyclePlayRate, Montages.MaxCyclePlayRate);
 }
 
 void APlayerCharacter::PlayCastRecover()
@@ -1887,32 +1893,111 @@ UWandItemData* APlayerCharacter::GetEquippedWand() const
 		: nullptr;
 }
 
-TArray<URuneItemData*> APlayerCharacter::GetCarriedRunes() const
+UAttackTypeData* APlayerCharacter::GetCastAttack(ECastSlot _Slot) const
 {
-	TArray<URuneItemData*> Runes;
+	const UWandItemData* Wand = GetEquippedWand();
+	if (!Wand) { return nullptr; }
 
-	// Hotbar before backpack, so a cycle key walks the runes in the order the
-	// player has them laid out rather than in whatever order they were picked
-	// up. Duplicates collapse: the same element in two stacks is one choice.
-	const UInventoryComponent* Sources[] = { HotbarComponent, InventoryComponent };
+	if (_Slot == ECastSlot::Secondary) { return Wand->SecondaryAttackType; }
 
-	for (const UInventoryComponent* Source : Sources)
+	const int32 ActiveSlot = IsValid(HotbarComponent) ? HotbarComponent->GetActiveSlotIndex() : INDEX_NONE;
+
+	// A choice is only good for the weapon it was made with. One left behind
+	// for a weapon that no longer lists it is passed over rather than cast.
+	for (const FHotbarSpellChoice& Choice : HotbarSpellChoices)
 	{
-		if (!IsValid(Source)) { continue; }
-
-		for (int32 SlotIndex = 0; SlotIndex < Source->GetNumSlots(); ++SlotIndex)
+		if (Choice.SlotIndex == ActiveSlot && Wand->CanCastPrimary(Choice.Attack))
 		{
-			const FInventorySlot* Slot = Source->GetSlot(SlotIndex);
-			if (!Slot || Slot->IsEmpty()) { continue; }
-
-			if (URuneItemData* Rune = Cast<URuneItemData>(Slot->ItemDef))
-			{
-				Runes.AddUnique(Rune);
-			}
+			return Choice.Attack;
 		}
 	}
 
-	return Runes;
+	return Wand->GetDefaultPrimaryAttack();
+}
+
+bool APlayerCharacter::CanAffordCast(const UAttackTypeData* _Attack) const
+{
+	return IsValid(_Attack)
+		&& IsValid(_Attack->CostRune)
+		&& CountCarriedRunes(_Attack->CostRune) >= _Attack->RuneCost;
+}
+
+void APlayerCharacter::SelectPrimaryAttack(UAttackTypeData* _Attack)
+{
+	const UWandItemData* Wand = GetEquippedWand();
+	if (!Wand || !Wand->CanCastPrimary(_Attack)) { return; }
+
+	// A wind-up or a shield started as one spell cannot finish as another
+	if (bCastSustained) { return; }
+
+	if (!IsValid(HotbarComponent)) { return; }
+
+	SetHotbarSpellChoice(HotbarComponent->GetActiveSlotIndex(), _Attack);
+
+	if (!HasAuthority())
+	{
+		Server_SelectPrimaryAttack(_Attack);
+	}
+}
+
+bool APlayerCharacter::Server_SelectPrimaryAttack_Validate(UAttackTypeData* _Attack)
+{
+	return true;
+}
+
+void APlayerCharacter::Server_SelectPrimaryAttack_Implementation(UAttackTypeData* _Attack)
+{
+	// Checked against the server's own copy of the weapon in hand. A spell that
+	// weapon does not list is refused, however it was asked for.
+	const UWandItemData* Wand = GetEquippedWand();
+	if (!Wand || !Wand->CanCastPrimary(_Attack)) { return; }
+
+	if (bCastSustained || !IsValid(HotbarComponent)) { return; }
+
+	SetHotbarSpellChoice(HotbarComponent->GetActiveSlotIndex(), _Attack);
+}
+
+void APlayerCharacter::SetHotbarSpellChoice(int32 _SlotIndex, UAttackTypeData* _Attack)
+{
+	if (_SlotIndex == INDEX_NONE) { return; }
+
+	FHotbarSpellChoice* Existing = HotbarSpellChoices.FindByPredicate(
+		[_SlotIndex](const FHotbarSpellChoice& Choice) { return Choice.SlotIndex == _SlotIndex; });
+
+	if (!Existing)
+	{
+		Existing = &HotbarSpellChoices.AddDefaulted_GetRef();
+		Existing->SlotIndex = _SlotIndex;
+	}
+
+	Existing->Attack = _Attack;
+
+	// An OnRep never runs on the machine that made the change
+	OnSpellSelectionChanged.Broadcast();
+}
+
+void APlayerCharacter::HandleHotbarSlotChanged(int32 _SlotIndex)
+{
+	const int32 CountBefore = HotbarSpellChoices.Num();
+
+	if (_SlotIndex == INDEX_NONE)
+	{
+		HotbarSpellChoices.Reset();
+	}
+	else
+	{
+		HotbarSpellChoices.RemoveAll([_SlotIndex](const FHotbarSpellChoice& Choice) { return Choice.SlotIndex == _SlotIndex; });
+	}
+
+	if (HotbarSpellChoices.Num() != CountBefore)
+	{
+		OnSpellSelectionChanged.Broadcast();
+	}
+}
+
+void APlayerCharacter::OnRep_HotbarSpellChoices()
+{
+	OnSpellSelectionChanged.Broadcast();
 }
 
 int32 APlayerCharacter::CountCarriedRunes(const URuneItemData* _Rune) const
@@ -1963,18 +2048,6 @@ bool APlayerCharacter::SpendRunes(URuneItemData* _Rune, int32 _Count)
 	return Remaining <= 0;
 }
 
-URuneItemData* APlayerCharacter::ResolveCastRune() const
-{
-	// An explicit choice stands even when the player has run out of it. That is
-	// a cast that fails for a reason they can name, where quietly switching
-	// them to another element would not be.
-	if (IsValid(SelectedRune)) { return SelectedRune; }
-
-	const TArray<URuneItemData*> Runes = GetCarriedRunes();
-
-	return Runes.Num() > 0 ? Runes[0] : nullptr;
-}
-
 bool APlayerCharacter::IsCastOffCooldown(float _LastCastTime, float _Cooldown) const
 {
 	const UWorld* World = GetWorld();
@@ -1983,37 +2056,39 @@ bool APlayerCharacter::IsCastOffCooldown(float _LastCastTime, float _Cooldown) c
 	return (World->GetTimeSeconds() - _LastCastTime) >= _Cooldown;
 }
 
-void APlayerCharacter::PlayCastFizzle(UWandItemData* _Wand) const
+void APlayerCharacter::PlayCastFizzle(const UAttackTypeData* _Attack) const
 {
 	if (!IsLocallyControlled()) { return; }
 
-	if (!IsValid(_Wand) || !IsValid(_Wand->FizzleSound)) { return; }
+	if (!IsValid(_Attack) || !IsValid(_Attack->Feedback.FizzleSound)) { return; }
 
-	UGameplayStatics::PlaySoundAtLocation(this, _Wand->FizzleSound, GetActorLocation());
+	UGameplayStatics::PlaySoundAtLocation(this, _Attack->Feedback.FizzleSound, GetActorLocation());
 }
 
-void APlayerCharacter::PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot, float _ChargeAlpha)
+void APlayerCharacter::PlayCastFeedback(UWandItemData* _Wand, UAttackTypeData* _Attack, ECastSlot _Slot, float _ChargeAlpha)
 {
-	if (!IsValid(_Wand) || !IsValid(_Rune)) { return; }
+	if (!IsValid(_Wand) || !IsValid(_Attack)) { return; }
 
-	PlayCastMontage(_Wand, _Slot);
+	PlayCastMontage(_Wand, _Attack, _Slot);
 
-	PlayCastEffects(_Wand, _Rune);
+	PlayCastEffects(_Attack);
 
-	PlayCastCameraKick(_Wand, _ChargeAlpha);
+	PlayCastCameraKick(_Attack, _ChargeAlpha);
 }
 
-void APlayerCharacter::PlayCastCameraKick(UWandItemData* _Wand, float _ChargeAlpha)
+void APlayerCharacter::PlayCastCameraKick(UAttackTypeData* _Attack, float _ChargeAlpha)
 {
-	if (!IsLocallyControlled() || !IsValid(_Wand)) { return; }
+	if (!IsLocallyControlled() || !IsValid(_Attack)) { return; }
 
-	if (_Wand->CastCameraShake)
+	const FCastFeedback& Feedback = _Attack->Feedback;
+
+	if (Feedback.CastCameraShake)
 	{
 		if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
 		{
-			const float ShakeScale = FMath::Lerp(1.0f, _Wand->FullChargeCastShakeScale, _ChargeAlpha);
+			const float ShakeScale = FMath::Lerp(1.0f, Feedback.FullChargeCastShakeScale, _ChargeAlpha);
 
-			CameraManager->StartCameraShake(_Wand->CastCameraShake, ShakeScale);
+			CameraManager->StartCameraShake(Feedback.CastCameraShake, ShakeScale);
 		}
 	}
 
@@ -2023,10 +2098,10 @@ void APlayerCharacter::PlayCastCameraKick(UWandItemData* _Wand, float _ChargeAlp
 	// leaves the offset alone.
 	if (_ChargeAlpha > 0.0f)
 	{
-		CastFOVOffset = _Wand->FullChargeFOVKick * _ChargeAlpha;
+		CastFOVOffset = Feedback.FullChargeFOVKick * _ChargeAlpha;
 	}
 
-	CastFOVRecoverSpeed = _Wand->FOVRecoverSpeed;
+	CastFOVRecoverSpeed = Feedback.FOVRecoverSpeed;
 }
 
 APlayerCameraManager* APlayerCharacter::GetLocalCameraManager() const
@@ -2042,7 +2117,7 @@ void APlayerCharacter::UpdateChargeFeedback(float _DeltaTime)
 {
 	const bool Charging = !bIsDead && IsCharging();
 
-	UWandItemData* Wand = Charging ? GetEquippedWand() : nullptr;
+	UAttackTypeData* Attack = Charging ? GetCastAttack(SustainSlot) : nullptr;
 
 	// A wind-up that ended and another that began between two frames never
 	// show as a falling edge, so a new start time is a new wind-up too
@@ -2055,16 +2130,16 @@ void APlayerCharacter::UpdateChargeFeedback(float _DeltaTime)
 
 	if (Charging && !bChargeFeedbackActive)
 	{
-		StartChargeFeedback(Wand);
+		StartChargeFeedback(Attack);
 	}
 
 	const float ChargeAlpha = Charging ? GetChargeAlpha() : 0.0f;
 
-	if (Charging && IsValid(Wand))
+	if (Charging && IsValid(Attack))
 	{
 		if (IsValid(ChargeAudio) && ChargeAudio->IsPlaying())
 		{
-			ChargeAudio->SetFloatParameter(Wand->ChargeAlphaParameterName, ChargeAlpha);
+			ChargeAudio->SetFloatParameter(Attack->Feedback.ChargeAlphaParameterName, ChargeAlpha);
 		}
 
 		// Squared, so the shake is barely there through the early part of the
@@ -2080,23 +2155,23 @@ void APlayerCharacter::UpdateChargeFeedback(float _DeltaTime)
 
 			if (GetNetMode() != NM_DedicatedServer)
 			{
-				if (IsValid(Wand->ChargeReadySound))
+				if (IsValid(Attack->Feedback.ChargeReadySound))
 				{
-					UGameplayStatics::PlaySoundAtLocation(this, Wand->ChargeReadySound, GetSoundLocation());
+					UGameplayStatics::PlaySoundAtLocation(this, Attack->Feedback.ChargeReadySound, GetSoundLocation());
 				}
 
-				if (IsValid(ChargeReadyAudio) && IsValid(Wand->ChargeReadyLoopSound))
+				if (IsValid(ChargeReadyAudio) && IsValid(Attack->Feedback.ChargeReadyLoopSound))
 				{
-					ChargeReadyAudio->SetSound(Wand->ChargeReadyLoopSound);
-					ChargeReadyAudio->FadeIn(Wand->ChargeReadyLoopFadeInSeconds);
+					ChargeReadyAudio->SetSound(Attack->Feedback.ChargeReadyLoopSound);
+					ChargeReadyAudio->FadeIn(Attack->Feedback.ChargeReadyLoopFadeInSeconds);
 				}
 			}
 
-			if (Wand->ChargeReadyCameraShake)
+			if (Attack->Feedback.ChargeReadyCameraShake)
 			{
 				if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
 				{
-					CameraManager->StartCameraShake(Wand->ChargeReadyCameraShake);
+					CameraManager->StartCameraShake(Attack->Feedback.ChargeReadyCameraShake);
 				}
 			}
 		}
@@ -2107,10 +2182,10 @@ void APlayerCharacter::UpdateChargeFeedback(float _DeltaTime)
 	// The zoom follows the charge directly while it runs. Once it stops, the
 	// offset — the zoom left behind by a fizzle, or a release's kick — settles
 	// back to nothing.
-	if (Charging && IsValid(Wand))
+	if (Charging && IsValid(Attack))
 	{
-		CastFOVOffset = -Wand->ChargeFOVZoom * ChargeAlpha;
-		CastFOVRecoverSpeed = Wand->FOVRecoverSpeed;
+		CastFOVOffset = -Attack->Feedback.ChargeFOVZoom * ChargeAlpha;
+		CastFOVRecoverSpeed = Attack->Feedback.FOVRecoverSpeed;
 	}
 	else if (_DeltaTime > 0.0f)
 	{
@@ -2153,28 +2228,30 @@ void APlayerCharacter::UpdateChargeMovement(float _DeltaTime)
 	}
 }
 
-void APlayerCharacter::StartChargeFeedback(UWandItemData* _Wand)
+void APlayerCharacter::StartChargeFeedback(UAttackTypeData* _Attack)
 {
 	bChargeFeedbackActive = true;
 	bChargeReadyPlayed = false;
 	ChargeFeedbackStartTime = SustainSinceTime;
 
-	if (!IsValid(_Wand)) { return; }
+	if (!IsValid(_Attack)) { return; }
+
+	const FCastFeedback& Feedback = _Attack->Feedback;
 
 	// Every machine with ears hears the loop, not only the caster's. It is the
 	// warning that a staff is about to fire.
-	if (GetNetMode() != NM_DedicatedServer && IsValid(ChargeAudio) && IsValid(_Wand->ChargeLoopSound))
+	if (GetNetMode() != NM_DedicatedServer && IsValid(ChargeAudio) && IsValid(Feedback.ChargeLoopSound))
 	{
-		ChargeAudio->SetSound(_Wand->ChargeLoopSound);
-		ChargeAudio->SetFloatParameter(_Wand->ChargeAlphaParameterName, 0.0f);
+		ChargeAudio->SetSound(Feedback.ChargeLoopSound);
+		ChargeAudio->SetFloatParameter(Feedback.ChargeAlphaParameterName, 0.0f);
 		ChargeAudio->Play();
 	}
 
-	if (_Wand->ChargeCameraShake)
+	if (Feedback.ChargeCameraShake)
 	{
 		if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
 		{
-			ChargeShakeInstance = CameraManager->StartCameraShake(_Wand->ChargeCameraShake);
+			ChargeShakeInstance = CameraManager->StartCameraShake(Feedback.ChargeCameraShake);
 		}
 	}
 }
@@ -2204,16 +2281,18 @@ void APlayerCharacter::StopChargeFeedback()
 	ChargeShakeInstance = nullptr;
 }
 
-void APlayerCharacter::PlayCastEffects(UWandItemData* _Wand, URuneItemData* _Rune)
+void APlayerCharacter::PlayCastEffects(UAttackTypeData* _Attack)
 {
-	if (!IsValid(_Wand) || !IsValid(_Rune)) { return; }
+	if (!IsValid(_Attack)) { return; }
 
-	if (IsValid(_Wand->CastSound) && IsValid(SoundReplicationComponent))
+	const FCastFeedback& Feedback = _Attack->Feedback;
+
+	if (IsValid(Feedback.CastSound) && IsValid(SoundReplicationComponent))
 	{
-		SoundReplicationComponent->PlaySoundAtLocation(_Wand->CastSound, GetSoundLocation());
+		SoundReplicationComponent->PlaySoundAtLocation(Feedback.CastSound, GetSoundLocation());
 	}
 
-	if (!IsValid(_Wand->CastEffect)) { return; }
+	if (!IsValid(Feedback.CastEffect)) { return; }
 
 	// In front of the view rather than at a socket on the wand. The held mesh
 	// the caster sees is the first person copy and the one everyone else sees
@@ -2224,7 +2303,7 @@ void APlayerCharacter::PlayCastEffects(UWandItemData* _Wand, URuneItemData* _Run
 
 	UNiagaraComponent* Burst = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 		GetWorld(),
-		_Wand->CastEffect,
+		Feedback.CastEffect,
 		EffectLocation,
 		GetBaseAimRotation(),
 		FVector(1.0f),
@@ -2238,25 +2317,23 @@ void APlayerCharacter::PlayCastEffects(UWandItemData* _Wand, URuneItemData* _Run
 	// before it exists
 	if (IsValid(Burst))
 	{
-		Burst->SetVariableLinearColor(_Wand->ColourParameterName, _Rune->ProjectileColour);
+		Burst->SetVariableLinearColor(Feedback.ColourParameterName, _Attack->GetSpellColour());
 	}
 }
 
 bool APlayerCharacter::TryCast(UWandItemData* _Wand, ECastSlot _Slot)
 {
-	UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
-	URuneItemData* Rune = ResolveCastRune();
+	UAttackTypeData* AttackType = GetCastAttack(_Slot);
 
 	FCastSlotState& State = LocalState(_Slot);
 
-	// No runes at all, a button the weapon grants nothing on, the cooldown
-	// still running, or not enough of the rune being cast. They are one thing
-	// from where the player is standing — a cast that did not happen.
+	// A button the weapon grants nothing on, the cooldown still running, or not
+	// enough of the spell's rune. They are one thing from where the player is
+	// standing — a cast that did not happen.
 	const bool CanCast =
-		IsValid(Rune)
-		&& IsValid(AttackType)
+		IsValid(AttackType)
 		&& IsCastOffCooldown(State.LastCastTime, AttackType->Cooldown)
-		&& CountCarriedRunes(Rune) >= AttackType->RuneCost;
+		&& CanAffordCast(AttackType);
 
 	if (!CanCast) { return false; }
 
@@ -2282,11 +2359,11 @@ bool APlayerCharacter::TryCast(UWandItemData* _Wand, ECastSlot _Slot)
 	// at the notify, so the sound and the burst land with the spell.
 	if (State.bAwaitingCastNotify)
 	{
-		PlayCastMontage(_Wand, _Slot);
+		PlayCastMontage(_Wand, AttackType, _Slot);
 	}
 	else
 	{
-		PlayCastFeedback(_Wand, Rune, _Slot);
+		PlayCastFeedback(_Wand, AttackType, _Slot);
 	}
 
 	Server_BeginCast(_Slot);
@@ -2302,13 +2379,11 @@ void APlayerCharacter::BeginCast(UWandItemData* _Wand, ECastSlot _Slot)
 	// that lowers it and never a path out of here
 	LocalState(_Slot).bButtonDown = true;
 
-	UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
+	UAttackTypeData* AttackType = GetCastAttack(_Slot);
 
-	if (!IsValid(AttackType))
-	{
-		PlayCastFizzle(_Wand);
-		return;
-	}
+	// A weapon granting nothing on this button has no fizzle of its own to
+	// play, so the press does nothing at all
+	if (!IsValid(AttackType)) { return; }
 
 	// A delivery that stands on the button raises the state for it whether or
 	// not the press itself casts anything. A wind-up spends nothing and pays on
@@ -2319,16 +2394,13 @@ void APlayerCharacter::BeginCast(UWandItemData* _Wand, ECastSlot _Slot)
 	{
 		FCastSlotState& State = LocalState(_Slot);
 
-		URuneItemData* Rune = ResolveCastRune();
-
 		const bool CanStart =
-			IsValid(Rune)
-			&& IsCastOffCooldown(State.LastCastTime, AttackType->Cooldown)
-			&& CountCarriedRunes(Rune) >= AttackType->RuneCost;
+			IsCastOffCooldown(State.LastCastTime, AttackType->Cooldown)
+			&& CanAffordCast(AttackType);
 
 		if (!CanStart)
 		{
-			PlayCastFizzle(_Wand);
+			PlayCastFizzle(AttackType);
 			return;
 		}
 
@@ -2355,7 +2427,7 @@ void APlayerCharacter::BeginCast(UWandItemData* _Wand, ECastSlot _Slot)
 
 			SetCastSustained(false, _Slot);
 
-			PlayCastFizzle(_Wand);
+			PlayCastFizzle(AttackType);
 		}
 
 		return;
@@ -2363,7 +2435,7 @@ void APlayerCharacter::BeginCast(UWandItemData* _Wand, ECastSlot _Slot)
 
 	if (!TryCast(_Wand, _Slot))
 	{
-		PlayCastFizzle(_Wand);
+		PlayCastFizzle(AttackType);
 	}
 }
 
@@ -2371,7 +2443,7 @@ void APlayerCharacter::HoldCast(UWandItemData* _Wand, ECastSlot _Slot)
 {
 	if (bIsDead || !IsValid(_Wand)) { return; }
 
-	const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
+	const UAttackTypeData* AttackType = GetCastAttack(_Slot);
 	if (!IsValid(AttackType)) { return; }
 
 	// A cast that stands on the button started on the press and is running
@@ -2404,31 +2476,29 @@ void APlayerCharacter::EndCast(UWandItemData* _Wand, ECastSlot _Slot)
 
 		SetCastSustained(false, _Slot);
 
-		const UAttackTypeData* AttackType = _Wand->GetAttackType(_Slot);
+		UAttackTypeData* AttackType = GetCastAttack(_Slot);
 
 		// Only a wind-up is thrown by the release. A delivery that went off on
 		// the press has already been paid for and already made its noise, and
 		// only has to stop.
 		if (IsValid(AttackType) && AttackType->GetMaxChargeSeconds() > 0.0f)
 		{
-			URuneItemData* Rune = ResolveCastRune();
-
 			// The local half of what the release throws. How long the wind-up
 			// actually ran is the server's measurement — this one only decides
 			// whether the caster hears a cast or a fizzle.
 			const float HeldSeconds = GetWorld()->GetTimeSeconds() - State.SustainStartTime;
 
-			if (IsValid(Rune) && HeldSeconds >= AttackType->GetMinChargeSeconds())
+			if (CanAffordCast(AttackType) && HeldSeconds >= AttackType->GetMinChargeSeconds())
 			{
 				State.LastCastTime = GetWorld()->GetTimeSeconds();
 
 				const float ChargeAlpha = FMath::Clamp(HeldSeconds / AttackType->GetMaxChargeSeconds(), 0.0f, 1.0f);
 
-				PlayCastFeedback(_Wand, Rune, _Slot, ChargeAlpha);
+				PlayCastFeedback(_Wand, AttackType, _Slot, ChargeAlpha);
 			}
 			else
 			{
-				PlayCastFizzle(_Wand);
+				PlayCastFizzle(AttackType);
 			}
 		}
 	}
@@ -2438,10 +2508,7 @@ void APlayerCharacter::EndCast(UWandItemData* _Wand, ECastSlot _Slot)
 
 bool APlayerCharacter::ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType, float _ChargeSeconds, bool _bRateAlreadySettled)
 {
-	if (!IsValid(_AttackType)) { return false; }
-
-	URuneItemData* Rune = ResolveCastRune();
-	if (!IsValid(Rune)) { return false; }
+	if (!IsValid(_AttackType) || !IsValid(_AttackType->CostRune)) { return false; }
 
 	FCastSlotState& State = ServerState(_Slot);
 
@@ -2449,14 +2516,14 @@ bool APlayerCharacter::ServerCast(ECastSlot _Slot, UAttackTypeData* _AttackType,
 
 	// Paid for before it happens, and nothing is taken from a player who cannot
 	// afford the whole cost
-	if (!SpendRunes(Rune, _AttackType->RuneCost)) { return false; }
+	if (!SpendRunes(_AttackType->CostRune, _AttackType->RuneCost)) { return false; }
 
 	if (!_bRateAlreadySettled)
 	{
 		State.LastCastTime = GetWorld()->GetTimeSeconds();
 	}
 
-	_AttackType->Execute(this, Rune, _ChargeSeconds);
+	_AttackType->Execute(this, _ChargeSeconds);
 
 	return true;
 }
@@ -2479,8 +2546,6 @@ void APlayerCharacter::CancelCasts()
 
 	if (!HasAuthority()) { return; }
 
-	UWandItemData* Wand = GetEquippedWand();
-
 	SetCastSustained(false, SustainSlot);
 
 	for (uint8 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
@@ -2492,9 +2557,7 @@ void APlayerCharacter::CancelCasts()
 		State.bSustaining = false;
 		State.bAwaitingCastNotify = false;
 
-		if (!Wand) { continue; }
-
-		if (UAttackTypeData* AttackType = Wand->GetAttackType(Slot))
+		if (UAttackTypeData* AttackType = GetCastAttack(Slot))
 		{
 			AttackType->OnRelease(this);
 		}
@@ -2527,10 +2590,7 @@ void APlayerCharacter::Server_BeginCast_Implementation(ECastSlot _Slot)
 	// server's own copy of this pawn — the weapon from its equipment component,
 	// the element from its replicated selection and its own inventory — the
 	// same way Server_ToolHit reads the axe from the server's own hotbar.
-	UWandItemData* Wand = GetEquippedWand();
-	if (!Wand) { return; }
-
-	UAttackTypeData* AttackType = Wand->GetAttackType(_Slot);
+	UAttackTypeData* AttackType = GetCastAttack(_Slot);
 	if (!IsValid(AttackType)) { return; }
 
 	// A wind-up is timed here and nowhere else. A client that could report how
@@ -2593,10 +2653,7 @@ bool APlayerCharacter::Server_EndCast_Validate(ECastSlot _Slot)
 
 void APlayerCharacter::Server_EndCast_Implementation(ECastSlot _Slot)
 {
-	UWandItemData* Wand = GetEquippedWand();
-	if (!Wand) { return; }
-
-	UAttackTypeData* AttackType = Wand->GetAttackType(_Slot);
+	UAttackTypeData* AttackType = GetCastAttack(_Slot);
 	if (!IsValid(AttackType)) { return; }
 
 	FCastSlotState& State = ServerState(_Slot);
@@ -2639,8 +2696,7 @@ void APlayerCharacter::PerformSpellCast()
 	// why the cast is asked for over the wire rather than run where it fires.
 	if (!IsLocallyControlled()) { return; }
 
-	UWandItemData* Wand = GetEquippedWand();
-	if (!IsValid(Wand)) { return; }
+	if (!GetEquippedWand()) { return; }
 
 	// A notify carries nothing with it, and the wind-up playing is the one this
 	// pawn started, so the button it belongs to is the one the animation is on.
@@ -2673,11 +2729,11 @@ void APlayerCharacter::PerformSpellCast()
 	// The animation is already running — it is the one this notify fired from.
 	// What waited for it is the noise and the burst, so they land with the
 	// spell rather than with the press that started the gesture.
-	if (URuneItemData* Rune = ResolveCastRune())
+	if (UAttackTypeData* AttackType = GetCastAttack(Slot))
 	{
-		PlayCastEffects(Wand, Rune);
+		PlayCastEffects(AttackType);
 
-		PlayCastCameraKick(Wand, 0.0f);
+		PlayCastCameraKick(AttackType, 0.0f);
 	}
 
 	Server_SpellCast(Slot);
@@ -2692,10 +2748,7 @@ void APlayerCharacter::Server_SpellCast_Implementation(ECastSlot _Slot)
 {
 	if (bIsDead) { return; }
 
-	UWandItemData* Wand = GetEquippedWand();
-	if (!Wand) { return; }
-
-	UAttackTypeData* AttackType = Wand->GetAttackType(_Slot);
+	UAttackTypeData* AttackType = GetCastAttack(_Slot);
 	if (!IsValid(AttackType)) { return; }
 
 	FCastSlotState& State = ServerState(_Slot);
@@ -2716,14 +2769,11 @@ void APlayerCharacter::NotifyDeliveryFinished(UAttackTypeData* _Delivery)
 {
 	if (!HasAuthority() || !IsValid(_Delivery)) { return; }
 
-	UWandItemData* Wand = GetEquippedWand();
-	if (!Wand) { return; }
-
 	for (uint8 SlotIndex = 0; SlotIndex < 2; ++SlotIndex)
 	{
 		const ECastSlot Slot = static_cast<ECastSlot>(SlotIndex);
 
-		if (Wand->GetAttackType(Slot) != _Delivery) { continue; }
+		if (GetCastAttack(Slot) != _Delivery) { continue; }
 
 		FCastSlotState& State = ServerState(Slot);
 
@@ -2736,20 +2786,6 @@ void APlayerCharacter::NotifyDeliveryFinished(UAttackTypeData* _Delivery)
 
 		SetCastSustained(false, Slot);
 	}
-}
-
-bool APlayerCharacter::Server_SetSelectedRune_Validate(URuneItemData* _Rune)
-{
-	return true;
-}
-
-void APlayerCharacter::Server_SetSelectedRune_Implementation(URuneItemData* _Rune)
-{
-	SelectedRune = _Rune;
-
-	// An OnRep never runs on the machine that made the change, so the server's
-	// own listeners are told here. A listen server host is both.
-	OnSpellSelectionChanged.Broadcast();
 }
 
 void APlayerCharacter::SetCastSustained(bool _Sustained, ECastSlot _Slot)
@@ -2795,12 +2831,9 @@ bool APlayerCharacter::IsCharging() const
 {
 	if (!bCastSustained) { return false; }
 
-	const UWandItemData* Wand = GetEquippedWand();
-	if (!Wand) { return false; }
-
 	// A shield stands on the same flag without winding anything up. It has no
 	// charge to show and nothing to fill a bar with, so it is not charging.
-	const UAttackTypeData* AttackType = Wand->GetAttackType(SustainSlot);
+	const UAttackTypeData* AttackType = GetCastAttack(SustainSlot);
 
 	return IsValid(AttackType) && AttackType->GetMaxChargeSeconds() > 0.0f;
 }
@@ -2809,10 +2842,7 @@ float APlayerCharacter::GetChargeAlpha() const
 {
 	if (!bCastSustained) { return 0.0f; }
 
-	const UWandItemData* Wand = GetEquippedWand();
-	if (!Wand) { return 0.0f; }
-
-	const UAttackTypeData* AttackType = Wand->GetAttackType(SustainSlot);
+	const UAttackTypeData* AttackType = GetCastAttack(SustainSlot);
 	if (!IsValid(AttackType)) { return 0.0f; }
 
 	const float MaxSeconds = AttackType->GetMaxChargeSeconds();
@@ -2822,11 +2852,6 @@ float APlayerCharacter::GetChargeAlpha() const
 	if (!World) { return 0.0f; }
 
 	return FMath::Clamp((World->GetTimeSeconds() - SustainSinceTime) / MaxSeconds, 0.0f, 1.0f);
-}
-
-void APlayerCharacter::OnRep_SpellSelection()
-{
-	OnSpellSelectionChanged.Broadcast();
 }
 
 void APlayerCharacter::StartAiming()

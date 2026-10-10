@@ -18,21 +18,20 @@ class UNiagaraSystem;
  * A wand or staff. Equippable, so the meshes, sockets, stance and montage all
  * come from the base and a wand is held and animated like any other item.
  *
- * What it adds is two abilities, one per mouse button: an offensive one on the
- * left and a utility one on the right. It is never loaded — the runes that pay
- * for a cast are spent out of the backpack — so a wand has no state of its own
- * and two players holding the same wand are holding the same thing.
+ * What it adds is the spells it can cast: a list on the left button, chosen
+ * between with the spell radial, and one fixed spell on the right. It is never
+ * loaded — the runes that pay for a cast are spent out of the backpack — and it
+ * keeps no record of which spell is chosen. That lives on the player, per
+ * hotbar slot, so two players holding the same wand are holding the same thing.
  *
  * A staff is this class too. Everything that tells a staff from a wand lives in
- * the two attack types rather than here: hold-to-charge is a property of the
- * bolt, a 360 degree arc is a property of the shield. A staff class would add no
- * field and override no function.
+ * the spells it lists: hold-to-charge is a property of the bolt, a 360 degree
+ * arc is a property of the shield. A staff class would add no field and
+ * override no function.
  *
- * Wands carry no damage or cooldown multipliers. A cast's damage is the rune's
- * number and nothing else, so two casts of the same element always land for the
- * same amount and a player who dies to one can say what killed them. Wands
- * differ by which two abilities they grant, which is a difference a player can
- * see in kind rather than guess at in degree.
+ * Wands carry no damage or cooldown multipliers. A cast lands for the spell's
+ * number and nothing else, so two casts of the same spell always land for the
+ * same amount and a player who dies to one can say what killed them.
  */
 UCLASS(BlueprintType)
 class COOPSURVIVAL_API UWandItemData : public UEquippableItemData
@@ -40,162 +39,116 @@ class COOPSURVIVAL_API UWandItemData : public UEquippableItemData
 	GENERATED_BODY()
 
 public:
-	// Left button: the offensive ability. The press casts, and the hold and the
-	// release matter only for an ability that repeats or charges.
+	virtual void PostLoad() override;
+
+	// Left button: the chosen offensive spell. The press casts, and the hold
+	// and the release matter only for a spell that repeats or charges.
 	virtual void UsePrimary(APlayerCharacter* _User) override;
 	virtual void HoldPrimary(APlayerCharacter* _User) override;
 	virtual void ReleasePrimary(APlayerCharacter* _User) override;
 
-	// Right button: the utility ability, which lasts until the button comes up
+	// Right button: the utility spell, which lasts until the button comes up
 	virtual void UseSecondary(APlayerCharacter* _User) override;
 	virtual void ReleaseSecondary(APlayerCharacter* _User) override;
 
-	// A wand with no utility ability authored leaves right click to the
-	// sights, which is what every other equippable does with it
+	// A wand with no utility spell authored leaves right click to the sights,
+	// which is what every other equippable does with it
 	virtual bool HasSecondaryUse() const override { return SecondaryAttackType != nullptr; }
 
 	//
-	// Abilities
+	// Spells
 	//
 
-	// The two deliveries this weapon grants, one per button. Fixed rather than
-	// chosen: what a weapon does is something a player learns once per weapon,
-	// so there is no selection to make and nothing to validate a selection
-	// against.
-	//
-	// Every wand accepts every rune — elements are inventory, not equipment.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Abilities")
-	TObjectPtr<UAttackTypeData> PrimaryAttackType;
+	// Every spell the left button can be set to, in the order the radial lays
+	// them out. The first is what the button casts until the player chooses
+	// another.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Spells")
+	TArray<TObjectPtr<UAttackTypeData>> CastableAttacks;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Abilities")
+	// The right button's spell. Fixed — there is nothing to choose.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Spells")
 	TObjectPtr<UAttackTypeData> SecondaryAttackType;
 
-	// Which ability a button press means. The server asks its own copy of the
-	// equipped wand, so the slot is all a client's cast message has to carry.
+	// What the left button casts with nothing chosen: the first spell listed.
+	// Null for a wand that lists none.
 	UFUNCTION(BlueprintPure, Category = "Wand")
-	UAttackTypeData* GetAttackType(ECastSlot _Slot) const;
+	UAttackTypeData* GetDefaultPrimaryAttack() const;
 
-	//
-	// Animation
-	//
+	// Whether _Attack is one of the spells the left button can be set to
+	UFUNCTION(BlueprintPure, Category = "Wand")
+	bool CanCastPrimary(const UAttackTypeData* _Attack) const;
 
-	// How this weapon is held through a cast that lasts — the staff's wind-up,
-	// the shield being raised and lowered. One set per button, matching the two
-	// abilities above.
+#if WITH_EDITORONLY_DATA
 	//
-	// The animations are here rather than on the attack type because an attack
-	// type is shared by every weapon that grants it and every element it can be
-	// cast with, and an animation is neither of those things: a staff and a
-	// wand raising the same shield are two poses on two different props. A
-	// spell granted by two weapons is authored twice, because it looks
-	// different in two hands.
+	// Pre-Phase 3 fields
 	//
-	// Left empty, the ability animates from the base ActionMontage played once
-	// at the moment the cast goes out — see APlayerCharacter::BeginCastAnim.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Animation")
+	// Where a wand's animation and feedback lived before they moved onto the
+	// spells. Hidden, still loaded and saved, and copied onto this wand's
+	// spells by PostLoad wherever a spell has none of its own. Delete once every
+	// spell asset has been saved with its copy.
+
+	UPROPERTY()
+	TObjectPtr<UAttackTypeData> PrimaryAttackType;
+
+	UPROPERTY()
 	FCastMontageSet PrimaryCastMontages;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Animation")
+	UPROPERTY()
 	FCastMontageSet SecondaryCastMontages;
 
-	// Which set a button's cast animates from. Mirrors GetAttackType, so the
-	// delivery and the animation for one press are looked up the same way.
-	const FCastMontageSet& GetCastMontages(ECastSlot _Slot) const;
-
-	//
-	// Feedback
-	//
-
-	// Played on a cast that goes through, on every machine — the wand's own
-	// noise rather than the element's.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	UPROPERTY()
 	TObjectPtr<USoundBase> CastSound;
 
-	// Played at the caster's hands on a cast that is refused: no runes left, or
-	// the cooldown still running. Heard by the caster alone, since a spell that
-	// never happened is nobody else's business.
-	//
-	// This is the whole of the answer to "why did nothing happen", so a wand
-	// without one leaves the player guessing.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	UPROPERTY()
 	TObjectPtr<USoundBase> FizzleSound;
 
-	// Burst at the wand tip on a cast, tinted with the rune's colour
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	UPROPERTY()
 	TObjectPtr<UNiagaraSystem> CastEffect;
 
-	// Colour parameter on CastEffect that the rune's colour is written into.
-	// Matches ASpellProjectile::ColourParameterName by default, so the burst at
-	// the wand and the bolt that leaves it are the same colour without either
-	// asset being told about the other.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	UPROPERTY()
 	FName ColourParameterName = "SpellColour";
 
-	// Started on the caster's camera on every cast that goes through. Scaled
-	// by the charge the cast was released at, from 1 for an uncharged cast to
-	// FullChargeCastShakeScale for a full one.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	UPROPERTY()
 	TSubclassOf<UCameraShakeBase> CastCameraShake;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	UPROPERTY()
 	float FullChargeCastShakeScale = 2.5f;
 
-	// Degrees the caster's view snaps wider on releasing a full charge, scaled
-	// down for a partial one. Taken from wherever the wind-up's zoom had got
-	// to, so the release reads as the squeeze letting go.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	UPROPERTY()
 	float FullChargeFOVKick = 8.0f;
 
-	// How fast the view settles back to its resting field of view after the
-	// kick. Higher is snappier.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	UPROPERTY()
 	float FOVRecoverSpeed = 10.0f;
 
-	//
-	// Charge feedback
-	//
-	// Runs while a delivery is winding up, off the sustain state every machine
-	// already has. Sounds play on every machine within earshot, because they
-	// are the tell for a staff about to fire. Camera effects play on the
-	// caster's alone.
-
-	// Looped for the whole wind-up, normally a MetaSound
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	UPROPERTY()
 	TObjectPtr<USoundBase> ChargeLoopSound;
 
-	// Float input on ChargeLoopSound that the charge is written into each
-	// frame, 0 at the press and 1 at a full charge
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	UPROPERTY()
 	FName ChargeAlphaParameterName = "ChargeAlpha";
 
-	// Played once, the moment the charge is full
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	UPROPERTY()
 	TObjectPtr<USoundBase> ChargeReadySound;
 
-	// Looped on top of ChargeLoopSound from the moment the charge is full
-	// until the wind-up ends, so a held full charge sounds different from one
-	// still filling
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	UPROPERTY()
 	TObjectPtr<USoundBase> ChargeReadyLoopSound;
 
-	// Seconds ChargeReadyLoopSound takes to fade in from silence
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	UPROPERTY()
 	float ChargeReadyLoopFadeInSeconds = 0.15f;
 
-	// Started on the caster's camera with the wind-up and stopped with it.
-	// Authored as a shake of infinite duration at the strength a full charge
-	// should have — its scale follows the square of the charge, so it is
-	// barely there early on and builds towards the end.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	UPROPERTY()
 	TSubclassOf<UCameraShakeBase> ChargeCameraShake;
 
-	// Played once on the caster's camera when the charge is full
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	UPROPERTY()
 	TSubclassOf<UCameraShakeBase> ChargeReadyCameraShake;
 
-	// Degrees the caster's view closes in by at a full charge. The world's
-	// field of view only — the first person meshes keep theirs, so the scene
-	// narrows and the staff in hand does not.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	UPROPERTY()
 	float ChargeFOVZoom = 6.0f;
+#endif
+
+private:
+#if WITH_EDITORONLY_DATA
+	// Lists the old primary as the only castable spell, and copies the old
+	// montages and feedback onto the spells of a wand whose spells have none
+	void MigrateLegacyCastData();
+#endif
 };

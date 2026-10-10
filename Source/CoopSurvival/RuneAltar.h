@@ -11,14 +11,18 @@ class UAudioComponent;
 class UNiagaraComponent;
 class UPointLightComponent;
 class URuneAltarInventoryComponent;
+class URuneItemData;
+struct FRuneInfusionRecipe;
 
 // Fired on every machine when the altar starts or stops working. The panel's
 // start button and anything else watching the altar hang off this rather than
 // polling.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnRuneAltarInfusingChanged, bool, bIsInfusing);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnRuneAltarRecipeChanged);
 
 /**
- * An altar that infuses raw rune with an element.
+ * An altar that infuses raw rune with an element — any element it has a
+ * recipe for, chosen by the player standing at it.
  *
  * Two halves that never mix. The **server** owns everything that changes: it
  * decides whether the altar may start at all, and every InfuseIntervalSeconds
@@ -55,18 +59,37 @@ public:
     UFUNCTION(BlueprintPure, Category = "Rune Altar")
     bool CanInfuse() const;
 
-    // The colour of the element this altar makes, taken from the rune itself so
-    // a fire altar glows the same orange its projectiles do. Falls back to
-    // IdleGlowColour on an altar with no recipe.
+    // The colour of the element this altar is set to make, taken from the rune
+    // itself so an altar making fire glows the same orange fire spells do.
+    // Falls back to IdleGlowColour on an altar with no recipe.
     UFUNCTION(BlueprintPure, Category = "Rune Altar")
     FLinearColor GetInfusionColour() const;
+
+    // The recipe the altar is set to make, or null on an altar with none
+    const FRuneInfusionRecipe* GetSelectedRecipe() const;
+
+    UFUNCTION(BlueprintPure, Category = "Rune Altar")
+    int32 GetSelectedRecipeIndex() const { return SelectedRecipeIndex; }
+
+    // The rune the altar is set to make, for the panel to name
+    UFUNCTION(BlueprintPure, Category = "Rune Altar")
+    URuneItemData* GetSelectedRune() const;
 
     // Server only. Starting fails when a tick couldn't be completed; stopping
     // always works. Clients ask for this through APlayerCharacterController.
     void SetInfusing(bool _bNewInfusing);
 
+    // Server only. Sets which recipe the altar makes, stopping it first if it
+    // was working — a batch is always of one element from start to finish.
+    // Out of range is ignored. Clients ask through APlayerCharacterController.
+    void SetSelectedRecipe(int32 _RecipeIndex);
+
     UPROPERTY(BlueprintAssignable, Category = "Rune Altar")
     FOnRuneAltarInfusingChanged OnInfusingChanged;
+
+    // Fired on every machine when the altar is set to make a different rune
+    UPROPERTY(BlueprintAssignable, Category = "Rune Altar")
+    FOnRuneAltarRecipeChanged OnRecipeChanged;
 
 protected:
     // How long one batch takes
@@ -78,6 +101,13 @@ protected:
 
     UFUNCTION()
     void OnRep_IsInfusing();
+
+    // Index into the altar inventory's Recipes of the rune being made
+    UPROPERTY(ReplicatedUsing = OnRep_SelectedRecipeIndex)
+    int32 SelectedRecipeIndex = 0;
+
+    UFUNCTION()
+    void OnRep_SelectedRecipeIndex();
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rune Altar")
     TObjectPtr<UNiagaraComponent> InfusionEffect;

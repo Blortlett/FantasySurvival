@@ -5,21 +5,27 @@
 
 #include "HealthComponent.h"
 #include "PlayerCharacter.h"
-#include "RuneItemData.h"
+#include "ProjectileAttackData.h"
 #include "ShieldBarrier.h"
 
 #include "Components/AudioComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/OverlapResult.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "Net/UnrealNetwork.h"
+
+namespace
+{
+	// Centimetres the splash origin is lifted off the surface it was hit on
+	constexpr float SplashSurfaceOffset = 10.0f;
+}
 
 ASpellProjectile::ASpellProjectile()
 {
@@ -72,14 +78,7 @@ ASpellProjectile::ASpellProjectile()
 	ProjectileMovement->ProjectileGravityScale = 0.0f;
 }
 
-void ASpellProjectile::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-
-	DOREPLIFETIME(ASpellProjectile, ProjectileColour);
-}
-
-void ASpellProjectile::InitialiseFromCast(APlayerCharacter* _Caster, URuneItemData* _Rune, float _DamageMultiplier)
+void ASpellProjectile::InitialiseFromCast(APlayerCharacter* _Caster, const UProjectileAttackData* _Spell, float _DamageMultiplier)
 {
 	Caster = _Caster;
 
@@ -89,13 +88,17 @@ void ASpellProjectile::InitialiseFromCast(APlayerCharacter* _Caster, URuneItemDa
 	SetInstigator(_Caster);
 	SetOwner(_Caster);
 
-	if (IsValid(_Rune))
+	if (IsValid(_Spell))
 	{
-		Damage = _Rune->Damage * _DamageMultiplier;
-		ProjectileColour = _Rune->ProjectileColour;
-	}
+		Damage = _Spell->Damage * _DamageMultiplier;
 
-	ApplyProjectileColour();
+		if (_Spell->bSplash)
+		{
+			SplashRadius = _Spell->SplashRadius;
+			SplashDamageFraction = _Spell->SplashDamageFraction;
+			SelfSplashFraction = _Spell->SelfSplashFraction;
+		}
+	}
 }
 
 void ASpellProjectile::BeginPlay()
@@ -128,8 +131,6 @@ void ASpellProjectile::BeginPlay()
 	{
 		SetLifeSpan(LifeSeconds);
 	}
-
-	ApplyProjectileColour();
 
 	// A dedicated server has no audio device and no listener to pitch against,
 	// so it never starts the tick and the whole flyby costs it nothing. A listen
@@ -223,27 +224,6 @@ bool ASpellProjectile::GetLocalListener(FVector& _OutLocation, FVector& _OutVelo
 	return true;
 }
 
-void ASpellProjectile::OnRep_ProjectileColour()
-{
-	ApplyProjectileColour();
-}
-
-void ASpellProjectile::ApplyProjectileColour()
-{
-	if (IsValid(MeshComponent) && MeshComponent->GetMaterial(0))
-	{
-		if (UMaterialInstanceDynamic* DynamicMaterial = MeshComponent->CreateDynamicMaterialInstance(0))
-		{
-			DynamicMaterial->SetVectorParameterValue(ColourParameterName, ProjectileColour);
-		}
-	}
-
-	if (IsValid(TrailEffect))
-	{
-		TrailEffect->SetVariableLinearColor(ColourParameterName, ProjectileColour);
-	}
-}
-
 void ASpellProjectile::OnProjectileHit(UPrimitiveComponent* _HitComponent, AActor* _OtherActor,
                                        UPrimitiveComponent* _OtherComponent, FVector _NormalImpulse,
                                        const FHitResult& _Hit)
@@ -267,6 +247,10 @@ void ASpellProjectile::OnProjectileHit(UPrimitiveComponent* _HitComponent, AActo
 		}
 	}
 
+	// Lifted off the surface so the line of sight checks start in the open
+	// rather than inside whatever was hit
+	ApplySplashDamage(_Hit.ImpactPoint + (_Hit.ImpactNormal * SplashSurfaceOffset), _OtherActor, nullptr);
+
 	Multicast_PlayImpact(_Hit.ImpactPoint, _Hit.ImpactNormal);
 
 	Destroy();
@@ -286,20 +270,84 @@ void ASpellProjectile::OnProjectileOverlap(UPrimitiveComponent* _OverlappedCompo
 	// keeps going, and whatever is behind the barrier is still a target.
 	if (!Barrier->CoversLocation(GetActorLocation())) { return; }
 
-	// Stopped rather than absorbed. Nothing takes damage, because a barrier
-	// carries no health — this is the same ending the bolt gets from a wall.
+	// Stopped rather than absorbed. Nothing takes the direct hit, because a
+	// barrier carries no health — this is the same ending the bolt gets from a
+	// wall, splash included.
 	const FVector ImpactNormal = -GetActorForwardVector();
+
+	ApplySplashDamage(GetActorLocation() + (ImpactNormal * SplashSurfaceOffset), nullptr, Barrier);
 
 	Multicast_PlayImpact(GetActorLocation(), ImpactNormal);
 
 	Destroy();
 }
 
+void ASpellProjectile::ApplySplashDamage(const FVector& _Origin, const AActor* _DirectHit, const AShieldBarrier* _StoppedBy)
+{
+	if (!HasAuthority() || SplashRadius <= 0.0f || SplashDamageFraction <= 0.0f) { return; }
+
+	UWorld* World = GetWorld();
+	if (!World) { return; }
+
+	// Pawns only: players and animals. Splash is something a body standing
+	// near the blast takes, not a way to fell trees or mine rock at range.
+	TArray<FOverlapResult> Overlaps;
+
+	World->OverlapMultiByObjectType(
+		Overlaps,
+		_Origin,
+		FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(SplashRadius)
+	);
+
+	const FVector BarrierCentre = IsValid(_StoppedBy) ? _StoppedBy->GetActorLocation() : FVector::ZeroVector;
+	const float ImpactToBarrier = IsValid(_StoppedBy) ? FVector::Dist(_Origin, BarrierCentre) : 0.0f;
+
+	// One body can bring several components into the sphere
+	TSet<AActor*> Considered;
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		AActor* Target = Overlap.GetActor();
+
+		if (!IsValid(Target) || Target == _DirectHit || Considered.Contains(Target)) { continue; }
+
+		Considered.Add(Target);
+
+		UHealthComponent* TargetHealth = Target->FindComponentByClass<UHealthComponent>();
+		if (!IsValid(TargetHealth)) { continue; }
+
+		const FVector TargetLocation = Target->GetActorLocation();
+
+		if (IsValid(_StoppedBy) && FVector::Dist(TargetLocation, BarrierCentre) < ImpactToBarrier) { continue; }
+
+		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(SpellSplashSight), false, this);
+		TraceParams.AddIgnoredActor(Target);
+
+		if (World->LineTraceTestByChannel(_Origin, TargetLocation, ECC_Visibility, TraceParams)) { continue; }
+
+		const float Falloff = 1.0f - FMath::Clamp(FVector::Dist(_Origin, TargetLocation) / SplashRadius, 0.0f, 1.0f);
+
+		float SplashDamage = Damage * SplashDamageFraction * Falloff;
+
+		if (Target == Caster)
+		{
+			SplashDamage *= SelfSplashFraction;
+		}
+
+		if (SplashDamage > 0.0f)
+		{
+			TargetHealth->DamageActor(SplashDamage, Caster);
+		}
+	}
+}
+
 void ASpellProjectile::Multicast_PlayImpact_Implementation(FVector _Location, FVector _Normal)
 {
 	if (IsValid(ImpactEffect))
 	{
-		UNiagaraComponent* Burst = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 			GetWorld(),
 			ImpactEffect,
 			_Location,
@@ -310,12 +358,6 @@ void ASpellProjectile::Multicast_PlayImpact_Implementation(FVector _Location, FV
 			ENCPoolMethod::AutoRelease,
 			true
 		);
-
-		// Tinted to match the bolt, so the burst names the element that made it
-		if (IsValid(Burst))
-		{
-			Burst->SetVariableLinearColor(ColourParameterName, ProjectileColour);
-		}
 	}
 
 	if (IsValid(ImpactSound))

@@ -117,9 +117,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> RotateBuildingAction;
 
-	// Optional second key for the ring, for a menu that is not the building
-	// plan's. The plan's own ring rides on AimAction instead — see AimStarted.
-	// Left unset, nothing is bound.
+	// The held key for the spell ring with a wand or staff out, and a second
+	// key for the building rings otherwise. Those also ride on AimAction — see
+	// AimStarted. Left unset, nothing is bound.
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> RadialMenuAction;
 
@@ -192,7 +192,8 @@ protected:
 	// For pause menu
 	void RotateBuilding(const FInputActionValue& _Value);
 
-	// Gathers the options and raises the ring
+	// Raises the spell ring with a casting weapon in hand, and the ring
+	// GatherRadialMenuOptions fills with anything else
 	void RadialMenuStarted(const FInputActionValue& _Value);
 
 	// Chooses whatever the pointer is over. Released in the middle, nothing is
@@ -208,6 +209,14 @@ protected:
 	// list, or a panel already owns the mouse — in which case the press that
 	// asked for it is still free to mean something else.
 	bool OpenRadialMenu();
+
+	// Raises the ring of spells the weapon in hand can set its left button to.
+	// False with no casting weapon held, a panel open, or a cast standing —
+	// a spell cannot be swapped out from under a wind-up or a shield.
+	//
+	// Only the radial key opens this one. Right click on a wand is its utility
+	// spell, so it never reaches here.
+	bool OpenSpellMenu();
 
 
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
@@ -394,6 +403,11 @@ public:
 	// sent on it would never reach the server.
 	UFUNCTION(Server, Reliable)
 	void Server_SetRuneAltarInfusing(ARuneAltar* _Altar, bool _bNewInfusing);
+
+	// Asks the server to set which rune an altar makes. Routed through here for
+	// the same reason.
+	UFUNCTION(Server, Reliable)
+	void Server_SetRuneAltarRecipe(ARuneAltar* _Altar, int32 _RecipeIndex);
 
 	// Sent to the dying player only. Everyone else keeps playing — one player
 	// going down is not the end of anybody else's session.

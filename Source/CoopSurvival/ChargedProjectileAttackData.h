@@ -11,9 +11,9 @@
  * The bolt a staff throws: held to wind up, thrown on the release, and worth
  * more the longer it was held.
  *
- * Throws the same projectile as the wand's bolt through the same code — the
- * only difference is when the cast happens and what the rune's damage is
- * multiplied by on the way out.
+ * Throws its projectile through the same code as an uncharged bolt — the only
+ * difference is when the cast happens and what Damage is multiplied by on the
+ * way out.
  *
  * The wind-up is timed by the server between Server_BeginCast and
  * Server_EndCast and clamped to MaxChargeSeconds. Nothing about the charge
@@ -21,12 +21,13 @@
  * its own spell: one that could report how long it had charged could report a
  * full charge on the frame it started.
  *
- * A charge is allowed to change damage where a wand is not. A wand's multiplier
- * would be a hidden property of equipment, and two casts of one element landing
- * for different amounts would leave a player unable to say what killed them. A
- * charge is something the player did, on purpose, watching it happen — so it
- * stays legible only while it stays visible, and the wind-up effect growing
- * with the charge is part of the mechanic rather than decoration on it.
+ * A charge is allowed to change damage where a weapon is not. A weapon's
+ * multiplier would be a hidden property of equipment, and two casts of one
+ * spell landing for different amounts would leave a player unable to say what
+ * killed them. A charge is something the player did, on purpose, watching it
+ * happen — so it stays legible only while it stays visible, and the wind-up
+ * effect growing with the charge is part of the mechanic rather than
+ * decoration on it.
  */
 UCLASS(BlueprintType)
 class COOPSURVIVAL_API UChargedProjectileAttackData : public UProjectileAttackData
@@ -61,9 +62,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Charged Projectile")
 	float MinChargeSeconds = 0.25f;
 
-	// What the rune's damage is multiplied by at a full charge. At the minimum
-	// charge the multiplier is 1, which is the rune's own number and the same
-	// bolt a wand throws.
+	// What Damage is multiplied by at a full charge. At the minimum charge the
+	// multiplier is 1, which is Damage as authored.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Charged Projectile")
 	float FullChargeMultiplier = 3.0f;
 };

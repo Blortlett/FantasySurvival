@@ -4,12 +4,11 @@
 #include "ShieldAttackData.h"
 
 #include "PlayerCharacter.h"
-#include "RuneItemData.h"
 #include "ShieldBarrier.h"
 
-void UShieldAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _Rune, float _ChargeSeconds)
+void UShieldAttackData::Execute(APlayerCharacter* _Caster, float _ChargeSeconds)
 {
-	if (!IsValid(_Caster) || !IsValid(_Rune) || !BarrierClass) { return; }
+	if (!IsValid(_Caster) || !BarrierClass) { return; }
 
 	UWorld* World = _Caster->GetWorld();
 	if (!World) { return; }
@@ -35,7 +34,7 @@ void UShieldAttackData::Execute(APlayerCharacter* _Caster, URuneItemData* _Rune,
 
 	if (!IsValid(Barrier)) { return; }
 
-	Barrier->InitialiseFromCast(_Caster, _Rune, this, ArcDegrees, MaxDurationSeconds);
+	Barrier->InitialiseFromCast(_Caster, this, ArcDegrees, MaxDurationSeconds);
 
 	Barrier->FinishSpawning(_Caster->GetActorTransform());
 
