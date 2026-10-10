@@ -14,6 +14,7 @@
 #include "Campfire.h"
 #include "RuneAltar.h"
 #include "InteractableContainer.h"
+#include "CrosshairWidget.h"
 #include "NetworkedGameInstance.h"
 #include "Blueprint/UserWidget.h"
 
@@ -24,6 +25,7 @@
 #include "BuildingPieceAsset.h"
 #include "BuildingPiece.h"
 #include "HammerItemData.h"
+#include "WandItemData.h"
 #include "ItemDefinition.h"
 
 namespace
@@ -210,17 +212,12 @@ void APlayerCharacterController::BeginPlay()
     // prompt of the session doesn't cost a widget construction.
     if (IsValid(InteractablePromptWidgetClass))
     {
-        InteractablePromptWidget = CreateWidget<UUserWidget>(this, InteractablePromptWidgetClass);
+        InteractablePromptWidget = CreateWidget<UCrosshairWidget>(this, InteractablePromptWidgetClass);
         if (IsValid(InteractablePromptWidget))
         {
             InteractablePromptWidget->AddToViewport(/*ZOrder=*/ 4);
-
-            // Collapsed rather than hidden so it takes no layout space while
-            // there is nothing to reach for
-            InteractablePromptWidget->SetVisibility(ESlateVisibility::Collapsed);
         }
     }
-    IsInteractablePromptVisible = false;
 
     // The pawn may not be possessed/replicated yet, in which case this does
     // nothing and we retry on possession and when the inventory is first opened
@@ -1075,27 +1072,15 @@ void APlayerCharacterController::UpdateInteractablePrompt()
     // one the interact key runs — so the prompt is never up for something the
     // key would miss, or down for something it would hit.
     //
-    // A menu holding the mouse means the key won't reach for anything anyway,
-    // and the prompt would be sitting behind the panel that took it.
+    // A menu holding the mouse means neither the key nor a cast reaches into
+    // the world, and both would be sitting behind the panel that took it.
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    const bool CanAct = !IsAnyPanelOpen() && IsValid(PlayerCharacter);
 
-    const bool ShouldShow =
-        !IsAnyPanelOpen() &&
-        IsValid(PlayerCharacter) &&
-        IsValid(PlayerCharacter->FindInteractableInView());
+    const bool ShowPrompt = CanAct && IsValid(PlayerCharacter->FindInteractableInView());
+    const bool ShowCrosshair = ShowPrompt || (CanAct && IsValid(PlayerCharacter->GetEquippedWand()));
 
-    // The answer is the same on most frames, and setting a visibility that
-    // hasn't changed still invalidates the widget's layout
-    if (ShouldShow == IsInteractablePromptVisible) { return; }
-
-    // Hit test invisible while up: the prompt is drawn across the middle of the
-    // screen, and one that took clicks would eat the shot the player is lining
-    // up through it.
-    InteractablePromptWidget->SetVisibility(ShouldShow
-        ? ESlateVisibility::HitTestInvisible
-        : ESlateVisibility::Collapsed);
-
-    IsInteractablePromptVisible = ShouldShow;
+    InteractablePromptWidget->SetState(ShowCrosshair, ShowPrompt);
 }
 
 void APlayerCharacterController::ClosePauseMenu()

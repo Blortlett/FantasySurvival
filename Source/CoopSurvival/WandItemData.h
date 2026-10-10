@@ -11,6 +11,7 @@
 #include "WandItemData.generated.h"
 
 class UAttackTypeData;
+class UCameraShakeBase;
 class UNiagaraSystem;
 
 /**
@@ -129,4 +130,62 @@ public:
 	// asset being told about the other.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
 	FName ColourParameterName = "SpellColour";
+
+	// Started on the caster's camera on every cast that goes through. Scaled
+	// by the charge the cast was released at, from 1 for an uncharged cast to
+	// FullChargeCastShakeScale for a full one.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	TSubclassOf<UCameraShakeBase> CastCameraShake;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	float FullChargeCastShakeScale = 2.5f;
+
+	// Degrees the caster's view snaps wider on releasing a full charge, scaled
+	// down for a partial one. Taken from wherever the wind-up's zoom had got
+	// to, so the release reads as the squeeze letting go.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	float FullChargeFOVKick = 8.0f;
+
+	// How fast the view settles back to its resting field of view after the
+	// kick. Higher is snappier.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Feedback")
+	float FOVRecoverSpeed = 10.0f;
+
+	//
+	// Charge feedback
+	//
+	// Runs while a delivery is winding up, off the sustain state every machine
+	// already has. Sounds play on every machine within earshot, because they
+	// are the tell for a staff about to fire. Camera effects play on the
+	// caster's alone.
+
+	// Looped for the whole wind-up, normally a MetaSound
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	TObjectPtr<USoundBase> ChargeLoopSound;
+
+	// Float input on ChargeLoopSound that the charge is written into each
+	// frame, 0 at the press and 1 at a full charge
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	FName ChargeAlphaParameterName = "ChargeAlpha";
+
+	// Played once, the moment the charge is full
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	TObjectPtr<USoundBase> ChargeReadySound;
+
+	// Started on the caster's camera with the wind-up and stopped with it.
+	// Authored as a shake of infinite duration at the strength a full charge
+	// should have — its scale follows the square of the charge, so it is
+	// barely there early on and builds towards the end.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	TSubclassOf<UCameraShakeBase> ChargeCameraShake;
+
+	// Played once on the caster's camera when the charge is full
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	TSubclassOf<UCameraShakeBase> ChargeReadyCameraShake;
+
+	// Degrees the caster's view closes in by at a full charge. The world's
+	// field of view only — the first person meshes keep theirs, so the scene
+	// narrows and the staff in hand does not.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Charge Feedback")
+	float ChargeFOVZoom = 6.0f;
 };

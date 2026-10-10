@@ -32,7 +32,10 @@
 
 class ACorpse;
 class ALootBag;
+class APlayerCameraManager;
 class UAttackTypeData;
+class UAudioComponent;
+class UCameraShakeBase;
 class UEquippableItemData;
 class URuneItemData;
 class UToolItemData;
@@ -265,6 +268,11 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sound")
 	TObjectPtr<USceneComponent> SoundPlayLocation;
+
+	// Carries a wand's charge loop. Started and stopped by
+	// UpdateChargeFeedback, never auto-activated.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Sound")
+	TObjectPtr<UAudioComponent> ChargeAudio;
 
 	// The swing, hit and felling sounds moved onto UToolItemData, and the
 	// gunshot onto UWeaponTypeData::FireSound — they belong to what's being
@@ -793,7 +801,11 @@ protected:
 	// The montage, the sound and the muzzle burst, played on the casting
 	// machine before the server has answered — the same way FireWeapon puts the
 	// flash and the report on screen and sends only the damage.
-	void PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot);
+	//
+	// _ChargeAlpha is how full the wind-up was when it was released, 0 to 1,
+	// and zero for a cast that did not charge. It scales the caster's camera
+	// kick and nothing anyone else sees.
+	void PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot, float _ChargeAlpha = 0.0f);
 
 	// The half of that feedback which is not the animation: the wand's noise and
 	// the burst at the hands, tinted by the element.
@@ -802,6 +814,57 @@ protected:
 	// animation starts on the press and these wait for the frame the spell
 	// actually leaves.
 	void PlayCastEffects(UWandItemData* _Wand, URuneItemData* _Rune);
+
+	// The caster's camera kick for a cast going out: the wand's shake, scaled
+	// by the charge, and the field of view snapping wide out of the wind-up's
+	// zoom. Owner only.
+	void PlayCastCameraKick(UWandItemData* _Wand, float _ChargeAlpha);
+
+	// The camera manager of the controller possessing this pawn, or null on any
+	// machine but the one playing it
+	APlayerCameraManager* GetLocalCameraManager() const;
+
+	//
+	// Charge feedback
+	//
+	// Worked out by every machine from the sustain state it already has, so it
+	// costs no RPC: the loop and the ready sound on every machine with ears,
+	// the camera on the caster's alone. Driven from the tick rather than from
+	// the edges of the sustain, so anything that ends a wind-up — the release,
+	// death, a weapon swap — stops the feedback with it.
+
+	void UpdateChargeFeedback(float _DeltaTime);
+
+	// Starts or stops the loop and the looping shake together
+	void StartChargeFeedback(UWandItemData* _Wand);
+	void StopChargeFeedback();
+
+	// Whether the feedback for the wind-up now running has been started, and
+	// whether it has reached full charge yet. Per machine, never replicated.
+	bool bChargeFeedbackActive = false;
+	bool bChargeReadyPlayed = false;
+
+	// SustainSinceTime of the wind-up the feedback was started for, so a new
+	// one beginning on the frame the last one ended is still noticed
+	float ChargeFeedbackStartTime = 0.0f;
+
+	// How long the loop takes to fade when the wind-up ends, rather than
+	// cutting off mid-waveform
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Magic")
+	float ChargeAudioFadeOutSeconds = 0.08f;
+
+	// The looping shake running on the caster's camera through a wind-up
+	UPROPERTY(Transient)
+	TObjectPtr<UCameraShakeBase> ChargeShakeInstance;
+
+	// Degrees added to the world's field of view on the caster's camera:
+	// negative while a wind-up closes the view in, positive for a moment after
+	// a release kicks it out. Read by UpdateAim.
+	float CastFOVOffset = 0.0f;
+
+	// How fast CastFOVOffset settles towards its target, copied from the wand
+	// on each kick so the recovery outlives the weapon being put away
+	float CastFOVRecoverSpeed = 10.0f;
 
 	// Whether _Cooldown seconds have passed since _LastCastTime
 	bool IsCastOffCooldown(float _LastCastTime, float _Cooldown) const;

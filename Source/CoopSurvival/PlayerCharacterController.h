@@ -17,6 +17,7 @@
 class UInventoryWidget;
 class UHotbarWidget;
 class UColdIndicatorWidget;
+class UCrosshairWidget;
 class UPickupNotificationListWidget;
 class UQuestPanelWidget;
 class UItemDefinition;
@@ -272,21 +273,19 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UQuestPanelWidget> QuestPanelWidget;
 
-	// Assign WBP_InteractableUI. The "'E' To Interact" prompt, built once at
-	// start and collapsed until the player looks at something they can reach.
+	// Assign WBP_InteractableUI (parented to UCrosshairWidget). The crosshair
+	// and the "'E' To Interact" prompt, built once at start and collapsed until
+	// there is a wand in hand or something in reach.
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
-	TSubclassOf<UUserWidget> InteractablePromptWidgetClass;
+	TSubclassOf<UCrosshairWidget> InteractablePromptWidgetClass;
 
 	UPROPERTY()
-	TObjectPtr<UUserWidget> InteractablePromptWidget;
+	TObjectPtr<UCrosshairWidget> InteractablePromptWidget;
 
-	// What the prompt is currently doing, so a trace that finds the same answer
-	// as last frame doesn't dirty the widget's layout for nothing
-	bool IsInteractablePromptVisible = false;
-
-	// Shows or collapses the prompt to match what the pawn is looking at.
-	// Driven from Tick — the player can look away from a chest without pressing
-	// anything, so there is no event to hang this on.
+	// Shows the crosshair while a wand is equipped or an interactable is in
+	// view, and the prompt only for the latter. Driven from Tick — the player
+	// can look away from a chest without pressing anything, so there is no
+	// event to hang this on.
 	void UpdateInteractablePrompt();
 
 	// Assign WBP_ContainerInventory. The same widget class as the player's own

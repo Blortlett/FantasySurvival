@@ -34,6 +34,9 @@
 #include "Engine/Engine.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Camera/CameraShakeBase.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/AudioComponent.h"
 
 // Where the view sits inside the arms rig's head, taken from the UE first
 // person template. The rotation orients the component against the head bone's
@@ -81,6 +84,10 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 
 	SoundPlayLocation = CreateDefaultSubobject<USceneComponent>(TEXT("SoundPlayLocation"));
 	SoundPlayLocation->SetupAttachment(RootComponent);
+
+	ChargeAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("ChargeAudio"));
+	ChargeAudio->SetupAttachment(SoundPlayLocation);
+	ChargeAudio->bAutoActivate = false;
 
 	VitalsComponent = CreateDefaultSubobject<UVitalsComponent>(TEXT("VitalsComponent"));
 
@@ -383,6 +390,7 @@ void APlayerCharacter::Tick(float DeltaTime)
 
 	UpdateViewPitch(DeltaTime);
 	UpdateFootsteps(DeltaTime);
+	UpdateChargeFeedback(DeltaTime);
 	UpdateAim(DeltaTime);
 
 
@@ -1978,13 +1986,167 @@ void APlayerCharacter::PlayCastFizzle(UWandItemData* _Wand) const
 	UGameplayStatics::PlaySoundAtLocation(this, _Wand->FizzleSound, GetActorLocation());
 }
 
-void APlayerCharacter::PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot)
+void APlayerCharacter::PlayCastFeedback(UWandItemData* _Wand, URuneItemData* _Rune, ECastSlot _Slot, float _ChargeAlpha)
 {
 	if (!IsValid(_Wand) || !IsValid(_Rune)) { return; }
 
 	PlayCastMontage(_Wand, _Slot);
 
 	PlayCastEffects(_Wand, _Rune);
+
+	PlayCastCameraKick(_Wand, _ChargeAlpha);
+}
+
+void APlayerCharacter::PlayCastCameraKick(UWandItemData* _Wand, float _ChargeAlpha)
+{
+	if (!IsLocallyControlled() || !IsValid(_Wand)) { return; }
+
+	if (_Wand->CastCameraShake)
+	{
+		if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
+		{
+			const float ShakeScale = FMath::Lerp(1.0f, _Wand->FullChargeCastShakeScale, _ChargeAlpha);
+
+			CameraManager->StartCameraShake(_Wand->CastCameraShake, ShakeScale);
+		}
+	}
+
+	// Replaces whatever the wind-up's zoom had reached rather than adding to
+	// it, so the view jumps from closed in to wide in one frame and
+	// UpdateChargeFeedback settles it back from there. An uncharged cast
+	// leaves the offset alone.
+	if (_ChargeAlpha > 0.0f)
+	{
+		CastFOVOffset = _Wand->FullChargeFOVKick * _ChargeAlpha;
+	}
+
+	CastFOVRecoverSpeed = _Wand->FOVRecoverSpeed;
+}
+
+APlayerCameraManager* APlayerCharacter::GetLocalCameraManager() const
+{
+	if (!IsLocallyControlled()) { return nullptr; }
+
+	const APlayerController* PlayerController = Cast<APlayerController>(GetController());
+
+	return IsValid(PlayerController) ? PlayerController->PlayerCameraManager.Get() : nullptr;
+}
+
+void APlayerCharacter::UpdateChargeFeedback(float _DeltaTime)
+{
+	const bool Charging = !bIsDead && IsCharging();
+
+	UWandItemData* Wand = Charging ? GetEquippedWand() : nullptr;
+
+	// A wind-up that ended and another that began between two frames never
+	// show as a falling edge, so a new start time is a new wind-up too
+	const bool NewWindUp = Charging && bChargeFeedbackActive && SustainSinceTime != ChargeFeedbackStartTime;
+
+	if (NewWindUp || (!Charging && bChargeFeedbackActive))
+	{
+		StopChargeFeedback();
+	}
+
+	if (Charging && !bChargeFeedbackActive)
+	{
+		StartChargeFeedback(Wand);
+	}
+
+	const float ChargeAlpha = Charging ? GetChargeAlpha() : 0.0f;
+
+	if (Charging && IsValid(Wand))
+	{
+		if (IsValid(ChargeAudio) && ChargeAudio->IsPlaying())
+		{
+			ChargeAudio->SetFloatParameter(Wand->ChargeAlphaParameterName, ChargeAlpha);
+		}
+
+		// Squared, so the shake is barely there through the early part of the
+		// wind-up and builds into the end of it
+		if (IsValid(ChargeShakeInstance))
+		{
+			ChargeShakeInstance->ShakeScale = ChargeAlpha * ChargeAlpha;
+		}
+
+		if (!bChargeReadyPlayed && ChargeAlpha >= 1.0f)
+		{
+			bChargeReadyPlayed = true;
+
+			if (GetNetMode() != NM_DedicatedServer && IsValid(Wand->ChargeReadySound))
+			{
+				UGameplayStatics::PlaySoundAtLocation(this, Wand->ChargeReadySound, GetSoundLocation());
+			}
+
+			if (Wand->ChargeReadyCameraShake)
+			{
+				if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
+				{
+					CameraManager->StartCameraShake(Wand->ChargeReadyCameraShake);
+				}
+			}
+		}
+	}
+
+	if (!IsLocallyControlled()) { return; }
+
+	// The zoom follows the charge directly while it runs. Once it stops, the
+	// offset — the zoom left behind by a fizzle, or a release's kick — settles
+	// back to nothing.
+	if (Charging && IsValid(Wand))
+	{
+		CastFOVOffset = -Wand->ChargeFOVZoom * ChargeAlpha;
+		CastFOVRecoverSpeed = Wand->FOVRecoverSpeed;
+	}
+	else if (_DeltaTime > 0.0f)
+	{
+		CastFOVOffset = FMath::FInterpTo(CastFOVOffset, 0.0f, _DeltaTime, CastFOVRecoverSpeed);
+	}
+}
+
+void APlayerCharacter::StartChargeFeedback(UWandItemData* _Wand)
+{
+	bChargeFeedbackActive = true;
+	bChargeReadyPlayed = false;
+	ChargeFeedbackStartTime = SustainSinceTime;
+
+	if (!IsValid(_Wand)) { return; }
+
+	// Every machine with ears hears the loop, not only the caster's. It is the
+	// warning that a staff is about to fire.
+	if (GetNetMode() != NM_DedicatedServer && IsValid(ChargeAudio) && IsValid(_Wand->ChargeLoopSound))
+	{
+		ChargeAudio->SetSound(_Wand->ChargeLoopSound);
+		ChargeAudio->SetFloatParameter(_Wand->ChargeAlphaParameterName, 0.0f);
+		ChargeAudio->Play();
+	}
+
+	if (_Wand->ChargeCameraShake)
+	{
+		if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
+		{
+			ChargeShakeInstance = CameraManager->StartCameraShake(_Wand->ChargeCameraShake);
+		}
+	}
+}
+
+void APlayerCharacter::StopChargeFeedback()
+{
+	bChargeFeedbackActive = false;
+
+	if (IsValid(ChargeAudio) && ChargeAudio->IsPlaying())
+	{
+		ChargeAudio->FadeOut(ChargeAudioFadeOutSeconds, 0.0f);
+	}
+
+	if (IsValid(ChargeShakeInstance))
+	{
+		if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
+		{
+			CameraManager->StopCameraShake(ChargeShakeInstance, false);
+		}
+	}
+
+	ChargeShakeInstance = nullptr;
 }
 
 void APlayerCharacter::PlayCastEffects(UWandItemData* _Wand, URuneItemData* _Rune)
@@ -2205,7 +2367,9 @@ void APlayerCharacter::EndCast(UWandItemData* _Wand, ECastSlot _Slot)
 			{
 				State.LastCastTime = GetWorld()->GetTimeSeconds();
 
-				PlayCastFeedback(_Wand, Rune, _Slot);
+				const float ChargeAlpha = FMath::Clamp(HeldSeconds / AttackType->GetMaxChargeSeconds(), 0.0f, 1.0f);
+
+				PlayCastFeedback(_Wand, Rune, _Slot, ChargeAlpha);
 			}
 			else
 			{
@@ -2457,6 +2621,8 @@ void APlayerCharacter::PerformSpellCast()
 	if (URuneItemData* Rune = ResolveCastRune())
 	{
 		PlayCastEffects(Wand, Rune);
+
+		PlayCastCameraKick(Wand, 0.0f);
 	}
 
 	Server_SpellCast(Slot);
@@ -2676,7 +2842,7 @@ void APlayerCharacter::UpdateAim(float _DeltaTime)
 	// too and narrowing theirs would do nothing but cost.
 	if (IsLocallyControlled() && IsValid(CameraComponent))
 	{
-		CameraComponent->SetFieldOfView(FMath::Lerp(HipFOV, AimFOV, AimAlpha));
+		CameraComponent->SetFieldOfView(FMath::Lerp(HipFOV, AimFOV, AimAlpha) + CastFOVOffset);
 		CameraComponent->FirstPersonFieldOfView = FMath::Lerp(HipFirstPersonFOV, AimFirstPersonFOV, AimAlpha);
 	}
 
