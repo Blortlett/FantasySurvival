@@ -62,8 +62,21 @@ void UCoopCharacterMovementComponent::SetWantsToSprint(bool _bWantsToSprint)
 	bWantsToSprint = _bWantsToSprint;
 }
 
+void UCoopCharacterMovementComponent::SetWantsToCharge(bool _bWantsToCharge)
+{
+	bWantsToCharge = _bWantsToCharge;
+}
+
 float UCoopCharacterMovementComponent::GetMaxSpeed() const
 {
+	// A wind-up scales whatever the ground cap would otherwise be, walking or
+	// crouched, and takes precedence over sprint. Falling keeps its own air
+	// speed.
+	if (bWantsToCharge && IsMovingOnGround())
+	{
+		return Super::GetMaxSpeed() * ChargingSpeedMultiplier;
+	}
+
 	// Sprint raises the walking cap alone. Falling keeps its own air speed, and a
 	// crouch keeps MaxWalkSpeedCrouched, both of which the base class handles.
 	if (bWantsToSprint && IsMovingOnGround() && !IsCrouching())
@@ -79,6 +92,7 @@ void UCoopCharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 	Super::UpdateFromCompressedFlags(Flags);
 
 	bWantsToSprint = (Flags & FSavedMove_Character::FLAG_Custom_0) != 0;
+	bWantsToCharge = (Flags & FSavedMove_Character::FLAG_Custom_1) != 0;
 }
 
 FNetworkPredictionData_Client* UCoopCharacterMovementComponent::GetPredictionData_Client() const
@@ -139,6 +153,7 @@ void UCoopCharacterMovementComponent::ReportNetworkSettingOverrides() const
 
 FSavedMove_Coop::FSavedMove_Coop()
 	: bSavedWantsToSprint(0)
+	, bSavedWantsToCharge(0)
 {
 }
 
@@ -147,6 +162,7 @@ void FSavedMove_Coop::Clear()
 	Super::Clear();
 
 	bSavedWantsToSprint = 0;
+	bSavedWantsToCharge = 0;
 }
 
 uint8 FSavedMove_Coop::GetCompressedFlags() const
@@ -158,6 +174,11 @@ uint8 FSavedMove_Coop::GetCompressedFlags() const
 		Result |= FLAG_Custom_0;
 	}
 
+	if (bSavedWantsToCharge)
+	{
+		Result |= FLAG_Custom_1;
+	}
+
 	return Result;
 }
 
@@ -165,7 +186,8 @@ bool FSavedMove_Coop::CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* I
 {
 	const FSavedMove_Coop* Next = static_cast<const FSavedMove_Coop*>(NewMove.Get());
 
-	if (Next != nullptr && bSavedWantsToSprint != Next->bSavedWantsToSprint)
+	if (Next != nullptr
+		&& (bSavedWantsToSprint != Next->bSavedWantsToSprint || bSavedWantsToCharge != Next->bSavedWantsToCharge))
 	{
 		return false;
 	}
@@ -182,6 +204,7 @@ void FSavedMove_Coop::SetMoveFor(ACharacter* C, float InDeltaTime, FVector const
 		if (const UCoopCharacterMovementComponent* Movement = Cast<UCoopCharacterMovementComponent>(C->GetCharacterMovement()))
 		{
 			bSavedWantsToSprint = Movement->bWantsToSprint ? 1 : 0;
+			bSavedWantsToCharge = Movement->bWantsToCharge ? 1 : 0;
 		}
 	}
 }
@@ -195,6 +218,7 @@ void FSavedMove_Coop::PrepMoveFor(ACharacter* C)
 		if (UCoopCharacterMovementComponent* Movement = Cast<UCoopCharacterMovementComponent>(C->GetCharacterMovement()))
 		{
 			Movement->bWantsToSprint = bSavedWantsToSprint != 0;
+			Movement->bWantsToCharge = bSavedWantsToCharge != 0;
 		}
 	}
 }

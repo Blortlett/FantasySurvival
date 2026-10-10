@@ -259,6 +259,7 @@ void APlayerCharacter::BeginPlay()
 		Movement->MaxWalkSpeed = WalkSpeed;
 		Movement->MaxSprintSpeed = SprintSpeed;
 		Movement->MaxWalkSpeedCrouched = CrouchSpeed;
+		Movement->ChargingSpeedMultiplier = ChargingSpeedMultiplier;
 	}
 
 	// Set up anim instance
@@ -395,6 +396,7 @@ void APlayerCharacter::Tick(float DeltaTime)
 	UpdateViewPitch(DeltaTime);
 	UpdateFootsteps(DeltaTime);
 	UpdateChargeFeedback(DeltaTime);
+	UpdateChargeMovement(DeltaTime);
 	UpdateAim(DeltaTime);
 
 
@@ -2113,6 +2115,41 @@ void APlayerCharacter::UpdateChargeFeedback(float _DeltaTime)
 	else if (_DeltaTime > 0.0f)
 	{
 		CastFOVOffset = FMath::FInterpTo(CastFOVOffset, 0.0f, _DeltaTime, CastFOVRecoverSpeed);
+	}
+}
+
+void APlayerCharacter::UpdateChargeMovement(float _DeltaTime)
+{
+	UCoopCharacterMovementComponent* Movement = Cast<UCoopCharacterMovementComponent>(GetCharacterMovement());
+	if (!IsValid(Movement)) { return; }
+
+	const bool Charging = !bIsDead && IsCharging();
+
+	// The machine playing this pawn decides what its moves say, a listen server
+	// host included
+	if (IsLocallyControlled())
+	{
+		Movement->SetWantsToCharge(Charging);
+		return;
+	}
+
+	// A remote client's flag arrives in its moves. The server's own record of
+	// the wind-up is what the flag is held against.
+	if (!HasAuthority()) { return; }
+
+	if (!Charging || Movement->GetWantsToCharge())
+	{
+		UnflaggedChargeSeconds = 0.0f;
+		return;
+	}
+
+	UnflaggedChargeSeconds += _DeltaTime;
+
+	if (UnflaggedChargeSeconds > ChargeMovementGraceSeconds)
+	{
+		UnflaggedChargeSeconds = 0.0f;
+
+		CancelCasts();
 	}
 }
 

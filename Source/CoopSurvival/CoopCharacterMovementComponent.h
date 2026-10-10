@@ -37,6 +37,18 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character Movement: Walking")
 	float MaxSprintSpeed = 600.0f;
 
+	// A wind-up in progress, carried in the move on FLAG_Custom_1 the same way
+	// sprint rides FLAG_Custom_0. Set on the owning client from its own cast
+	// state; the server unpacks it from the move and checks it against its own
+	// record of the wind-up — see APlayerCharacter::UpdateChargeMovement.
+	void SetWantsToCharge(bool _bWantsToCharge);
+
+	bool GetWantsToCharge() const { return bWantsToCharge; }
+
+	// Fraction of the ground speed kept while winding up. Overrides sprint.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character Movement: Walking")
+	float ChargingSpeedMultiplier = 0.5f;
+
 	virtual void BeginPlay() override;
 
 	virtual float GetMaxSpeed() const override;
@@ -55,11 +67,12 @@ private:
 	void ReportNetworkSettingOverrides() const;
 
 	bool bWantsToSprint = false;
+	bool bWantsToCharge = false;
 
 	friend class FSavedMove_Coop;
 };
 
-/** One move in the client's replay buffer, widened by the sprint bit. */
+/** One move in the client's replay buffer, widened by the sprint and charge bits. */
 class FSavedMove_Coop : public FSavedMove_Character
 {
 public:
@@ -87,6 +100,7 @@ public:
 
 private:
 	uint8 bSavedWantsToSprint : 1;
+	uint8 bSavedWantsToCharge : 1;
 };
 
 /** Allocates FSavedMove_Coop in place of the base move. */

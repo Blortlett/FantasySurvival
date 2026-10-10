@@ -438,6 +438,33 @@ protected:
 	float CrouchSpeed = 150.0f;
 
 	//
+	// Charging
+	//
+	// A wind-up slows the caster, as a flag on the move like sprint. The owning
+	// client raises it from its own cast state, so the slow starts on the frame
+	// the button goes down with no correction. The server holds the client to
+	// it: a wind-up it is timing, arriving in moves that do not carry the flag
+	// for longer than ChargeMovementGraceSeconds, is cancelled.
+
+	// Fraction of the ground speed kept while winding up, handed to the
+	// movement component in BeginPlay
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Charging")
+	float ChargingSpeedMultiplier = 0.5f;
+
+	// How long the server lets a wind-up run in moves without the charge flag
+	// before cancelling it. Covers the press reaching the server ahead of the
+	// first move that carries the flag.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Charging")
+	float ChargeMovementGraceSeconds = 0.3f;
+
+	// Seconds the server has seen this pawn winding up in moves without the flag
+	float UnflaggedChargeSeconds = 0.0f;
+
+	// Raises the charge flag on the owning client, and on the server checks a
+	// remote client's moves against the wind-up it is timing
+	void UpdateChargeMovement(float _DeltaTime);
+
+	//
 	// Aim down sights
 	//
 	// Two halves. The weapon is brought to the eye by the stance's aim pose,
