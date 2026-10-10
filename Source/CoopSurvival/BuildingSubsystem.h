@@ -10,6 +10,8 @@
 #include "BuildingSubsystem.generated.h"
 
 class ABuildingPiece;
+class APlayerState;
+class AWardStone;
 class UBuildingCatalog;
 class UDeployableAsset;
 class UBuildingPieceAsset;
@@ -138,6 +140,25 @@ public:
 	int32 CountPiecesOwnedBy(int32 _PlayerId) const;
 
 	//
+	// Ward stones. Kept on every machine: a client answers privilege for its own
+	// ghost and HUD from the same registry, against the stones it has been told
+	// it is on.
+	//
+
+	void RegisterWardStone(AWardStone* _Stone);
+	void UnregisterWardStone(AWardStone* _Stone);
+
+	// Every live stone
+	TArray<AWardStone*> GetWardStones() const;
+
+	// Blocked if any stone covering the point does not list the player
+	EBuildPrivilege GetBuildPrivilege(const APlayerState* _Player, const FVector& _Location) const;
+
+	// Whether a ward stone put down here would claim ground overlapping a stone
+	// the player is not on
+	bool IsWardPlacementBlocked(const APlayerState* _Player, const FVector& _Location) const;
+
+	//
 	// Mutations. Server only — each early-outs without authority.
 	//
 
@@ -188,6 +209,10 @@ public:
 	FIntPoint ChunkCoordFor(const FVector& _WorldLocation) const;
 
 protected:
+	// A flat list rather than an index, since a map holds a few hundred stones at
+	// most
+	TArray<TWeakObjectPtr<AWardStone>> WardStones;
+
 	// Records by id. Not a UPROPERTY: the whole point is that these are not
 	// UObjects and the collector never walks them.
 	TMap<uint32, FBuildingPieceRecord> Records;

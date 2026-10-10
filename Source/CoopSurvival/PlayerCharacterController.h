@@ -17,6 +17,7 @@
 class UInventoryWidget;
 class UHotbarWidget;
 class UColdIndicatorWidget;
+class UBuildPrivilegeWidget;
 class UCrosshairWidget;
 class UPickupNotificationListWidget;
 class UQuestPanelWidget;
@@ -24,6 +25,7 @@ class UItemDefinition;
 class AInteractableContainer;
 class ACampfire;
 class ARuneAltar;
+class AWardStone;
 class URadialMenuComponent;
 class UHammerItemData;
 
@@ -273,6 +275,14 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UColdIndicatorWidget> ColdIndicatorWidget;
 
+	// Assign WBP_BuildPrivilege. Up for the whole session, and collapsed by the
+	// widget itself while no ward stone covers the player.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UBuildPrivilegeWidget> BuildPrivilegeWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UBuildPrivilegeWidget> BuildPrivilegeWidget;
+
 	// Assign WBP_QuestPanel. Up for the whole session like the hotbar — it finds
 	// the quest component on the game state itself, so nothing here has to feed
 	// it and there is no RPC behind it.
@@ -382,6 +392,12 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void CloseContainer();
 
+	// Called by the server when this player loses access to a container they
+	// have open — taken off a ward stone's list while looking at its panel.
+	// Closes the panel only if it is still that container's.
+	UFUNCTION(Client, Reliable)
+	void Client_CloseContainer(AInteractableContainer* _Container);
+
 	// Puts a pickup on the stack in the corner. Sent by
 	// APlayerCharacter::GrantItem, which is the only thing that decides an item
 	// arriving is worth announcing — nothing here can tell a harvest from a drag
@@ -408,6 +424,17 @@ public:
 	// the same reason.
 	UFUNCTION(Server, Reliable)
 	void Server_SetRuneAltarRecipe(ARuneAltar* _Altar, int32 _RecipeIndex);
+
+	// Asks the server to empty a ward stone's list. Routed through here for the
+	// same reason as the campfire, and refused unless the sender is on the list
+	// and has the stone open.
+	UFUNCTION(Server, Reliable)
+	void Server_ClearWardAuthorization(AWardStone* _Stone);
+
+	// Asks the server to take the sender, and only the sender, off a ward
+	// stone's list
+	UFUNCTION(Server, Reliable)
+	void Server_DeauthorizeWard(AWardStone* _Stone);
 
 	// Sent to the dying player only. Everyone else keeps playing — one player
 	// going down is not the end of anybody else's session.

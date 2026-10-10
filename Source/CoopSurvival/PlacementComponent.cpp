@@ -17,6 +17,7 @@
 #include "InventoryComponent.h"
 #include "PlayerCharacter.h"
 #include "SoundReplicationComponent.h"
+#include "WardStoneAsset.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -254,9 +255,28 @@ UCameraComponent* UPlacementComponent::GetOwnerCamera() const
 
 int32 UPlacementComponent::GetOwnerPlayerId() const
 {
-	const APawn* Pawn = Cast<APawn>(GetOwner());
-	const APlayerState* State = Pawn != nullptr ? Pawn->GetPlayerState() : nullptr;
+	const APlayerState* State = GetOwnerPlayerState();
 	return State != nullptr ? State->GetPlayerId() : INDEX_NONE;
+}
+
+const APlayerState* UPlacementComponent::GetOwnerPlayerState() const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	return Pawn != nullptr ? Pawn->GetPlayerState() : nullptr;
+}
+
+bool UPlacementComponent::IsPrivilegeBlocked(const UPlaceableAsset* _Asset, const FVector& _Location) const
+{
+	const UWorld* World = GetWorld();
+	const UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	if (Subsystem == nullptr) { return true; }
+
+	const APlayerState* State = GetOwnerPlayerState();
+
+	if (Subsystem->GetBuildPrivilege(State, _Location) == EBuildPrivilege::Blocked) { return true; }
+
+	// A ward stone also may not claim ground that overlaps someone else's claim
+	return Cast<UWardStoneAsset>(_Asset) != nullptr && Subsystem->IsWardPlacementBlocked(State, _Location);
 }
 
 //
@@ -378,6 +398,16 @@ void UPlacementComponent::TickComponent(float _DeltaTime, ELevelTick _TickType,
 	if (SelectedAsset == nullptr) { return; }
 
 	SolvePlacement();
+
+	// After the geometry, so a placement refused by a ward stone still follows
+	// the player's aim in red rather than falling back to wherever it was last
+	// legal
+	if (Solution.bValid && IsPrivilegeBlocked(SelectedAsset, Solution.Transform.GetLocation()))
+	{
+		Solution.FallbackTransform = Solution.Transform;
+		Solution.bValid = false;
+	}
+
 	UpdateGhost();
 }
 
@@ -809,7 +839,7 @@ bool UPlacementComponent::ServerCanPlace(const UPlaceableAsset* _Asset, const FV
 	const int32 PlayerId = GetOwnerPlayerId();
 	if (Subsystem->CountPiecesOwnedBy(PlayerId) >= Settings.MaxPiecesPerPlayer) { return false; }
 
-	return true;
+	return !IsPrivilegeBlocked(_Asset, _Location);
 }
 
 bool UPlacementComponent::ServerCheckRateLimit()
@@ -1223,6 +1253,8 @@ void UPlacementComponent::Server_UpgradePiece_Implementation(ABuildingPiece* _Ta
 
 	const UBuildingPieceAsset* Asset = Subsystem->GetAsset(Record->AssetIndex);
 	if (Asset == nullptr) { return; }
+
+	if (IsPrivilegeBlocked(Asset, _Target->GetActorLocation())) { return; }
 
 	// Only ever upwards, checked against the record rather than the tier the
 	// client last saw replicated. A jump of several rungs pays the target

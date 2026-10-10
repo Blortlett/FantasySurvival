@@ -52,6 +52,9 @@ public:
     UFUNCTION(BlueprintPure, Category = "Container")
     bool HasViewers() const;
 
+    // Who currently has this container open. Server only, like the list itself.
+    const TArray<TWeakObjectPtr<AActor>>& GetViewers() const { return Viewers; }
+
 private:
     // Weak — a viewer can die, disconnect or be destroyed while registered,
     // and a container has no reason to keep their pawn alive

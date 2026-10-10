@@ -3,7 +3,11 @@
 
 #include "CoopPlayerState.h"
 #include "Bed.h"
+#include "BuildingSubsystem.h"
 #include "PlayerCharacter.h"
+#include "WardStone.h"
+
+#include "Net/UnrealNetwork.h"
 
 ACoopPlayerState::ACoopPlayerState()
 {
@@ -13,6 +17,52 @@ ACoopPlayerState::ACoopPlayerState()
 void ACoopPlayerState::BeginPlay()
 {
 	Super::BeginPlay();
+}
+
+void ACoopPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME_CONDITION(ACoopPlayerState, AuthorizedWardStones, COND_OwnerOnly);
+}
+
+bool ACoopPlayerState::IsAuthorizedOnWardStone(const AWardStone* _Stone) const
+{
+	return _Stone != nullptr && AuthorizedWardStones.Contains(_Stone);
+}
+
+void ACoopPlayerState::AddAuthorizedWardStone(AWardStone* _Stone)
+{
+	if (!HasAuthority() || !IsValid(_Stone)) { return; }
+
+	AuthorizedWardStones.AddUnique(_Stone);
+}
+
+void ACoopPlayerState::RemoveAuthorizedWardStone(AWardStone* _Stone)
+{
+	if (!HasAuthority()) { return; }
+
+	// Stones that have since been destroyed are dropped along with it
+	AuthorizedWardStones.RemoveAll([_Stone](const TObjectPtr<AWardStone>& Stone)
+	{
+		return Stone == _Stone || !IsValid(Stone);
+	});
+}
+
+void ACoopPlayerState::OnSetUniqueId()
+{
+	Super::OnSetUniqueId();
+
+	if (!HasAuthority()) { return; }
+
+	const UWorld* World = GetWorld();
+	const UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	if (Subsystem == nullptr) { return; }
+
+	for (AWardStone* Stone : Subsystem->GetWardStones())
+	{
+		Stone->SyncAuthorizationTo(this);
+	}
 }
 
 void ACoopPlayerState::SetHomeBed(ABed* _Bed)

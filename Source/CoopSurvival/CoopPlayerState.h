@@ -12,6 +12,7 @@
 #include "CoopPlayerState.generated.h"
 
 class ABed;
+class AWardStone;
 
 /**
  * 
@@ -25,6 +26,8 @@ public:
 	ACoopPlayerState();
 
 	virtual void BeginPlay() override;
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	//
 	// Respawning. Server only: the respawn RPC carries no location and
@@ -46,7 +49,28 @@ public:
 	// when it dies
 	void ClearHomeBedIfCurrent(const ABed* _Bed);
 
+	//
+	// Building privilege. The server's ward stones hold the real lists; this is
+	// the owning client's copy of which of them name this player, and the only
+	// way a client learns it.
+	//
+
+	bool IsAuthorizedOnWardStone(const AWardStone* _Stone) const;
+
+	// Server only
+	void AddAuthorizedWardStone(AWardStone* _Stone);
+	void RemoveAuthorizedWardStone(AWardStone* _Stone);
+
 protected:
+	// Once the Steam id is known, every stone that lists it is put back here, so
+	// a returning player keeps privilege on their own base
+	virtual void OnSetUniqueId() override;
+
+	// Replicated to the owner alone, so nobody learns which stones anyone else
+	// is on
+	UPROPERTY(Replicated)
+	TArray<TObjectPtr<AWardStone>> AuthorizedWardStones;
+
 	// Weak, so every way a bed can leave — raided, removed by the subsystem,
 	// level unload — goes stale here for free
 	TWeakObjectPtr<ABed> HomeBed;

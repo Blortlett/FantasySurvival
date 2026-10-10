@@ -93,6 +93,15 @@ public:
 	FSoftObjectPath GhostInvalidMaterial;
 
 	//
+	// Ward stones
+	//
+
+	// How far a ward stone's claim reaches, measured flat so that a basement or
+	// a tower above the stone is still inside it
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Ward Stones", meta = (ClampMin = "100.0"))
+	float WardRadius = 1000.0f;
+
+	//
 	// Chunks
 	//
 

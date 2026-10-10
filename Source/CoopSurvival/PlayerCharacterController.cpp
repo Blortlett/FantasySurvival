@@ -4,6 +4,7 @@
 #include "PlayerCharacterController.h"
 #include "PlayerCharacter.h"
 
+#include "BuildPrivilegeWidget.h"
 #include "ColdIndicatorWidget.h"
 #include "ContainerInventoryComponent.h"
 #include "HotbarComponent.h"
@@ -13,6 +14,7 @@
 #include "QuestPanelWidget.h"
 #include "Campfire.h"
 #include "RuneAltar.h"
+#include "WardStone.h"
 #include "InteractableContainer.h"
 #include "CrosshairWidget.h"
 #include "NetworkedGameInstance.h"
@@ -194,6 +196,16 @@ void APlayerCharacterController::BeginPlay()
         if (IsValid(ColdIndicatorWidget))
         {
             ColdIndicatorWidget->AddToViewport(/*ZOrder=*/ 6);
+        }
+    }
+
+    // Shares the bottom-right corner with the cold warning, at the same depth
+    if (IsValid(BuildPrivilegeWidgetClass))
+    {
+        BuildPrivilegeWidget = CreateWidget<UBuildPrivilegeWidget>(this, BuildPrivilegeWidgetClass);
+        if (IsValid(BuildPrivilegeWidget))
+        {
+            BuildPrivilegeWidget->AddToViewport(/*ZOrder=*/ 6);
         }
     }
 
@@ -687,6 +699,13 @@ void APlayerCharacterController::CloseContainer()
     SetUIInputEnabled(false);
 }
 
+void APlayerCharacterController::Client_CloseContainer_Implementation(AInteractableContainer* _Container)
+{
+    if (OpenPanel != EUIPanel::Container || OpenContainer.Get() != _Container) { return; }
+
+    CloseContainer();
+}
+
 void APlayerCharacterController::Server_CloseContainer_Implementation(AInteractableContainer* _Container)
 {
     if (!IsValid(_Container)) { return; }
@@ -709,6 +728,29 @@ void APlayerCharacterController::Server_SetCampfireLit_Implementation(ACampfire*
     if (!FireInventory->CanBeAccessedBy(GetPawn())) { return; }
 
     _Campfire->SetLit(_bNewLit);
+}
+
+void APlayerCharacterController::Server_ClearWardAuthorization_Implementation(AWardStone* _Stone)
+{
+    if (!IsValid(_Stone)) { return; }
+
+    // Open and in reach, and on the list — being on it is what opened the panel,
+    // but the list may have been cleared by someone else since
+    const UContainerInventoryComponent* StoneInventory = _Stone->GetInventory();
+    if (!IsValid(StoneInventory) || !StoneInventory->CanBeAccessedBy(GetPawn())) { return; }
+    if (!_Stone->IsAuthorized(PlayerState)) { return; }
+
+    _Stone->ClearAuthorization();
+}
+
+void APlayerCharacterController::Server_DeauthorizeWard_Implementation(AWardStone* _Stone)
+{
+    if (!IsValid(_Stone)) { return; }
+
+    const UContainerInventoryComponent* StoneInventory = _Stone->GetInventory();
+    if (!IsValid(StoneInventory) || !StoneInventory->CanBeAccessedBy(GetPawn())) { return; }
+
+    _Stone->Deauthorize(PlayerState);
 }
 
 void APlayerCharacterController::Server_SetRuneAltarInfusing_Implementation(ARuneAltar* _Altar, bool _bNewInfusing)

@@ -239,3 +239,24 @@ struct FFootprintSupport
 	// built once a frame while the ghost is up and has no business allocating.
 	TArray<FVector, TInlineAllocator<FootprintSampleCount>> Samples;
 };
+
+/**
+ * Whether a player may build at a point, as decided by the ward stones covering
+ * it.
+ *
+ * Three values rather than a bool because the HUD treats "nobody has claimed
+ * this ground" and "you are on every claim here" differently, while placement
+ * cares only whether the answer is Blocked.
+ */
+UENUM(BlueprintType)
+enum class EBuildPrivilege : uint8
+{
+	// No ward stone's zone covers the point
+	None,
+
+	// Covered, and on the list of every stone that covers it
+	Authorized,
+
+	// Covered by at least one stone whose list does not include the player
+	Blocked
+};

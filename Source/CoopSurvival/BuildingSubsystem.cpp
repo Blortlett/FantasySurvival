@@ -10,6 +10,7 @@
 #include "DeployableAsset.h"
 #include "DeployableComponent.h"
 #include "PlaceableAsset.h"
+#include "WardStone.h"
 
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -116,6 +117,7 @@ void UBuildingSubsystem::Deinitialize()
 	HydratedChunks.Empty();
 	PieceCountByOwner.Empty();
 	SocketClaims.Empty();
+	WardStones.Empty();
 	CollapseQueue.Empty();
 	CollapseQueued.Empty();
 
@@ -228,6 +230,72 @@ void UBuildingSubsystem::RemoveDeployable(uint32 _DeployableId)
 	}
 
 	Deployables.Remove(_DeployableId);
+}
+
+//
+// Ward stones
+//
+
+void UBuildingSubsystem::RegisterWardStone(AWardStone* _Stone)
+{
+	if (IsValid(_Stone)) { WardStones.AddUnique(_Stone); }
+}
+
+void UBuildingSubsystem::UnregisterWardStone(AWardStone* _Stone)
+{
+	WardStones.RemoveAll([_Stone](const TWeakObjectPtr<AWardStone>& Stone)
+	{
+		return !Stone.IsValid() || Stone.Get() == _Stone;
+	});
+}
+
+TArray<AWardStone*> UBuildingSubsystem::GetWardStones() const
+{
+	TArray<AWardStone*> Live;
+	Live.Reserve(WardStones.Num());
+
+	for (const TWeakObjectPtr<AWardStone>& Stone : WardStones)
+	{
+		if (Stone.IsValid()) { Live.Add(Stone.Get()); }
+	}
+
+	return Live;
+}
+
+EBuildPrivilege UBuildingSubsystem::GetBuildPrivilege(const APlayerState* _Player, const FVector& _Location) const
+{
+	EBuildPrivilege Privilege = EBuildPrivilege::None;
+
+	for (const TWeakObjectPtr<AWardStone>& WeakStone : WardStones)
+	{
+		const AWardStone* Stone = WeakStone.Get();
+		if (Stone == nullptr || !Stone->CoversLocation(_Location)) { continue; }
+
+		if (!Stone->IsAuthorized(_Player)) { return EBuildPrivilege::Blocked; }
+
+		Privilege = EBuildPrivilege::Authorized;
+	}
+
+	return Privilege;
+}
+
+bool UBuildingSubsystem::IsWardPlacementBlocked(const APlayerState* _Player, const FVector& _Location) const
+{
+	// Two claims overlap when their centres are closer than both radii together
+	const float Reach = 2.0f * UBuildingSettings::Get().WardRadius;
+
+	for (const TWeakObjectPtr<AWardStone>& WeakStone : WardStones)
+	{
+		const AWardStone* Stone = WeakStone.Get();
+		if (Stone == nullptr) { continue; }
+
+		const FVector Offset = _Location - Stone->GetActorLocation();
+		if (FVector2D(Offset.X, Offset.Y).SizeSquared() > FMath::Square(Reach)) { continue; }
+
+		if (!Stone->IsAuthorized(_Player)) { return true; }
+	}
+
+	return false;
 }
 
 //

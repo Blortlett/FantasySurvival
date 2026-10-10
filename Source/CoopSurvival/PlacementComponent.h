@@ -19,6 +19,7 @@ class UCameraComponent;
 class UInventoryComponent;
 class UMaterialInterface;
 class UStaticMeshComponent;
+class APlayerState;
 
 /**
  * Where a piece would go if the player committed right now.
@@ -259,6 +260,12 @@ protected:
 	bool IsSocketTakenLocally(const FVector& _SocketLocation, const FGameplayTag& _SocketType,
 	                          const TArray<ABuildingPiece*>& _Nearby) const;
 
+	// Whether the ward stones around the point refuse this player. Asked by the
+	// ghost and again by the server, which answer it from the same registry: the
+	// server against the stones' own lists, the client against its copy of
+	// which stones it is on.
+	bool IsPrivilegeBlocked(const UPlaceableAsset* _Asset, const FVector& _Location) const;
+
 	void UpdateGhost();
 
 	// Puts one material on every slot the ghost's mesh has.
@@ -300,8 +307,9 @@ protected:
 	// stability walk and the save system everyone else's problem.
 	bool ServerCheckRateLimit();
 
-	// Shared gate for both paths: piece budget and reach, answered from the
-	// server's own state rather than from anything the client asserted.
+	// Shared gate for both paths: piece budget, reach and building privilege,
+	// answered from the server's own state rather than from anything the client
+	// asserted.
 	bool ServerCanPlace(const UPlaceableAsset* _Asset, const FVector& _Location) const;
 
 	// Charges for one placement, whichever way it was made.
@@ -346,6 +354,7 @@ private:
 	UInventoryComponent* GetOwnerInventory() const;
 	UCameraComponent* GetOwnerCamera() const;
 	int32 GetOwnerPlayerId() const;
+	const APlayerState* GetOwnerPlayerState() const;
 
 	// Server side. Timestamps of recent placements, for the rate limit.
 	double RateWindowStart = 0.0;
