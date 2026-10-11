@@ -3,6 +3,8 @@
 
 #include "PlayerCharacter.h"
 #include "Bed.h"
+#include "BuildingPiece.h"
+#include "DeployableComponent.h"
 #include "CraftingComponent.h"
 #include "CoopGameState.h"
 #include "FootstepSettings.h"
@@ -1589,8 +1591,8 @@ void APlayerCharacter::PerformToolHit()
 		return;
 	}
 
-	// Nothing to take down. The ground, a rock face that is only scenery, a wall
-	// somebody built — swinging at it is a sound and nothing more.
+	// Nothing to take down. The ground, a rock face that is only scenery —
+	// swinging at it is a sound and nothing more.
 	PlayToolImpactSound(Tool, ResolveImpactTag(HitActor));
 }
 
@@ -1899,6 +1901,13 @@ void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool
 		if (GatherRate <= 0.0f) { return; }
 
 		TargetHealth->DamageActor(_Tool->Damage * GatherRate, this);
+		return;
+	}
+
+	// Building pieces and deployables take the tool's structure damage
+	if (_Target->IsA<ABuildingPiece>() || _Target->FindComponentByClass<UDeployableComponent>() != nullptr)
+	{
+		TargetHealth->DamageActor(_Tool->StructureDamage, this);
 		return;
 	}
 

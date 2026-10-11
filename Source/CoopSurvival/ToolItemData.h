@@ -45,6 +45,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool")
 	float CombatDamage = 15.0f;
 
+	// Taken off a building piece or a deployable per landed swing
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool")
+	float StructureDamage = 1.0f;
+
 	// How far in front of the camera the swing reaches, in centimetres
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool")
 	float Reach = 60.0f;
