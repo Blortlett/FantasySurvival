@@ -242,9 +242,17 @@ void UQuestComponent::EvaluateChapter()
 
 		// Only item goals are recomputed. An event goal's count is written by
 		// ReportEvent and there is nothing to read it back off.
-		const int32 Counted = Goal.Type == EQuestGoalType::ItemCount
-			? CountPartyItems(Goal.Item)
-			: 0;
+		int32 Counted = 0;
+
+		if (Goal.Type == EQuestGoalType::ItemCount)
+		{
+			Counted = CountPartyItems(Goal.Item);
+
+			for (const UItemDefinition* Alternate : Goal.AlternateItems)
+			{
+				Counted += CountPartyItems(Alternate);
+			}
+		}
 
 		// The high-water mark, and the single most important line in the system.
 		// An item count is not monotonic — the party holds 10 wood, the goal

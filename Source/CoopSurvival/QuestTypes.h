@@ -45,6 +45,12 @@ struct FQuestGoal
 		meta = (EditCondition = "Type == EQuestGoalType::ItemCount", EditConditionHides))
 	TObjectPtr<UItemDefinition> Item = nullptr;
 
+	// Further items that count towards the goal alongside Item, summed with it.
+	// "Find a wand or staff" is Item = wand, AlternateItems = { staff }.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest",
+		meta = (EditCondition = "Type == EQuestGoalType::ItemCount", EditConditionHides))
+	TArray<TObjectPtr<UItemDefinition>> AlternateItems;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest", meta = (ClampMin = "1",
 		EditCondition = "Type == EQuestGoalType::ItemCount", EditConditionHides))
 	int32 RequiredCount = 1;

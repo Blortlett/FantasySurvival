@@ -88,8 +88,11 @@ void UQuestPanelWidget::HandleQuestStateChanged()
 	UQuestComponent* Quests = QuestComponent.Get();
 	if (!IsValid(Quests)) { return; }
 
+	// The line running out is not the end of the game, only the end of the
+	// guidance, so the panel takes itself off screen and play carries on
 	if (Quests->IsQuestLineComplete())
 	{
+		SetVisibility(ESlateVisibility::Collapsed);
 		RebuildRows(nullptr);
 
 		if (IsValid(QuestTitle))

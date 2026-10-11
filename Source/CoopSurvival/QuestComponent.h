@@ -111,7 +111,7 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Quest")
 	FOnChapterCompleted OnChapterCompleted;
 
-	// Where "you win" hangs off
+	// Fires once the last chapter is done. The game carries on afterwards.
 	UPROPERTY(BlueprintAssignable, Category = "Quest")
 	FOnQuestLineCompleted OnQuestLineCompleted;
 

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
 #include "InteractableContainer.h"
 
 #include "WardStone.generated.h"
@@ -89,6 +90,10 @@ protected:
 	// Played where the stone stands when a player joins its list
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ward Stone")
 	TObjectPtr<USoundBase> AuthorizeSound;
+
+	// Reported to the quest component when the stone is placed
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ward Stone")
+	FGameplayTag PlacedEventTag;
 
 	// Server only, never replicated
 	TArray<FString> AuthorizedIds;

@@ -11,6 +11,7 @@
 #include "DeployableComponent.h"
 #include "HealthComponent.h"
 #include "PlayerCharacterController.h"
+#include "QuestComponent.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/GameStateBase.h"
@@ -237,6 +238,11 @@ void AWardStone::LoadAuthorization(const TArray<uint8>& _State)
 void AWardStone::HandlePlaced(int32 _OwnerPlayerId)
 {
 	if (!HasAuthority()) { return; }
+
+	if (PlacedEventTag.IsValid())
+	{
+		UQuestComponent::ReportQuestEvent(this, PlacedEventTag);
+	}
 
 	const UWorld* World = GetWorld();
 	const AGameStateBase* GameState = World != nullptr ? World->GetGameState() : nullptr;
