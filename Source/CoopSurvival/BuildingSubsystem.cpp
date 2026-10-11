@@ -348,6 +348,7 @@ bool UBuildingSubsystem::WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Ass
 {
 	const UWorld* World = GetWorld();
 	if (World == nullptr || _Asset == nullptr) { return false; }
+	if (_Asset->bIgnoresClearance) { return false; }
 
 	const FVector Origin = _Transform.GetLocation();
 
@@ -371,7 +372,7 @@ bool UBuildingSubsystem::WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Ass
 		if (Other == nullptr || Other == _IgnorePiece) { continue; }
 
 		const UBuildingPieceAsset* OtherAsset = Other->GetAsset();
-		if (OtherAsset == nullptr) { continue; }
+		if (OtherAsset == nullptr || OtherAsset->bIgnoresClearance) { continue; }
 
 		const FTransform OtherTransform = Other->GetActorTransform();
 

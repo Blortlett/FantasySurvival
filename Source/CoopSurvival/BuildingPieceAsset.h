@@ -77,6 +77,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
 	TSoftClassPtr<class ABuildingPiece> ActorClassOverride;
 
+	// Takes no part in the clearance test, in either direction: it is not
+	// refused for landing inside another piece's box, and it never refuses a
+	// piece that lands inside its own. For pieces whose position is fixed
+	// entirely by a socket that takes one occupant, such as a lock passing
+	// through a door, where the socket claim already rules out a second one.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
+	bool bIgnoresClearance = false;
+
 	// Origin to top face. The whole depth a free-placed piece has to give: it may
 	// sink until the ground is MinExposedHeight from its top, and no further.
 	//
