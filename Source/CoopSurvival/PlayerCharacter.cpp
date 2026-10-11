@@ -3,6 +3,7 @@
 
 #include "PlayerCharacter.h"
 #include "Bed.h"
+#include "CraftingComponent.h"
 #include "CoopGameState.h"
 #include "FootstepSettings.h"
 #include "WaterBodyComponent.h"
@@ -14,6 +15,7 @@
 #include "InteractionInterface.h"
 #include "ItemDefinition.h"
 #include "LootBag.h"
+#include "ContainerInventoryComponent.h"
 #include "PlayerCharacterController.h"
 #include "AttackTypeData.h"
 #include "RuneItemData.h"
@@ -214,6 +216,8 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	HotbarComponent = CreateDefaultSubobject<UHotbarComponent>(TEXT("HotbarComponent"));
 
 	EquipmentComponent = CreateDefaultSubobject<UEquipmentComponent>(TEXT("EquipmentComponent"));
+
+	CraftingComponent = CreateDefaultSubobject<UCraftingComponent>(TEXT("CraftingComponent"));
 
 	if (IsValid(VitalsComponent))
 	{
@@ -682,6 +686,12 @@ void APlayerCharacter::OnDeath(AActor* _Attacker)
 
 	ApplyDeadState();
 
+	// Refunded before the bag is filled, so the queued resources go in it
+	if (IsValid(CraftingComponent))
+	{
+		CraftingComponent->CancelAll();
+	}
+
 	// Before the death screen goes up, so the bag is already standing there on
 	// the screen the player is looking at while they decide to respawn
 	DropLootBag();
@@ -708,8 +718,19 @@ void APlayerCharacter::DropLootBag()
 	// Nothing to drop is no bag at all
 	if (InventoryComponent->IsEmpty() && HotbarComponent->IsEmpty()) { return; }
 
+	ALootBag* Bag = SpawnLootBag(InventoryComponent->GetNumSlots(), HotbarComponent->GetNumSlots());
+	if (!IsValid(Bag)) { return; }
+
+	// After the slots exist, so there is somewhere for any of this to land
+	Bag->TakeContentsFrom(InventoryComponent, HotbarComponent);
+}
+
+ALootBag* APlayerCharacter::SpawnLootBag(int32 _BackpackSlots, int32 _HotbarSlots)
+{
+	if (!HasAuthority() || !IsValid(LootBagClass)) { return nullptr; }
+
 	UWorld* World = GetWorld();
-	if (!IsValid(World)) { return; }
+	if (!IsValid(World)) { return nullptr; }
 
 	// The pawn's origin is the middle of its capsule, and a bag belongs on the
 	// floor. Yaw only — a bag inheriting the pitch of a body that fell over
@@ -730,13 +751,48 @@ void APlayerCharacter::DropLootBag()
 		/*Instigator=*/ nullptr,
 		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
 
-	if (!IsValid(Bag)) { return; }
+	if (!IsValid(Bag)) { return nullptr; }
 
-	Bag->PrepareForContents(InventoryComponent->GetNumSlots(), HotbarComponent->GetNumSlots());
+	Bag->PrepareForContents(_BackpackSlots, _HotbarSlots);
 	Bag->FinishSpawning(SpawnTransform);
 
-	// After the slots exist, so there is somewhere for any of this to land
-	Bag->TakeContentsFrom(InventoryComponent, HotbarComponent);
+	return Bag;
+}
+
+void APlayerCharacter::DropItemsAtFeet(const TArray<TPair<UItemDefinition*, int32>>& _Items)
+{
+	if (!HasAuthority()) { return; }
+
+	// One slot per full or partial stack
+	int32 SlotsNeeded = 0;
+
+	for (const TPair<UItemDefinition*, int32>& Item : _Items)
+	{
+		if (!IsValid(Item.Key) || Item.Value <= 0) { continue; }
+
+		SlotsNeeded += FMath::DivideAndRoundUp(Item.Value, FMath::Max(1, Item.Key->MaxStackSize));
+	}
+
+	if (SlotsNeeded <= 0) { return; }
+
+	ALootBag* Bag = SpawnLootBag(SlotsNeeded, 0);
+
+	if (!IsValid(Bag))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s had items to drop but no LootBagClass set, so they were lost."), *GetName());
+		return;
+	}
+
+	UContainerInventoryComponent* BagInventory = Bag->GetBackpackInventory();
+	if (!IsValid(BagInventory)) { return; }
+
+	for (const TPair<UItemDefinition*, int32>& Item : _Items)
+	{
+		if (!IsValid(Item.Key) || Item.Value <= 0) { continue; }
+
+		int32 Remainder = 0;
+		BagInventory->AddItem(Item.Key, Item.Value, Remainder);
+	}
 }
 
 void APlayerCharacter::OnRep_IsDead()
@@ -2002,24 +2058,34 @@ void APlayerCharacter::OnRep_HotbarSpellChoices()
 
 int32 APlayerCharacter::CountCarriedRunes(const URuneItemData* _Rune) const
 {
-	if (!IsValid(_Rune)) { return 0; }
-
-	int32 Count = 0;
-
-	if (IsValid(HotbarComponent)) { Count += HotbarComponent->GetItemCount(_Rune); }
-	if (IsValid(InventoryComponent)) { Count += InventoryComponent->GetItemCount(_Rune); }
-
-	return Count;
+	return CountCarriedItem(_Rune);
 }
 
 bool APlayerCharacter::SpendRunes(URuneItemData* _Rune, int32 _Count)
 {
-	if (!IsValid(_Rune) || _Count <= 0) { return false; }
+	return SpendCarriedItem(_Rune, _Count);
+}
+
+int32 APlayerCharacter::CountCarriedItem(const UItemDefinition* _ItemDef) const
+{
+	if (!IsValid(_ItemDef)) { return 0; }
+
+	int32 Count = 0;
+
+	if (IsValid(HotbarComponent)) { Count += HotbarComponent->GetItemCount(_ItemDef); }
+	if (IsValid(InventoryComponent)) { Count += InventoryComponent->GetItemCount(_ItemDef); }
+
+	return Count;
+}
+
+bool APlayerCharacter::SpendCarriedItem(UItemDefinition* _ItemDef, int32 _Count)
+{
+	if (!IsValid(_ItemDef) || _Count <= 0) { return false; }
 
 	// Checked across both before either is touched. Each component's own
 	// ConsumeItem is all or nothing, but a cost split across the two could
 	// still take from one and then fail on the other without this.
-	if (CountCarriedRunes(_Rune) < _Count) { return false; }
+	if (CountCarriedItem(_ItemDef) < _Count) { return false; }
 
 	int32 Remaining = _Count;
 
@@ -2027,9 +2093,9 @@ bool APlayerCharacter::SpendRunes(URuneItemData* _Rune, int32 _Count)
 	// watching — is the last to run out
 	if (IsValid(InventoryComponent))
 	{
-		const int32 FromBackpack = FMath::Min(Remaining, InventoryComponent->GetItemCount(_Rune));
+		const int32 FromBackpack = FMath::Min(Remaining, InventoryComponent->GetItemCount(_ItemDef));
 
-		if (FromBackpack > 0 && InventoryComponent->ConsumeItem(_Rune, FromBackpack))
+		if (FromBackpack > 0 && InventoryComponent->ConsumeItem(_ItemDef, FromBackpack))
 		{
 			Remaining -= FromBackpack;
 		}
@@ -2037,9 +2103,9 @@ bool APlayerCharacter::SpendRunes(URuneItemData* _Rune, int32 _Count)
 
 	if (Remaining > 0 && IsValid(HotbarComponent))
 	{
-		const int32 FromHotbar = FMath::Min(Remaining, HotbarComponent->GetItemCount(_Rune));
+		const int32 FromHotbar = FMath::Min(Remaining, HotbarComponent->GetItemCount(_ItemDef));
 
-		if (FromHotbar > 0 && HotbarComponent->ConsumeItem(_Rune, FromHotbar))
+		if (FromHotbar > 0 && HotbarComponent->ConsumeItem(_ItemDef, FromHotbar))
 		{
 			Remaining -= FromHotbar;
 		}
@@ -3016,6 +3082,30 @@ int32 APlayerCharacter::GrantItem(UItemDefinition* _ItemDef, int32 _Quantity)
 	if (APlayerCharacterController* PlayerCharacterController = Cast<APlayerCharacterController>(GetController()))
 	{
 		PlayerCharacterController->Client_ShowPickupNotification(_ItemDef, Granted, NewTotal);
+	}
+
+	return Remainder;
+}
+
+int32 APlayerCharacter::StowItem(UItemDefinition* _ItemDef, int32 _Quantity, bool _bAnnounce)
+{
+	if (!HasAuthority() || !IsValid(_ItemDef) || _Quantity <= 0) { return _Quantity; }
+
+	int32 Remainder = _Quantity;
+
+	if (_bAnnounce)
+	{
+		Remainder = GrantItem(_ItemDef, _Quantity);
+	}
+	else if (IsValid(InventoryComponent))
+	{
+		InventoryComponent->AddItem(_ItemDef, _Quantity, Remainder);
+	}
+
+	if (Remainder > 0 && IsValid(HotbarComponent))
+	{
+		const int32 BeforeHotbar = Remainder;
+		HotbarComponent->AddItem(_ItemDef, BeforeHotbar, Remainder);
 	}
 
 	return Remainder;

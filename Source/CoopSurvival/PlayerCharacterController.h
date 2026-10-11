@@ -15,6 +15,7 @@
 #include "PlayerCharacterController.generated.h"
 
 class UInventoryWidget;
+class UCraftingWidget;
 class UHotbarWidget;
 class UColdIndicatorWidget;
 class UBuildPrivilegeWidget;
@@ -45,6 +46,7 @@ enum class EUIPanel : uint8
 {
 	None,
 	Inventory,
+	Crafting,
 	Container,
 	PauseMenu
 };
@@ -99,6 +101,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> ToggleInventoryAction;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> ToggleCraftingAction;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> InteractAction;
@@ -173,6 +178,16 @@ protected:
 
 	// Shows/hides the inventory
 	void ToggleInventory(const FInputActionValue& _Value);
+
+	// Shows/hides the crafting menu
+	void ToggleCrafting(const FInputActionValue& _Value);
+
+	void OpenInventory();
+	void OpenCrafting();
+
+	// Whether a text box in an open panel has the keyboard, so key bindings
+	// should leave the keys to it
+	bool IsTypingInPanel() const;
 
 	// Reaches for whatever the player is looking at, or closes the container
 	// panel if one is already open
@@ -249,6 +264,13 @@ protected:
 
 	UPROPERTY()
 	UInventoryWidget* PlayerInventoryWidget;
+
+	// Assign WBP_Crafting here
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UCraftingWidget> CraftingWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UCraftingWidget> PlayerCraftingWidget;
 
 	// Assign WBP_Hotbar here. Unlike the inventory this one is on screen the
 	// whole time, so it never gets shown or hidden.
@@ -355,6 +377,7 @@ protected:
 	// True once the widget has been given its component
 	bool IsInventorySourceBound = false;
 	bool IsHotbarSourceBound = false;
+	bool IsCraftingSourceBound = false;
 
 	//
 	// Look properties
@@ -382,6 +405,9 @@ public:
 
 	UFUNCTION(BlueprintCallable)
 	void CloseInventory();
+
+	UFUNCTION(BlueprintCallable)
+	void CloseCrafting();
 
 	// Called by the server once an interact has landed on a container and the
 	// player has been granted access to it. Puts up the container's panel and

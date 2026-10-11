@@ -11,6 +11,10 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
     FText DisplayName;
 
+    // Shown in the crafting detail panel
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, meta = (MultiLine = true))
+    FText Description;
+
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly)
     TSoftObjectPtr<UTexture2D> Icon;
 

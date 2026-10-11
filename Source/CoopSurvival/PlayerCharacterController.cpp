@@ -10,6 +10,8 @@
 #include "HotbarComponent.h"
 #include "HotbarWidget.h"
 #include "InventoryWidget.h"
+#include "CraftingWidget.h"
+#include "CraftingComponent.h"
 #include "PickupNotificationListWidget.h"
 #include "QuestPanelWidget.h"
 #include "Campfire.h"
@@ -162,6 +164,16 @@ void APlayerCharacterController::BeginPlay()
         }
     }
 
+    if (IsValid(CraftingWidgetClass))
+    {
+        PlayerCraftingWidget = CreateWidget<UCraftingWidget>(this, CraftingWidgetClass);
+        if (IsValid(PlayerCraftingWidget))
+        {
+            PlayerCraftingWidget->AddToViewport(/*ZOrder=*/ 10);
+            PlayerCraftingWidget->SetVisibility(ESlateVisibility::Collapsed);
+        }
+    }
+
     // Container panels are built the first time something asks for one — which
     // one to build isn't known until a container is opened
 
@@ -292,6 +304,12 @@ void APlayerCharacterController::SetupInputComponent()
         // Toggles inventory
         EnhancedInputComponent->BindAction(ToggleInventoryAction, ETriggerEvent::Started, this, &APlayerCharacterController::ToggleInventory);
 
+        // Toggles crafting
+        if (IsValid(ToggleCraftingAction))
+        {
+            EnhancedInputComponent->BindAction(ToggleCraftingAction, ETriggerEvent::Started, this, &APlayerCharacterController::ToggleCrafting);
+        }
+
         // Interact
         EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Started, this, &APlayerCharacterController::Interact);
 
@@ -329,6 +347,8 @@ void APlayerCharacterController::Move(const FInputActionValue& _Value)
     // to move.
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (!IsValid(PlayerCharacter)) { return; }
+
+    if (IsTypingInPanel()) { return; }
 
     FVector2D AxisValue = _Value.Get<FVector2D>();
 
@@ -501,6 +521,8 @@ void APlayerCharacterController::CrouchEnded(const FInputActionValue& _Value)
 
 void APlayerCharacterController::Jump(const FInputActionValue& _Value)
 {
+    if (IsTypingInPanel()) { return; }
+
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (IsValid(PlayerCharacter))
     {
@@ -522,6 +544,12 @@ void APlayerCharacterController::Escape(const FInputActionValue& _Value)
     if (OpenPanel == EUIPanel::Inventory)
     {
         CloseInventory();
+        return;
+    }
+
+    if (OpenPanel == EUIPanel::Crafting)
+    {
+        CloseCrafting();
         return;
     }
 
@@ -550,6 +578,8 @@ void APlayerCharacterController::ToggleInventory(const FInputActionValue& _Value
     // Pause menu owns the mouse while it's up
     if (OpenPanel == EUIPanel::PauseMenu) { return; }
 
+    if (IsTypingInPanel()) { return; }
+
     // The inventory key also backs out of a chest, since the chest brought this
     // same panel up in the first place
     if (OpenPanel == EUIPanel::Container)
@@ -563,6 +593,19 @@ void APlayerCharacterController::ToggleInventory(const FInputActionValue& _Value
         CloseInventory();
         return;
     }
+
+    // Tab from the crafting menu switches straight to the inventory
+    if (OpenPanel == EUIPanel::Crafting)
+    {
+        CloseCrafting();
+    }
+
+    OpenInventory();
+}
+
+void APlayerCharacterController::OpenInventory()
+{
+    if (!IsValid(PlayerInventoryWidget)) { return; }
 
     // The pawn exists by now even if it didn't at BeginPlay
     BindWidgetSources();
@@ -578,6 +621,63 @@ void APlayerCharacterController::ToggleInventory(const FInputActionValue& _Value
     OpenPanel = EUIPanel::Inventory;
 }
 
+void APlayerCharacterController::ToggleCrafting(const FInputActionValue& _Value)
+{
+    if (!IsValid(PlayerCraftingWidget)) { return; }
+
+    if (OpenPanel == EUIPanel::PauseMenu || OpenPanel == EUIPanel::Container) { return; }
+
+    if (IsTypingInPanel()) { return; }
+
+    if (OpenPanel == EUIPanel::Crafting)
+    {
+        CloseCrafting();
+        return;
+    }
+
+    // Q from the inventory switches straight to crafting
+    if (OpenPanel == EUIPanel::Inventory)
+    {
+        CloseInventory();
+    }
+
+    OpenCrafting();
+}
+
+void APlayerCharacterController::OpenCrafting()
+{
+    if (!IsValid(PlayerCraftingWidget)) { return; }
+
+    BindWidgetSources();
+
+    // SelfHitTestInvisible for the same reason as the inventory: the root
+    // covers the whole screen, including the hotbar underneath
+    PlayerCraftingWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+    PlayerCraftingWidget->Refresh();
+
+    SetUIInputEnabled(true);
+
+    OpenPanel = EUIPanel::Crafting;
+}
+
+void APlayerCharacterController::CloseCrafting()
+{
+    if (!IsValid(PlayerCraftingWidget)) { return; }
+
+    PlayerCraftingWidget->SetVisibility(ESlateVisibility::Collapsed);
+
+    SetUIInputEnabled(false);
+
+    OpenPanel = EUIPanel::None;
+}
+
+bool APlayerCharacterController::IsTypingInPanel() const
+{
+    return OpenPanel == EUIPanel::Crafting
+        && IsValid(PlayerCraftingWidget)
+        && PlayerCraftingWidget->IsTypingInSearch();
+}
+
 void APlayerCharacterController::Interact(const FInputActionValue& _Value)
 {
     // The interact key takes itself back while a chest is open, so the same
@@ -589,7 +689,7 @@ void APlayerCharacterController::Interact(const FInputActionValue& _Value)
     }
 
     // Reaching for something while a menu owns the mouse isn't an interaction
-    if (OpenPanel == EUIPanel::PauseMenu || OpenPanel == EUIPanel::Inventory) { return; }
+    if (OpenPanel == EUIPanel::PauseMenu || OpenPanel == EUIPanel::Inventory || OpenPanel == EUIPanel::Crafting) { return; }
 
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (IsValid(PlayerCharacter))
@@ -881,7 +981,7 @@ void APlayerCharacterController::HotbarSlot(const FInputActionValue& _Value, int
     if (!IsValid(PlayerCharacter)) { return; }
 
     // Typing into the inventory shouldn't swing your axe around
-    if (OpenPanel == EUIPanel::Inventory || OpenPanel == EUIPanel::PauseMenu) { return; }
+    if (OpenPanel == EUIPanel::Inventory || OpenPanel == EUIPanel::Crafting || OpenPanel == EUIPanel::PauseMenu) { return; }
 
     UHotbarComponent* Hotbar = PlayerCharacter->GetHotbarComponent();
     if (!IsValid(Hotbar)) { return; }
@@ -899,6 +999,7 @@ void APlayerCharacterController::AcknowledgePossession(APawn* _Pawn)
     // BeginPlay binds them once they do.
     IsInventorySourceBound = false;
     IsHotbarSourceBound = false;
+    IsCraftingSourceBound = false;
     BindWidgetSources();
 }
 
@@ -925,6 +1026,12 @@ void APlayerCharacterController::BindWidgetSources()
             PlayerHotbarWidget->SetInventorySource(Hotbar);
             IsHotbarSourceBound = true;
         }
+    }
+
+    if (!IsCraftingSourceBound && IsValid(PlayerCraftingWidget) && IsValid(PlayerCharacter->GetCraftingComponent()))
+    {
+        PlayerCraftingWidget->SetCraftingSource(PlayerCharacter);
+        IsCraftingSourceBound = true;
     }
 }
 

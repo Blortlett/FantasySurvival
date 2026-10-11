@@ -31,6 +31,7 @@
 #include "PlayerCharacter.generated.h"
 
 class ACorpse;
+class UCraftingComponent;
 class ALootBag;
 class APlayerCameraManager;
 class UAttackTypeData;
@@ -235,6 +236,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
 	TObjectPtr<UEquipmentComponent> EquipmentComponent;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Crafting")
+	TObjectPtr<UCraftingComponent> CraftingComponent;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera")
 	TObjectPtr<UCameraComponent> CameraComponent;
 
@@ -430,6 +434,10 @@ protected:
 	// A player who died empty-handed leaves nothing — checked before the bag is
 	// spawned rather than after, so there is never an empty one to walk up to.
 	void DropLootBag();
+
+	// Server only. Spawns an empty bag at the player's feet with the given slot
+	// counts, or null if there is no LootBagClass to spawn.
+	ALootBag* SpawnLootBag(int32 _BackpackSlots, int32 _HotbarSlots);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement")
 	float WalkSpeed = 300.0f;
@@ -1237,6 +1245,24 @@ public:
 	// Server only. Returns how many could not be fitted, so the caller can drop
 	// or log the overflow the way it always could.
 	int32 GrantItem(UItemDefinition* _ItemDef, int32 _Quantity);
+
+	// Server only. Puts items in the backpack, then the hotbar, and returns how
+	// many fitted in neither. Announced through GrantItem when _bAnnounce is set.
+	int32 StowItem(UItemDefinition* _ItemDef, int32 _Quantity, bool _bAnnounce);
+
+	// Server only. Drops everything in _Items in one loot bag at the player's
+	// feet. Does nothing for an empty list.
+	void DropItemsAtFeet(const TArray<TPair<UItemDefinition*, int32>>& _Items);
+
+	// How many of _ItemDef the backpack and hotbar hold together. Safe on
+	// clients, which read the replicated slots.
+	UFUNCTION(BlueprintPure, Category = "Inventory")
+	int32 CountCarriedItem(const UItemDefinition* _ItemDef) const;
+
+	// Server only. Spends _Count of _ItemDef, backpack first. All or nothing.
+	bool SpendCarriedItem(UItemDefinition* _ItemDef, int32 _Count);
+
+	UCraftingComponent* GetCraftingComponent() const { return CraftingComponent; }
 
 	void TriggerJump();
 
