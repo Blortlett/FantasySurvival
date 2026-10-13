@@ -33,11 +33,19 @@
 #include "AttackTypeData.h"
 #include "RuneItemData.h"
 #include "ItemDefinition.h"
+#include "InventoryComponent.h"
 
 namespace
 {
-    // One line per material, for the centre of the ring
-    FText DescribeBuildingCost(const TArray<FBuildingCost>& _Cost)
+    // One cost line for the centre of the ring: what is needed, then what is
+    // carried in brackets
+    FText DescribeCostLine(int32 _Count, const FText& _ItemName, int32 _Carried)
+    {
+        return FText::Format(NSLOCTEXT("RadialMenu", "CostLine", "{0} x {1} ({2})"), _Count, _ItemName, _Carried);
+    }
+
+    // One line per material
+    FText DescribeBuildingCost(const TArray<FBuildingCost>& _Cost, const UInventoryComponent* _Inventory)
     {
         TArray<FText> Lines;
 
@@ -45,7 +53,9 @@ namespace
         {
             if (Line.Item == nullptr) { continue; }
 
-            Lines.Add(FText::Format(NSLOCTEXT("Building", "CostLine", "{0} {1}"), Line.Count, Line.Item->DisplayName));
+            const int32 Carried = _Inventory != nullptr ? _Inventory->GetItemCount(Line.Item) : 0;
+
+            Lines.Add(DescribeCostLine(Line.Count, Line.Item->DisplayName, Carried));
         }
 
         return FText::Join(FText::FromString(TEXT("\n")), Lines);
@@ -1118,8 +1128,7 @@ bool APlayerCharacterController::OpenSpellMenu()
         // pay for says why it is greyed out
         if (IsValid(Attack->CostRune))
         {
-            Option.Description = FText::Format(
-                NSLOCTEXT("Magic", "SpellCost", "{0} {1} per cast\n{2} carried"),
+            Option.Cost = DescribeCostLine(
                 Attack->RuneCost,
                 Attack->CostRune->DisplayName,
                 PlayerCharacter->CountCarriedRunes(Attack->CostRune));
@@ -1203,7 +1212,7 @@ void APlayerCharacterController::GatherRadialMenuOptions_Implementation(TArray<F
 
             if (const FBuildingTier* FirstTier = Piece->GetTier(0))
             {
-                Option.Description = DescribeBuildingCost(FirstTier->Cost);
+                Option.Cost = DescribeBuildingCost(FirstTier->Cost, PlayerCharacter->GetInventoryComponent());
             }
 
             Option.Payload = Piece;
@@ -1241,7 +1250,7 @@ void APlayerCharacterController::GatherHammerUpgradeOptions(UHammerItemData* _Ha
             : Tier->DisplayName;
 
         Option.bSelectable = Placement->CanAffordTier(Asset, TierIndex);
-        Option.Description = DescribeBuildingCost(Tier->Cost);
+        Option.Cost = DescribeBuildingCost(Tier->Cost, PlayerCharacter->GetInventoryComponent());
 
         Option.Payload = Target;
     }

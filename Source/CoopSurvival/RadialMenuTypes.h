@@ -31,6 +31,11 @@ struct COOPSURVIVAL_API FRadialMenuOption
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Radial Menu")
 	FText Description;
 
+	// What choosing the option takes, one line per thing paid, shown in the
+	// centre under the label while the option is hovered
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Radial Menu")
+	FText Cost;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Radial Menu")
 	TObjectPtr<UTexture2D> Icon = nullptr;
 

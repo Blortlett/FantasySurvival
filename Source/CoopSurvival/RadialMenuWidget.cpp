@@ -8,7 +8,10 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 
 void URadialMenuWidget::NativeConstruct()
 {
@@ -106,6 +109,7 @@ void URadialMenuWidget::RebuildEntries()
         HighlightedIndex = INDEX_NONE;
 
         RefreshRing();
+        BuildCentrePanel();
         RefreshCentreText();
 
         return;
@@ -134,6 +138,7 @@ void URadialMenuWidget::RebuildEntries()
 
     PositionEntries();
     RefreshRing();
+    BuildCentrePanel();
     RefreshCentreText();
 
     if (IsValid(PointerWidget))
@@ -225,6 +230,72 @@ void URadialMenuWidget::RefreshRing()
     Ring->SetHighlightedIndex(HighlightedIndex);
 }
 
+void URadialMenuWidget::BuildCentrePanel()
+{
+    if (!IsValid(EntryCanvas) || IsValid(CentrePanel)) { return; }
+
+    // Any centre widget of the designer's means the Blueprint has drawn its own
+    // centre, and a second one built on top would overlap it
+    if (IsValid(CentreLabelText) || IsValid(CentreDescriptionText) || IsValid(CentreIconImage) || IsValid(CentreCostText))
+    {
+        return;
+    }
+
+    CentrePanel = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+    if (!IsValid(CentrePanel)) { return; }
+
+    CentrePanel->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+    if (UCanvasPanelSlot* PanelSlot = EntryCanvas->AddChildToCanvas(CentrePanel))
+    {
+        // Over the ring's centre disc, under the entries and the pointer
+        PanelSlot->SetZOrder(-50);
+        PanelSlot->SetAutoSize(true);
+    }
+
+    CentreSlot(CentrePanel);
+
+    CentreIconImage = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+    CentreIconImage->SetDesiredSizeOverride(FVector2D(CentreStyle.IconSize));
+
+    CentreLabelText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+    CentreCostText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+
+    FSlateFontInfo LabelFont = CentreLabelText->GetFont();
+    LabelFont.Size = CentreStyle.LabelFontSize;
+    LabelFont.TypefaceFontName = FName(TEXT("Bold"));
+    CentreLabelText->SetFont(LabelFont);
+    CentreLabelText->SetColorAndOpacity(FSlateColor(CentreStyle.LabelColor));
+
+    FSlateFontInfo CostFont = CentreCostText->GetFont();
+    CostFont.Size = CentreStyle.CostFontSize;
+    CentreCostText->SetFont(CostFont);
+
+    for (UTextBlock* Text : { CentreLabelText.Get(), CentreCostText.Get() })
+    {
+        Text->SetJustification(ETextJustify::Center);
+        Text->SetAutoWrapText(true);
+        Text->SetWrapTextAt(CentreStyle.WrapWidth);
+    }
+
+    if (UVerticalBoxSlot* IconSlot = CentrePanel->AddChildToVerticalBox(CentreIconImage))
+    {
+        IconSlot->SetHorizontalAlignment(HAlign_Center);
+        IconSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
+    }
+
+    if (UVerticalBoxSlot* LabelSlot = CentrePanel->AddChildToVerticalBox(CentreLabelText))
+    {
+        LabelSlot->SetHorizontalAlignment(HAlign_Center);
+    }
+
+    if (UVerticalBoxSlot* CostSlot = CentrePanel->AddChildToVerticalBox(CentreCostText))
+    {
+        CostSlot->SetHorizontalAlignment(HAlign_Center);
+        CostSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+    }
+}
+
 void URadialMenuWidget::RefreshCentreText()
 {
     const FRadialMenuOption* Highlighted = Options.IsValidIndex(HighlightedIndex) ? &Options[HighlightedIndex] : nullptr;
@@ -237,6 +308,32 @@ void URadialMenuWidget::RefreshCentreText()
     if (IsValid(CentreDescriptionText))
     {
         CentreDescriptionText->SetText(Highlighted != nullptr ? Highlighted->Description : FText::GetEmpty());
+    }
+
+    if (IsValid(CentreIconImage))
+    {
+        if (Highlighted != nullptr && IsValid(Highlighted->Icon))
+        {
+            CentreIconImage->SetBrushFromTexture(Highlighted->Icon);
+            CentreIconImage->SetVisibility(ESlateVisibility::HitTestInvisible);
+        }
+        else
+        {
+            CentreIconImage->SetVisibility(ESlateVisibility::Collapsed);
+        }
+    }
+
+    if (IsValid(CentreCostText))
+    {
+        CentreCostText->SetText(Highlighted != nullptr ? Highlighted->Cost : FText::GetEmpty());
+
+        // Only the built stack is recoloured; a designer's text block keeps the
+        // colour it was given
+        if (IsValid(CentrePanel) && Highlighted != nullptr)
+        {
+            CentreCostText->SetColorAndOpacity(FSlateColor(
+                Highlighted->bSelectable ? CentreStyle.CostColor : CentreStyle.UnaffordableCostColor));
+        }
     }
 }
 

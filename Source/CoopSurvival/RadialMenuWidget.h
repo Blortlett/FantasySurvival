@@ -11,8 +11,43 @@
 #include "RadialMenuWidget.generated.h"
 
 class UCanvasPanel;
+class UImage;
 class UTextBlock;
+class UVerticalBox;
 class URadialMenuEntryWidget;
+
+/**
+ * How the centre of the ring is drawn when the Blueprint supplies none of its
+ * own centre widgets.
+ */
+USTRUCT(BlueprintType)
+struct COOPSURVIVAL_API FRadialMenuCentreStyle
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Centre", meta = (ClampMin = "0.0"))
+	float IconSize = 72.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Centre", meta = (ClampMin = "1"))
+	int32 LabelFontSize = 20;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Centre", meta = (ClampMin = "1"))
+	int32 CostFontSize = 11;
+
+	// Lines longer than this wrap, so a long name stays inside the centre disc
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Centre", meta = (ClampMin = "1.0"))
+	float WrapWidth = 170.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Centre")
+	FLinearColor LabelColor = FLinearColor::White;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Centre")
+	FLinearColor CostColor = FLinearColor(0.85f, 0.85f, 0.85f, 1.f);
+
+	// Cost text of an option that refuses selection
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Centre")
+	FLinearColor UnaffordableCostColor = FLinearColor(0.9f, 0.25f, 0.2f, 1.f);
+};
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnRadialOptionChosen, int32, OptionIndex, const FRadialMenuOption&, Option);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnRadialHighlightChanged, int32, NewIndex, int32, OldIndex);
@@ -33,9 +68,12 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnRadialHighlightChanged, int32, N
  * Blueprint side: mark a canvas panel EntryCanvas and name an entry widget
  * class, and the ring lays itself out. The panels behind the options are drawn
  * into the same canvas, styled by RingStyle. An optional widget named
- * PointerWidget is moved to the pointer each frame if one is present, and text
- * blocks named CentreLabelText and CentreDescriptionText show the hovered
- * option.
+ * PointerWidget is moved to the pointer each frame if one is present.
+ *
+ * The centre shows the hovered option: an image named CentreIconImage and text
+ * blocks named CentreLabelText, CentreCostText and CentreDescriptionText are
+ * filled in if present. With none of them bound, an icon, label and cost stack
+ * is built into the canvas instead, styled by CentreStyle.
  */
 UCLASS(Abstract)
 class COOPSURVIVAL_API URadialMenuWidget : public UUserWidget
@@ -135,6 +173,24 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Radial Menu", meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> CentreDescriptionText;
 
+	// Optional — the hovered option's Icon, collapsed in the dead zone and for
+	// an option with no icon
+	UPROPERTY(BlueprintReadOnly, Category = "Radial Menu", meta = (BindWidgetOptional))
+	TObjectPtr<UImage> CentreIconImage;
+
+	// Optional — the hovered option's Cost, empty in the dead zone
+	UPROPERTY(BlueprintReadOnly, Category = "Radial Menu", meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> CentreCostText;
+
+	// How the built centre stack is drawn. Unused when the Blueprint binds any
+	// centre widget of its own.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Radial Menu")
+	FRadialMenuCentreStyle CentreStyle;
+
+	// The stack built into EntryCanvas when no centre widgets are bound
+	UPROPERTY()
+	TObjectPtr<UVerticalBox> CentrePanel;
+
 	// How the panels behind the options are drawn
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Radial Menu")
 	FRadialMenuRingStyle RingStyle;
@@ -170,7 +226,11 @@ protected:
 	// current options and highlight
 	void RefreshRing();
 
-	// Fills the centre text blocks from the highlighted option
+	// Builds the icon, label and cost stack into the canvas when the Blueprint
+	// binds no centre widgets and the stack is not there yet
+	void BuildCentrePanel();
+
+	// Fills the centre widgets from the highlighted option
 	void RefreshCentreText();
 
 	// Centres a canvas slot's anchors on the panel and its alignment on itself,
