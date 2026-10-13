@@ -12,6 +12,21 @@ class UHealthComponent;
 class USkeletalMeshComponent;
 
 /**
+ * Where one of the corpse's physics bodies starts, in world space.
+ */
+USTRUCT()
+struct FCorpseBodyPose
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FName BoneName;
+
+	UPROPERTY()
+	FTransform Transform;
+};
+
+/**
  * The body an animal leaves behind, and the only thing left of it.
  *
  * A corpse is butchered, not opened. There is no inventory on it, no widget and
@@ -38,8 +53,32 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Corpse")
 	bool IsStripped() const;
 
+	// Server only, between SpawnActorDeferred and FinishSpawning. Records where
+	// each of this corpse's bodies sits on _Source, so the corpse falls from the
+	// pose the body was in. _ReplacedActor is hidden on every machine as the
+	// corpse appears.
+	void InitialiseFromBody(AActor* _ReplacedActor, USkeletalMeshComponent* _Source, const FVector& _Velocity);
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
 protected:
 	virtual void BeginPlay() override;
+
+	// Teleports each body to its recorded pose and sets it moving. Every machine
+	// runs this once, before the first physics step.
+	void ApplyInitialPose();
+
+	// Initial only. Arrives with the spawn, so a client places the bodies before
+	// it ever draws them.
+	UPROPERTY(Replicated)
+	TArray<FCorpseBodyPose> InitialPose;
+
+	UPROPERTY(Replicated)
+	FVector_NetQuantize10 InitialVelocity;
+
+	// The actor this corpse stands in for. Null on a client that never saw it.
+	UPROPERTY(Replicated)
+	TObjectPtr<AActor> ReplacedActor;
 
 	// Reports the content mistakes that make a corpse look like broken code —
 	// no physics asset to be hit on, nothing to pay out. Runs on every machine.

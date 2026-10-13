@@ -155,6 +155,9 @@ void AAnimalCharacter::AnimalDeath(AActor* _Attacker)
 {
 	LastAttacker = _Attacker;
 
+	// Read before the death presentation stops the movement
+	DeathVelocity = GetVelocity();
+
 	SetState(EAnimalState::DEAD);
 }
 
@@ -167,7 +170,7 @@ void AAnimalCharacter::StartDeathPresentation()
 	bDeathPresentationStarted = true;
 
 	// The capsule stops blocking, so the body neither hovers on it nor shoves
-	// players around while it settles
+	// players around
 	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
 	{
 		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -179,14 +182,22 @@ void AAnimalCharacter::StartDeathPresentation()
 		Movement->DisableMovement();
 	}
 
+	USkeletalMeshComponent* SkeletalMesh = GetMesh();
+	if (!IsValid(SkeletalMesh)) { return; }
+
+	// The corpse takes over from here and hides this pawn when it arrives. Until
+	// then the body holds the pose it died in.
+	if (CorpseClass)
+	{
+		SkeletalMesh->bPauseAnims = true;
+		return;
+	}
+
 	// Without a physics asset on the skeletal mesh this does nothing and warns,
 	// which is a content problem rather than something to guard against here
-	if (USkeletalMeshComponent* SkeletalMesh = GetMesh())
-	{
-		SkeletalMesh->SetCollisionProfileName(TEXT("Ragdoll"));
-		SkeletalMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-		SkeletalMesh->SetSimulatePhysics(true);
-	}
+	SkeletalMesh->SetCollisionProfileName(TEXT("Ragdoll"));
+	SkeletalMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	SkeletalMesh->SetSimulatePhysics(true);
 }
 
 void AAnimalCharacter::HandleServerDeath()
@@ -199,13 +210,13 @@ void AAnimalCharacter::HandleServerDeath()
 	// state change go past. This lets go of the pawn for good.
 	DetachFromControllerPendingDestroy();
 
+	SpawnCorpse();
+
 	GetWorldTimerManager().SetTimer(DeathTimerHandle, this, &AAnimalCharacter::FinishDeath, RagdollTime, false);
 }
 
 void AAnimalCharacter::FinishDeath()
 {
-	SpawnCorpse();
-
 	Destroy();
 }
 
@@ -216,26 +227,22 @@ void AAnimalCharacter::SpawnCorpse()
 	UWorld* World = GetWorld();
 	if (!IsValid(World)) { return; }
 
-	const USkeletalMeshComponent* SkeletalMesh = GetMesh();
+	USkeletalMeshComponent* SkeletalMesh = GetMesh();
 	if (!IsValid(SkeletalMesh)) { return; }
 
-	// From the mesh, not the actor. The body has ragdolled away from the capsule
-	// by now and the actor's origin is still where the animal was standing when
-	// it died.
-	//
-	// The rotation is the actor's rather than the mesh's: a ragdolled mesh is
-	// oriented by its root bone, which lands anywhere, and the corpse spawns in
-	// its reference pose and settles under physics regardless.
-	const FVector SpawnLocation = SkeletalMesh->GetComponentLocation();
-	const FRotator SpawnRotation = GetActorRotation();
-
-	FActorSpawnParameters SpawnParams;
+	// The mesh's transform rather than the actor's, so the corpse mesh lines up
+	// with the animal's mesh exactly, offset and facing included
+	const FTransform SpawnTransform = SkeletalMesh->GetComponentTransform();
 
 	// The body goes where the body fell. Nudging it clear of whatever it is lying
 	// against would be worse than letting physics push it out.
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ACorpse* Corpse = World->SpawnActorDeferred<ACorpse>(CorpseClass, SpawnTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 
-	World->SpawnActor<ACorpse>(CorpseClass, SpawnLocation, SpawnRotation, SpawnParams);
+	if (!IsValid(Corpse)) { return; }
+
+	Corpse->InitialiseFromBody(this, SkeletalMesh, DeathVelocity);
+	Corpse->FinishSpawning(SpawnTransform);
 }
 
 bool AAnimalCharacter::IsProvoked() const

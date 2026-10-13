@@ -7,7 +7,10 @@
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Net/UnrealNetwork.h"
+#include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/SkeletalBodySetup.h"
 
 ACorpse::ACorpse()
 {
@@ -41,11 +44,77 @@ ACorpse::ACorpse()
 	HarvestableComponent = CreateDefaultSubobject<UHarvestableComponent>(TEXT("HarvestableComponent"));
 }
 
+void ACorpse::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME_CONDITION(ACorpse, InitialPose, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(ACorpse, InitialVelocity, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(ACorpse, ReplacedActor, COND_InitialOnly);
+}
+
+void ACorpse::InitialiseFromBody(AActor* _ReplacedActor, USkeletalMeshComponent* _Source, const FVector& _Velocity)
+{
+	if (!HasAuthority()) { return; }
+
+	ReplacedActor = _ReplacedActor;
+	InitialVelocity = _Velocity;
+	InitialPose.Reset();
+
+	if (!IsValid(_Source) || !IsValid(CorpseMesh)) { return; }
+
+	const UPhysicsAsset* PhysicsAsset = CorpseMesh->GetPhysicsAsset();
+	if (!IsValid(PhysicsAsset)) { return; }
+
+	// Nothing renders on a dedicated server, so the source's bones are only as
+	// fresh as its last evaluation
+	if (!_Source->WasRecentlyRendered())
+	{
+		_Source->RefreshBoneTransforms();
+	}
+
+	// Matched by bone name, so the corpse mesh only has to share bone names with
+	// the source rather than be the same asset
+	for (const USkeletalBodySetup* BodySetup : PhysicsAsset->SkeletalBodySetups)
+	{
+		if (!IsValid(BodySetup)) { continue; }
+
+		const int32 BoneIndex = _Source->GetBoneIndex(BodySetup->BoneName);
+		if (BoneIndex == INDEX_NONE) { continue; }
+
+		FCorpseBodyPose& Pose = InitialPose.AddDefaulted_GetRef();
+		Pose.BoneName = BodySetup->BoneName;
+		Pose.Transform = _Source->GetBoneTransform(BoneIndex);
+	}
+}
+
+void ACorpse::ApplyInitialPose()
+{
+	if (!IsValid(CorpseMesh)) { return; }
+
+	for (const FCorpseBodyPose& Pose : InitialPose)
+	{
+		if (FBodyInstance* Body = CorpseMesh->GetBodyInstance(Pose.BoneName))
+		{
+			Body->SetBodyTransform(Pose.Transform, ETeleportType::TeleportPhysics);
+			Body->SetLinearVelocity(InitialVelocity, false);
+		}
+	}
+}
+
 void ACorpse::BeginPlay()
 {
 	Super::BeginPlay();
 
 	ValidateSetup();
+
+	ApplyInitialPose();
+
+	if (IsValid(ReplacedActor))
+	{
+		ReplacedActor->SetActorHiddenInGame(true);
+		ReplacedActor->SetActorEnableCollision(false);
+	}
 
 	if (!HasAuthority()) { return; }
 

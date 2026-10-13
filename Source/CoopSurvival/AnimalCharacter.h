@@ -163,12 +163,15 @@ public:
 	// Death
 	//
 
-	// How long the body lies where it fell before it is replaced
+	// How long the pawn outlives its death. With a CorpseClass the corpse spawns
+	// at once and hides the pawn, so this only has to cover the corpse reaching
+	// clients. Without one it is how long the ragdoll lies.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Death", meta = (ClampMin = "0.0"))
 	float RagdollTime = 5.0f;
 
-	// The harvestable body this animal leaves. Left unset, the pawn simply
-	// disappears once RagdollTime is up.
+	// The harvestable body this animal leaves, spawned the moment it dies in the
+	// pose it died in. Left unset, the pawn ragdolls and disappears once
+	// RagdollTime is up.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Death")
 	TSubclassOf<ACorpse> CorpseClass;
 
@@ -235,8 +238,9 @@ protected:
 	// ends of the wire go through the same code.
 	void ApplyStateChange(EAnimalState _PreviousState);
 
-	// Collision and ragdoll, run on every machine. The state replicating down
-	// is what drops the body on a client — there is no separate RPC for it.
+	// Stops collision and movement, then either freezes the pose for the corpse
+	// to replace or ragdolls the pawn. Runs on every machine, from the state
+	// replicating down.
 	void StartDeathPresentation();
 
 	// The server's half of dying: hand the slot back, let go of the controller,
@@ -246,8 +250,12 @@ protected:
 	// Server side, once RagdollTime is up
 	void FinishDeath();
 
-	// Drops the harvestable body the pawn is about to be replaced by. Server only.
+	// Spawns the harvestable body in the pawn's place, posed as the pawn is.
+	// Server only.
 	void SpawnCorpse();
+
+	// Server side. How the animal was moving when it died, handed to the corpse.
+	FVector DeathVelocity = FVector::ZeroVector;
 
 	bool bDeathPresentationStarted = false;
 
