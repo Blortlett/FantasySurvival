@@ -73,6 +73,23 @@ stands beside as well as the one it mounted to, which is the behaviour wanted.
 Where two pieces touch at several points at once, the **cheapest** joint wins,
 which follows from stability being a max.
 
+### Which coincident points form a joint (2026-10-14)
+
+Coincidence alone is not enough. A wall top carries `Wall.Top`, `Wall.Stack` and
+`Wall.Roof` sockets on one point, and a floor's `Floor.Edge` sockets land on that
+point too. If every coincident pair linked, the cheapest socket at a point would
+carry everything touching it, and a roof would draw at the stacked wall's loss.
+So `CanConnectionsJoin` decides:
+
+- **Mount and socket:** only if the mount accepts that socket's type. This is the
+  joint the piece could actually have hung by.
+- **Socket and socket:** only if they are the same type **and** each piece has a
+  mount that accepts it. That means two foundations or two floors meeting at a
+  `Join`. Their coincident `Edge` sockets carry nothing between them, because
+  neither piece could ever have stood on one.
+- **Mount and mount:** never. Two pieces hanging from one point hold neither of
+  each other up.
+
 ---
 
 ## Where the numbers go
@@ -88,6 +105,22 @@ starting values for the current kit:
 | `Build.Socket.Wall.Top` | 11 | the first thing that is genuinely cantilevered |
 | `Build.Socket.Wall.Side` | 15 | a wall held only by the wall beside it |
 | `Build.Socket.Floor.Edge` | 9 | a wall standing on a floor, or floor to floor |
+
+Authored values as of 2026-10-14, now the 3 m kit has roofs:
+
+| Socket | Loss | What draws through it |
+| --- | --- | --- |
+| `Foundation.Edge` / `Foundation.Join` | 0 | walls on a foundation, foundation to foundation |
+| `Wall.Top` | 11 | a floor on a wall |
+| `Wall.Stack` | 10 | a wall on a wall |
+| `Wall.Roof` | 30 | a roof on a wall |
+| `Floor.Edge` | 9 | a wall on a floor |
+| `Floor.Join` | 20 | a floor or roof off a floor's edge |
+| `SlantedRoof.Top` | 25 | a roof continuing up the slope |
+
+These give a roof on a ground-floor wall 70, then 45 and 20 for the next two
+roofs up; a fourth collapses. A floor cantilevered out from a wall reaches four
+tiles: 89, 69, 49, 29.
 
 `MinStability` is one project setting, not per piece. Below it, a piece collapses.
 A value around 10 leaves the table above comfortable and still kills anything

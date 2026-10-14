@@ -304,6 +304,13 @@ protected:
 	// carries nothing, being the hanging end of the joint.
 	uint8 GetConnectionSupportLoss(const FBuildConnection& _Connection) const;
 
+	// Whether two coincident connection points form a joint at all. A wall top
+	// offers a socket for a floor, another for a roof and another for the next
+	// wall, all at one point, and a roof standing there is joined only by the
+	// one it could have mounted to. Without this the cheapest socket at a point
+	// would carry every piece that touches it.
+	bool CanConnectionsJoin(const FBuildConnection& _A, const FBuildConnection& _B) const;
+
 	// What _To loses drawing support from _From, read off the edge _To keeps
 	uint8 GetEdgeLoss(uint32 _From, uint32 _To) const;
 

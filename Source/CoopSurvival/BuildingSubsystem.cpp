@@ -713,6 +713,54 @@ uint8 UBuildingSubsystem::GetConnectionSupportLoss(const FBuildConnection& _Conn
 	return static_cast<uint8>(FMath::Clamp(Loss, 0, static_cast<int32>(GroundStability)));
 }
 
+bool UBuildingSubsystem::CanConnectionsJoin(const FBuildConnection& _A, const FBuildConnection& _B) const
+{
+	// Two pieces hanging from the same point hold neither of each other up
+	if (_A.IsMount() && _B.IsMount()) { return false; }
+
+	const FBuildingPieceRecord* RecordA = Records.Find(_A.PieceId);
+	const FBuildingPieceRecord* RecordB = Records.Find(_B.PieceId);
+	const UBuildingPieceAsset* AssetA = RecordA != nullptr ? GetAsset(RecordA->AssetIndex) : nullptr;
+	const UBuildingPieceAsset* AssetB = RecordB != nullptr ? GetAsset(RecordB->AssetIndex) : nullptr;
+	if (AssetA == nullptr || AssetB == nullptr) { return false; }
+
+	// A mount joins only the sockets it would have accepted
+	if (_A.IsMount() || _B.IsMount())
+	{
+		const bool bMountIsA = _A.IsMount();
+		const FBuildingPieceRecord& MountRecord = bMountIsA ? *RecordA : *RecordB;
+		const UBuildingPieceAsset* MountAsset = bMountIsA ? AssetA : AssetB;
+		const UBuildingPieceAsset* SocketAsset = bMountIsA ? AssetB : AssetA;
+		const int32 SocketIndex = bMountIsA ? _B.SocketIndex : _A.SocketIndex;
+
+		return SocketAsset->Sockets.IsValidIndex(SocketIndex)
+			&& MountAsset->MountAcceptsSocket(MountRecord.MountIndex, SocketAsset->Sockets[SocketIndex].SocketType);
+	}
+
+	// Two sockets join when they are the same kind and each piece could have
+	// mounted to the other's by it: two foundations or two floors resting edge
+	// to edge. Their wall sockets coincide as well, and carry nothing between
+	// them, since neither piece could ever stand on one.
+	if (!AssetA->Sockets.IsValidIndex(_A.SocketIndex) || !AssetB->Sockets.IsValidIndex(_B.SocketIndex))
+	{
+		return false;
+	}
+
+	const FGameplayTag& Type = AssetA->Sockets[_A.SocketIndex].SocketType;
+	if (Type != AssetB->Sockets[_B.SocketIndex].SocketType) { return false; }
+
+	auto AnyMountAccepts = [&Type](const UBuildingPieceAsset* _Asset)
+	{
+		for (int32 MountIndex = 0; MountIndex < _Asset->GetNumMounts(); ++MountIndex)
+		{
+			if (_Asset->MountAcceptsSocket(MountIndex, Type)) { return true; }
+		}
+		return false;
+	};
+
+	return AnyMountAccepts(AssetA) && AnyMountAccepts(AssetB);
+}
+
 uint8 UBuildingSubsystem::GetEdgeLoss(uint32 _From, uint32 _To) const
 {
 	const FBuildingPieceRecord* Record = Records.Find(_To);
@@ -771,6 +819,8 @@ void UBuildingSubsystem::LinkNeighbours(FBuildingPieceRecord& _Record)
 						if (!GetConnectionWorldLocation(Other, OtherLocation)) { continue; }
 
 						if (FVector::DistSquared(OtherLocation, Point.Value) > Tolerance * Tolerance) { continue; }
+
+						if (!CanConnectionsJoin(Point.Key, Other)) { continue; }
 
 						// Both directions, always. A one-sided edge is a
 						// stability walk into a piece that does not know it is
