@@ -86,6 +86,33 @@ struct FBuildMount
 	FGameplayTagContainer AcceptedSockets;
 };
 
+/**
+ * The true outline of a slab piece, a floor or a foundation, for the overlap
+ * test between two of them.
+ *
+ * Squares and triangles together build at rotations 30° apart, and the overlaps
+ * that produces are partial: neither piece's origin lands inside the other.
+ * Only a test on the outlines themselves catches them. Pieces left on None,
+ * walls among them, keep the origin-in-box test, since a wall straddles the
+ * seam between two slabs by design.
+ */
+UENUM(BlueprintType)
+enum class EBuildFootprintShape : uint8
+{
+	None,
+
+	// FootprintExtent.X by FootprintExtent.Y, as half-extents
+	Square,
+
+	// Equilateral, with an edge 2 * FootprintExtent.X long facing local +Y and a
+	// vertex pointing down -Y. The orientation the triangle kit's sockets are
+	// authored in.
+	Triangle
+};
+
+// The most corners any footprint shape has
+constexpr int32 MaxFootprintPoints = 4;
+
 /** One line of a build or upgrade cost. */
 USTRUCT(BlueprintType)
 struct FBuildingCost

@@ -49,6 +49,12 @@ public:
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "1.0"))
 	float SocketMergeTolerance = 15.0f;
 
+	// How far each slab's outline is pulled in before two are compared. Slabs
+	// that only meet along an edge or at a corner are then this far apart twice
+	// over, so they pass, while any real overlap is far larger than this.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "0.5"))
+	float FootprintOverlapInset = 10.0f;
+
 	// Slack allowed on the server's distance check, to cover the gap between
 	// where the client believed it was standing and where the server has it
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (ClampMin = "0.0"))

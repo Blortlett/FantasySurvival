@@ -5,6 +5,7 @@
 
 #include "BuildingPiece.h"
 #include "BuildingPieceAsset.h"
+#include "BuildingSettings.h"
 #include "BuildingSubsystem.h"
 #include "BuildingTypes.h"
 #include "PlacementComponent.h"
@@ -169,18 +170,41 @@ namespace
 	 * piece. That has no appearance of its own — it shows up only as placements
 	 * being declined where they look legal — which is the reason to draw it.
 	 */
-	void DrawClearance(const UWorld* _World, const FTransform& _Transform, const FVector& _Extent,
+	void DrawClearance(const UWorld* _World, const FTransform& _Transform, const UBuildingPieceAsset* _Asset,
 	                   const FColor& _Colour)
 	{
 		if (CVarDebugDrawClearance.GetValueOnGameThread() == 0) { return; }
 
-		DrawDebugBox(_World, _Transform.GetLocation(), _Extent, _Transform.GetRotation(), _Colour, false, Lifetime,
+		const FVector& Extent = _Asset->ClearanceExtent;
+
+		// A slab is tested by its inset outline against other slabs, so that is
+		// what is drawn: the outline at the top and bottom of its height, joined
+		// at the corners. The box still applies against walls, so draw it as well.
+		FVector2D Polygon[MaxFootprintPoints];
+		const int32 NumPoints = _Asset->GetFootprintPolygon(
+			_Transform, UBuildingSettings::Get().FootprintOverlapInset, Polygon);
+
+		const double Bottom = _Transform.GetLocation().Z - Extent.Z;
+		const double Top = _Transform.GetLocation().Z + Extent.Z;
+		for (int32 Index = 0; Index < NumPoints; ++Index)
+		{
+			const FVector2D& From = Polygon[Index];
+			const FVector2D& To = Polygon[(Index + 1) % NumPoints];
+
+			DrawDebugLine(_World, FVector(From, Bottom), FVector(To, Bottom), _Colour, false, Lifetime, 0,
+			              LineThickness);
+			DrawDebugLine(_World, FVector(From, Top), FVector(To, Top), _Colour, false, Lifetime, 0, LineThickness);
+			DrawDebugLine(_World, FVector(From, Bottom), FVector(From, Top), _Colour, false, Lifetime, 0,
+			              LineThickness);
+		}
+
+		DrawDebugBox(_World, _Transform.GetLocation(), Extent, _Transform.GetRotation(), _Colour, false, Lifetime,
 		             0, LineThickness * 0.5f);
 
 		// Below the frame labels rather than above, so a stack of sockets and the
 		// piece's own box do not fight for the same line
 		DrawLabel(_World, _Transform.GetLocation(),
-		          FString::Printf(TEXT("clearance (%.0f, %.0f, %.0f)"), _Extent.X, _Extent.Y, _Extent.Z),
+		          FString::Printf(TEXT("clearance (%.0f, %.0f, %.0f)"), Extent.X, Extent.Y, Extent.Z),
 		          _Colour, -2);
 	}
 
@@ -299,7 +323,7 @@ namespace
 		DrawLabel(_World, PieceOrigin, FString::Printf(TEXT("%s  tier %d"), *Asset->GetName(), _Piece->GetTier()),
 		          PieceOriginColour, 0);
 
-		DrawClearance(_World, PieceTransform, Asset->ClearanceExtent, ClearanceColour);
+		DrawClearance(_World, PieceTransform, Asset, ClearanceColour);
 		DrawSupport(_World, _Piece, PieceOrigin);
 
 		for (int32 SocketIndex = 0; SocketIndex < Asset->Sockets.Num(); ++SocketIndex)
@@ -411,7 +435,7 @@ namespace
 
 		DrawLabel(_World, GhostOrigin, FString::Printf(TEXT("ghost  %s"), *_Asset->GetName()), GhostColour, 0);
 
-		DrawClearance(_World, GhostTransform, _Asset->ClearanceExtent, ClearanceColour);
+		DrawClearance(_World, GhostTransform, _Asset, ClearanceColour);
 		DrawFootprint(_World, _Asset, _Solution);
 
 		for (int32 MountIndex = 0; MountIndex < _Asset->Mounts.Num(); ++MountIndex)

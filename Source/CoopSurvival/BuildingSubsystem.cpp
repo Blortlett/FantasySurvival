@@ -61,6 +61,58 @@ namespace
 			&& FMath::Abs(Local.Y) <= _HalfExtent.Y
 			&& FMath::Abs(Local.Z) <= _HalfExtent.Z;
 	}
+
+	// Whether some edge normal of A separates the two convex polygons
+	bool HasSeparatingAxis(const FVector2D* _A, int32 _NumA, const FVector2D* _B, int32 _NumB)
+	{
+		for (int32 Index = 0; Index < _NumA; ++Index)
+		{
+			const FVector2D Edge = _A[(Index + 1) % _NumA] - _A[Index];
+			const FVector2D Axis(-Edge.Y, Edge.X);
+
+			double MinA = TNumericLimits<double>::Max();
+			double MaxA = TNumericLimits<double>::Lowest();
+			for (int32 Point = 0; Point < _NumA; ++Point)
+			{
+				const double Projected = FVector2D::DotProduct(_A[Point], Axis);
+				MinA = FMath::Min(MinA, Projected);
+				MaxA = FMath::Max(MaxA, Projected);
+			}
+
+			double MinB = TNumericLimits<double>::Max();
+			double MaxB = TNumericLimits<double>::Lowest();
+			for (int32 Point = 0; Point < _NumB; ++Point)
+			{
+				const double Projected = FVector2D::DotProduct(_B[Point], Axis);
+				MinB = FMath::Min(MinB, Projected);
+				MaxB = FMath::Max(MaxB, Projected);
+			}
+
+			if (MaxA <= MinB || MaxB <= MinA) { return true; }
+		}
+
+		return false;
+	}
+
+	// Whether two slabs' inset outlines overlap, and their heights overlap too.
+	// Vertically each slab spans its ClearanceExtent.Z either side of its origin,
+	// the same interval the origin-in-box test uses, so a floor a storey above a
+	// foundation never counts against it.
+	bool DoSlabsOverlap(const UBuildingPieceAsset* _A, const FTransform& _TransformA,
+	                    const UBuildingPieceAsset* _B, const FTransform& _TransformB, float _Inset)
+	{
+		const double Rise = FMath::Abs(_TransformA.GetLocation().Z - _TransformB.GetLocation().Z);
+		if (Rise >= _A->ClearanceExtent.Z + _B->ClearanceExtent.Z) { return false; }
+
+		FVector2D PolygonA[MaxFootprintPoints];
+		FVector2D PolygonB[MaxFootprintPoints];
+		const int32 NumA = _A->GetFootprintPolygon(_TransformA, _Inset, PolygonA);
+		const int32 NumB = _B->GetFootprintPolygon(_TransformB, _Inset, PolygonB);
+		if (NumA == 0 || NumB == 0) { return false; }
+
+		return !HasSeparatingAxis(PolygonA, NumA, PolygonB, NumB)
+			&& !HasSeparatingAxis(PolygonB, NumB, PolygonA, NumA);
+	}
 }
 
 void UBuildingSubsystem::Initialize(FSubsystemCollectionBase& _Collection)
@@ -357,7 +409,9 @@ bool UBuildingSubsystem::WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Ass
 	// cells deep around every player and a chunk is over a hundred metres, while
 	// a piece can only be placed a few metres from the player asking for it.
 	// Everything inside a candidate's box therefore has an actor.
-	const float SearchRadius = _Asset->ClearanceExtent.Size() + UBuildingSettings::Get().SocketSearchRadius;
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+	const float SearchRadius = _Asset->ClearanceExtent.Size() + Settings.SocketSearchRadius;
+	const float Inset = Settings.FootprintOverlapInset;
 
 	TArray<FOverlapResult> Overlaps;
 	FCollisionObjectQueryParams ObjectParams;
@@ -375,6 +429,14 @@ bool UBuildingSubsystem::WouldOverlapPlacedPiece(const UBuildingPieceAsset* _Ass
 		if (OtherAsset == nullptr || OtherAsset->bIgnoresClearance) { continue; }
 
 		const FTransform OtherTransform = Other->GetActorTransform();
+
+		// Two slabs are compared by outline, since squares and triangles mixed
+		// together can overlap partially with neither origin inside the other
+		if (_Asset->HasFootprintShape() && OtherAsset->HasFootprintShape())
+		{
+			if (DoSlabsOverlap(_Asset, _Transform, OtherAsset, OtherTransform, Inset)) { return true; }
+			continue;
+		}
 
 		// Both directions, because the two pieces need not be the same size. A
 		// small piece dropped inside a large one is caught by the first test and

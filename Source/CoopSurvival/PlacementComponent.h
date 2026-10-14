@@ -248,16 +248,17 @@ protected:
 	// actors the client can see, which is enough because a player can only
 	// build within a few metres of themselves and everything that close is
 	// hydrated.
-	// Whether some piece is already hanging off a socket at this point, of this
-	// type.
+	// Whether some piece is already hanging off this socket: at its point, of its
+	// type, facing its way.
 	//
 	// The type matters as much as the position. A foundation edge offers a
 	// socket for the wall that stands on it and another for the foundation that
 	// joins to it, at the same spot, and a wall standing there must not make the
-	// join look taken. The client cannot read the server's claims, so it infers
-	// one from a neighbour whose used mount both sits here and accepts this kind
-	// of socket.
-	bool IsSocketTakenLocally(const FVector& _SocketLocation, const FGameplayTag& _SocketType,
+	// join look taken. The facing matters for the same reason: a wall top offers
+	// one floor socket each way from a single point. The client cannot read the
+	// server's claims, so it infers one from a neighbour whose used mount sits
+	// here, faces this way and accepts this kind of socket.
+	bool IsSocketTakenLocally(const FTransform& _SocketWorld, const FGameplayTag& _SocketType,
 	                          const TArray<ABuildingPiece*>& _Nearby) const;
 
 	// Whether the ward stones around the point refuse this player. Asked by the

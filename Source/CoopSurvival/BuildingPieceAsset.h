@@ -85,6 +85,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
 	bool bIgnoresClearance = false;
 
+	// The outline this piece is tested by against other slabs, sized from
+	// FootprintExtent. Set on floors and foundations. When both pieces in a
+	// clearance test have one, the outlines are compared; when either does not,
+	// the origin-in-box test against ClearanceExtent runs instead.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece")
+	EBuildFootprintShape FootprintShape = EBuildFootprintShape::None;
+
 	// Origin to top face. The whole depth a free-placed piece has to give: it may
 	// sink until the ground is MinExposedHeight from its top, and no further.
 	//
@@ -98,6 +105,14 @@ public:
 	bool CanFreePlace() const { return bCanFreePlace; }
 
 	bool CanSnap() const { return Mounts.Num() > 0; }
+
+	bool HasFootprintShape() const { return FootprintShape != EBuildFootprintShape::None; }
+
+	// The footprint's corners in world XY, pulled in toward the centre by
+	// _Inset, under a piece placed at _Transform. Returns how many were
+	// written, which is zero for a piece with no footprint shape.
+	int32 GetFootprintPolygon(const FTransform& _Transform, float _Inset,
+	                          FVector2D (&_OutPoints)[MaxFootprintPoints]) const;
 
 	int32 GetNumMounts() const { return Mounts.Num(); }
 

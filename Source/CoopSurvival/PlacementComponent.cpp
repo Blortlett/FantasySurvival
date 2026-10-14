@@ -441,10 +441,16 @@ void UPlacementComponent::GatherNearbyPieces(const FVector& _Point, TArray<ABuil
 	}
 }
 
-bool UPlacementComponent::IsSocketTakenLocally(const FVector& _SocketLocation, const FGameplayTag& _SocketType,
+bool UPlacementComponent::IsSocketTakenLocally(const FTransform& _SocketWorld, const FGameplayTag& _SocketType,
                                                const TArray<ABuildingPiece*>& _Nearby) const
 {
+	// The solve lines a mount's frame up with its socket's exactly, so an
+	// occupant faces the socket's way to within rounding
+	constexpr float FacingTolerance = 0.9998f;
+
 	const float Tolerance = UBuildingSettings::Get().SocketMergeTolerance;
+	const FVector SocketLocation = _SocketWorld.GetLocation();
+	const FVector SocketForward = _SocketWorld.GetRotation().GetForwardVector();
 
 	for (const ABuildingPiece* Piece : _Nearby)
 	{
@@ -460,8 +466,13 @@ bool UPlacementComponent::IsSocketTakenLocally(const FVector& _SocketLocation, c
 		// still free for the next foundation.
 		if (!Mount->AcceptedSockets.HasTag(_SocketType)) { continue; }
 
-		const FVector MountLocation = (Mount->LocalTransform * Piece->GetActorTransform()).GetLocation();
-		if (FVector::DistSquared(MountLocation, _SocketLocation) <= Tolerance * Tolerance)
+		const FTransform MountWorld = Mount->LocalTransform * Piece->GetActorTransform();
+		if (FVector::DistSquared(MountWorld.GetLocation(), SocketLocation) > Tolerance * Tolerance) { continue; }
+
+		// Nor is sitting there with the right type. A wall top offers a floor
+		// socket facing each way from one point, and a floor hanging off one
+		// side leaves the other free.
+		if (FVector::DotProduct(MountWorld.GetRotation().GetForwardVector(), SocketForward) >= FacingTolerance)
 		{
 			return true;
 		}
@@ -491,9 +502,7 @@ bool UPlacementComponent::SolveSnapped(const FVector& _TracePoint, const TArray<
 		{
 			const FBuildSocket& Socket = Asset->Sockets[SocketIndex];
 			const FTransform SocketWorld = Socket.LocalTransform * PieceTransform;
-			const FVector SocketLocation = SocketWorld.GetLocation();
-
-			if (IsSocketTakenLocally(SocketLocation, Socket.SocketType, _Nearby)) { continue; }
+			if (IsSocketTakenLocally(SocketWorld, Socket.SocketType, _Nearby)) { continue; }
 
 			for (int32 MountIndex = 0; MountIndex < NumMounts; ++MountIndex)
 			{
