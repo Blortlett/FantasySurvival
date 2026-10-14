@@ -107,7 +107,14 @@ enum class EBuildFootprintShape : uint8
 	// Equilateral, with an edge 2 * FootprintExtent.X long facing local +Y and a
 	// vertex pointing down -Y. The orientation the triangle kit's sockets are
 	// authored in.
-	Triangle
+	Triangle,
+
+	// A square outline whose surface climbs along local +X: at origin height on
+	// the low edge, x = -FootprintExtent.X, and PieceHeight above it on the high
+	// edge. A roof. The space under the slope is empty, so a slab is refused
+	// only where the slope passes through it, and one meeting it at the low or
+	// high edge is only touching.
+	Slope
 };
 
 // The most corners any footprint shape has

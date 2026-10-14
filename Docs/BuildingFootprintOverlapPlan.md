@@ -153,6 +153,64 @@ Steps 1–5 are done.
 
 - Free placement keeps its physics box against world geometry. A triangle
   foundation's terrain check is still square. That is conservative, not wrong.
-- Roofs have no shape and keep the box test.
 - Ground sampling under a free-placed triangle foundation still samples the
   square `FootprintExtent`. This also is conservative.
+
+---
+
+## Addendum: slopes (2026-10-14)
+
+The 45° roof (`DA_SlantedRoof`) needed its own shape. Its origin is the cell
+centre at the height of the wall top it stands on, so the box test had it the
+wrong way round:
+
+- It refused a floor on the same wall tops, a ceiling under the roof, which the
+  roof only touches along its low edge.
+- It allowed a floor on a half wall stacked on the wall, which cuts through the
+  middle of the slope.
+
+What players expect is that the space under a roof is empty. A floor is refused
+only where the slope actually passes through it.
+
+### The shape
+
+`EBuildFootprintShape::Slope` has a square outline, the same as `Square`. Its
+surface climbs along local +X:
+
+- at the low edge, x = −`FootprintExtent.X`, it is at origin height;
+- at the high edge it is `PieceHeight` higher. For the roof that is 300 over a
+  300 run.
+
+### The test
+
+**A slope against a level slab:** cut the slope at the slab's mid-height. The
+part of the outline lying at that height is a strip across the run. Widen it by
+the inset either side, clip it to the inset outline, and compare it with the
+slab's outline using the same 2D separating-axis test.
+
+| Slab | Strip | Result |
+| --- | --- | --- |
+| level with the low edge (a ceiling under the roof) | pinched to nothing at the edge | allowed |
+| level with the high edge | pinched to nothing at the edge | allowed |
+| halfway up | across the middle of the cell | refused |
+| below the low edge or above the high one | none | allowed |
+| in the next cell along, at any height | separated | allowed |
+
+**Two slopes:** the origin-in-box test, as before. On the storey lattice two
+roofs either share a low edge and an origin, which is refused, or sit a whole
+cell or storey apart, which is allowed.
+
+**A slope against a wall or anything else without a shape:** the origin-in-box
+test, unchanged. A wall whose top meets the roof's high edge is therefore
+allowed. Walls on the cell edges never have their origin inside the roof's box,
+and the roof's origin is never inside a wall's.
+
+`PieceHeight` doubles as the rise. A roof never free-places, so the field had no
+other meaning on it.
+
+`building.DebugDrawClearance` draws a slope as its sloped surface.
+
+### Data
+
+`DA_SlantedRoof`: `FootprintShape = Slope`. `FootprintExtent` (150, 150) and
+`PieceHeight` (300) are already right.

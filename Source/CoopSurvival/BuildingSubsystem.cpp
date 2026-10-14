@@ -98,9 +98,65 @@ namespace
 	// Vertically each slab spans its ClearanceExtent.Z either side of its origin,
 	// the same interval the origin-in-box test uses, so a floor a storey above a
 	// foundation never counts against it.
+	// Whether a slope passes through a level slab. The slope is cut at the
+	// slab's mid-height, and the strip of its outline lying at that height, as
+	// wide as the inset either side, is compared with the slab's outline. A slab
+	// level with the low or high edge gets a strip pinched to nothing at the
+	// edge of the outline, so it only touches.
+	bool DoesSlopeCrossSlab(const UBuildingPieceAsset* _Slope, const FTransform& _SlopeTransform,
+	                        const UBuildingPieceAsset* _Slab, const FTransform& _SlabTransform, float _Inset)
+	{
+		const double HalfRun = _Slope->FootprintExtent.X;
+		const double HalfWidth = _Slope->FootprintExtent.Y;
+		const double SlopeRise = _Slope->PieceHeight;
+		if (HalfRun <= 0.0 || SlopeRise <= 0.0) { return false; }
+
+		// Where along the run the surface reaches the slab's height
+		const double Height = _SlabTransform.GetLocation().Z - _SlopeTransform.GetLocation().Z;
+		const double Crossing = Height / SlopeRise * 2.0 * HalfRun - HalfRun;
+
+		const double Low = FMath::Max(Crossing - _Inset, -HalfRun + _Inset);
+		const double High = FMath::Min(Crossing + _Inset, HalfRun - _Inset);
+		const double Side = FMath::Max(HalfWidth - _Inset, 1.0);
+		if (High <= Low) { return false; }
+
+		const FVector2D LocalStrip[] =
+		{
+			FVector2D(High, Side), FVector2D(Low, Side), FVector2D(Low, -Side), FVector2D(High, -Side)
+		};
+
+		FVector2D Strip[4];
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			const FVector World = _SlopeTransform.TransformPosition(FVector(LocalStrip[Index], 0.0));
+			Strip[Index] = FVector2D(World.X, World.Y);
+		}
+
+		FVector2D Slab[MaxFootprintPoints];
+		const int32 NumSlab = _Slab->GetFootprintPolygon(_SlabTransform, _Inset, Slab);
+		if (NumSlab == 0) { return false; }
+
+		return !HasSeparatingAxis(Strip, 4, Slab, NumSlab) && !HasSeparatingAxis(Slab, NumSlab, Strip, 4);
+	}
+
 	bool DoSlabsOverlap(const UBuildingPieceAsset* _A, const FTransform& _TransformA,
 	                    const UBuildingPieceAsset* _B, const FTransform& _TransformB, float _Inset)
 	{
+		const bool bSlopeA = _A->FootprintShape == EBuildFootprintShape::Slope;
+		const bool bSlopeB = _B->FootprintShape == EBuildFootprintShape::Slope;
+
+		// Two slopes on the storey lattice either share a low edge and an origin,
+		// or sit a whole cell or storey apart, so the origin-in-box test settles
+		// them as it does walls
+		if (bSlopeA && bSlopeB)
+		{
+			return IsPointInBox(_TransformA.GetLocation(), _TransformB, _B->ClearanceExtent)
+				|| IsPointInBox(_TransformB.GetLocation(), _TransformA, _A->ClearanceExtent);
+		}
+
+		if (bSlopeA) { return DoesSlopeCrossSlab(_A, _TransformA, _B, _TransformB, _Inset); }
+		if (bSlopeB) { return DoesSlopeCrossSlab(_B, _TransformB, _A, _TransformA, _Inset); }
+
 		const double Rise = FMath::Abs(_TransformA.GetLocation().Z - _TransformB.GetLocation().Z);
 		if (Rise >= _A->ClearanceExtent.Z + _B->ClearanceExtent.Z) { return false; }
 

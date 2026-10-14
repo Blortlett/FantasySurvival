@@ -97,6 +97,9 @@ public:
 	//
 	// Assumes the origin is the bottom face, which is the same assumption the
 	// clearance box already makes by sitting at origin + ClearanceExtent.Z.
+	//
+	// On a piece with a Slope footprint this is also the rise, from the low edge
+	// to the high one.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Piece|Free Placement", meta = (ClampMin = "1.0"))
 	float PieceHeight = 400.0f;
 

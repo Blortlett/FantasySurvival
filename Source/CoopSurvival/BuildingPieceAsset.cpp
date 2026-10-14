@@ -37,6 +37,7 @@ int32 UBuildingPieceAsset::GetFootprintPolygon(const FTransform& _Transform, flo
 	switch (FootprintShape)
 	{
 	case EBuildFootprintShape::Square:
+	case EBuildFootprintShape::Slope:
 	{
 		const float HalfX = FMath::Max(static_cast<float>(FootprintExtent.X) - _Inset, MinHalfSize);
 		const float HalfY = FMath::Max(static_cast<float>(FootprintExtent.Y) - _Inset, MinHalfSize);

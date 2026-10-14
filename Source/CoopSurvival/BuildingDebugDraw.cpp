@@ -184,9 +184,29 @@ namespace
 		const int32 NumPoints = _Asset->GetFootprintPolygon(
 			_Transform, UBuildingSettings::Get().FootprintOverlapInset, Polygon);
 
+		// A slope is drawn as the surface it is tested by, each corner raised by
+		// how far along the run it lies
+		if (_Asset->FootprintShape == EBuildFootprintShape::Slope && _Asset->FootprintExtent.X > 0.0)
+		{
+			FVector Corners[MaxFootprintPoints];
+			for (int32 Index = 0; Index < NumPoints; ++Index)
+			{
+				const FVector Local = _Transform.InverseTransformPosition(FVector(Polygon[Index], 0.0));
+				const double Along = (Local.X + _Asset->FootprintExtent.X) / (2.0 * _Asset->FootprintExtent.X);
+				Corners[Index] = _Transform.TransformPosition(
+					FVector(Local.X, Local.Y, Along * _Asset->PieceHeight));
+			}
+
+			for (int32 Index = 0; Index < NumPoints; ++Index)
+			{
+				DrawDebugLine(_World, Corners[Index], Corners[(Index + 1) % NumPoints], _Colour, false, Lifetime, 0,
+				              LineThickness);
+			}
+		}
+
 		const double Bottom = _Transform.GetLocation().Z - Extent.Z;
 		const double Top = _Transform.GetLocation().Z + Extent.Z;
-		for (int32 Index = 0; Index < NumPoints; ++Index)
+		for (int32 Index = 0; Index < NumPoints && _Asset->FootprintShape != EBuildFootprintShape::Slope; ++Index)
 		{
 			const FVector2D& From = Polygon[Index];
 			const FVector2D& To = Polygon[(Index + 1) % NumPoints];
