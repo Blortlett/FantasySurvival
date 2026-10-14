@@ -65,6 +65,7 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	{
 		Movement->NavAgentProps.bCanCrouch = true;
 		Movement->SetCrouchedHalfHeight(60.0f);
+		Movement->bCanWalkOffLedgesWhenCrouching = true;
 	}
 
 	// Every swing, shot and interaction in this project traces on
