@@ -78,3 +78,7 @@ Automation_CoopSurvival.slnx
 CoopSurvival.slnx
 enc_temp_folder
 /.claude/
+
+# Local workflow files
+/CLAUDE.md
+/Scripts/

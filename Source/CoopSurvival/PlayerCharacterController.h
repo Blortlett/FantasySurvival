@@ -6,6 +6,7 @@
 #include "GameFramework/PlayerController.h"
 
 #include "InputActionValue.h"
+#include "GameFramework/OnlineReplStructs.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Blueprint/UserWidget.h"
@@ -22,6 +23,7 @@ class UBuildPrivilegeWidget;
 class UCrosshairWidget;
 class UPickupNotificationListWidget;
 class UQuestPanelWidget;
+class UChatWidget;
 class UItemDefinition;
 class AInteractableContainer;
 class ACampfire;
@@ -130,6 +132,12 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> RadialMenuAction;
 
+	// Enter. Focuses global chat. Once focused the viewport ignores game input,
+	// so the Enter that sends and the Escape that closes are caught by the chat
+	// widget itself.
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> ChatAction;
+
 	//
 	// Input event functions
 	//
@@ -192,6 +200,9 @@ protected:
 	// Reaches for whatever the player is looking at, or closes the container
 	// panel if one is already open
 	void Interact(const FInputActionValue& _Value);
+
+	// Focuses chat, unless a panel already owns the mouse
+	void OpenChat(const FInputActionValue& _Value);
 
 	// A hotbar number key was pressed. The slot comes from the binding rather
 	// than the input value, so all six keys share this one handler.
@@ -313,6 +324,18 @@ protected:
 
 	UPROPERTY()
 	TObjectPtr<UQuestPanelWidget> QuestPanelWidget;
+
+	// Assign WBP_Chat. Up for the whole session: the feed is always on screen,
+	// and the input bar inside it shows only while chat is focused.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UChatWidget> ChatWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UChatWidget> ChatWidget;
+
+	// Server only. When this player's recent chat messages were accepted, in
+	// real time, oldest first and never more than RateLimitCount of them.
+	TArray<double> RecentChatTimes;
 
 	// Assign WBP_InteractableUI (parented to UCrosshairWidget). The crosshair
 	// and the "'E' To Interact" prompt, built once at start and collapsed until
@@ -469,6 +492,35 @@ public:
 
 	UFUNCTION(Client, Reliable)
 	void Client_HideDeathScreen();
+
+	//
+	// Global chat. See Docs/GlobalChatPlan.md.
+	//
+
+	// Sends a line typed into the chat widget. Text only — the server works out
+	// who it is from.
+	void SendChatMessage(const FString& _Message);
+
+	// Unfocuses chat and hands input back to the game, or to whatever panel or
+	// screen still wants the cursor
+	void CloseChat();
+
+	// Rate-limits, cleans and truncates the message, stamps it with the
+	// sender's Steam id and passes it to every player, the sender included.
+	// Nothing is kept. Fails validation only for a message far longer than the
+	// text box allows, which only a modified client can send.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_SendChatMessage(const FString& _Message);
+
+	// A chat line for the feed, from any player including this one
+	UFUNCTION(Client, Reliable)
+	void Client_ReceiveChatMessage(const FUniqueNetIdRepl& _Sender, const FString& _Message);
+
+	// The server dropped this player's message for sending too fast.
+	// Unreliable, since it is only a notice and a spammer shouldn't be able to
+	// fill their own reliable buffer with it.
+	UFUNCTION(Client, Unreliable)
+	void Client_ChatRateLimited();
 
 	// The RESPAWN button. Asks the pawn, which asks the server.
 	UFUNCTION(BlueprintCallable, Category = "UI")

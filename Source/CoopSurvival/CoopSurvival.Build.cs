@@ -8,7 +8,7 @@ public class CoopSurvival : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-        PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "GameplayTags", "UMG", "Slate", "SlateCore", "EnhancedInput", "CoreOnline", "OnlineSubsystem", "OnlineSubsystemSteam", "SteamSockets", "OnlineSubsystemUtils", "NetCore", "Landscape", "Foliage", "AIModule", "NavigationSystem", "Niagara", "ControlRig", "DeveloperSettings", "PhysicsCore", "Water" });
+        PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "GameplayTags", "UMG", "Slate", "SlateCore", "EnhancedInput", "CoreOnline", "OnlineSubsystem", "OnlineSubsystemSteam", "SteamSockets", "OnlineSubsystemUtils", "NetCore", "Landscape", "Foliage", "AIModule", "NavigationSystem", "Niagara", "ControlRig", "DeveloperSettings", "PhysicsCore", "Water", "Steamworks" });
 
         DynamicallyLoadedModuleNames.AddRange(new string[] { "OnlineSubsystemNull" });
 

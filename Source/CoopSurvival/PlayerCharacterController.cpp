@@ -14,6 +14,8 @@
 #include "CraftingComponent.h"
 #include "PickupNotificationListWidget.h"
 #include "QuestPanelWidget.h"
+#include "ChatWidget.h"
+#include "ChatSettings.h"
 #include "Campfire.h"
 #include "RuneAltar.h"
 #include "WardStone.h"
@@ -242,6 +244,17 @@ void APlayerCharacterController::BeginPlay()
         }
     }
 
+    // Above the hotbar and the corner widgets, below the inventory so an open
+    // panel covers the feed rather than the feed drawing over the panel
+    if (IsValid(ChatWidgetClass))
+    {
+        ChatWidget = CreateWidget<UChatWidget>(this, ChatWidgetClass);
+        if (IsValid(ChatWidget))
+        {
+            ChatWidget->AddToViewport(/*ZOrder=*/ 7);
+        }
+    }
+
     // Under the hotbar and everything above it — the prompt sits in the middle
     // of the screen, and a panel that opens over it should cover it. Built here
     // rather than on the frame the player first looks at a chest, so the first
@@ -335,6 +348,12 @@ void APlayerCharacterController::SetupInputComponent()
         {
             EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Started, this, &APlayerCharacterController::RadialMenuStarted);
             EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Completed, this, &APlayerCharacterController::RadialMenuCompleted);
+        }
+
+        // Focuses chat
+        if (IsValid(ChatAction))
+        {
+            EnhancedInputComponent->BindAction(ChatAction, ETriggerEvent::Started, this, &APlayerCharacterController::OpenChat);
         }
 
         // Hotbar number keys. The slot index rides along as a payload argument,
@@ -906,6 +925,10 @@ void APlayerCharacterController::Client_ShowDeathScreen_Implementation()
     // locally, which needs no special case — the widget is built there too
     if (!IsValid(DeathScreenWidget)) { return; }
 
+    // Out of UI-only mode first, or the death screen's buttons would be left
+    // behind a text box holding the keyboard
+    CloseChat();
+
     DeathScreenWidget->SetVisibility(ESlateVisibility::Visible);
     SetUIInputEnabled(true);
 }
@@ -921,6 +944,134 @@ void APlayerCharacterController::Client_HideDeathScreen_Implementation()
     // from a respawn with a chest open would otherwise trap the mouse in the
     // world with a panel on screen.
     SetUIInputEnabled(IsValid(ActiveContainerWidget) || OpenPanel == EUIPanel::PauseMenu);
+}
+
+void APlayerCharacterController::OpenChat(const FInputActionValue& _Value)
+{
+    if (!IsValid(ChatWidget) || ChatWidget->IsFocused()) { return; }
+
+    // A panel holding the mouse keeps it. Chat opens over the death screen,
+    // which is where a player most wants to say something.
+    if (IsAnyPanelOpen()) { return; }
+
+    if (IsValid(RadialMenu))
+    {
+        RadialMenu->CloseMenu(false);
+    }
+
+    ChatWidget->SetFocused(true);
+
+    // Otherwise a movement key held as Enter went down keeps walking, since
+    // its release goes to the text box
+    FlushPressedKeys();
+
+    // UI only, so every key goes to the text box and none reaches Enhanced
+    // Input. The cursor is up so the wheel can scroll the feed.
+    FInputModeUIOnly InputMode;
+    if (UWidget* InputWidget = ChatWidget->GetInputWidget())
+    {
+        InputMode.SetWidgetToFocus(InputWidget->TakeWidget());
+    }
+    InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::LockAlways);
+
+    bShowMouseCursor = true;
+    SetInputMode(InputMode);
+}
+
+void APlayerCharacterController::CloseChat()
+{
+    if (!IsValid(ChatWidget) || !ChatWidget->IsFocused()) { return; }
+
+    // Unfocused before the input mode moves keyboard focus off the text box,
+    // so the widget doesn't read that as a stray click and take it back
+    ChatWidget->SetFocused(false);
+
+    const bool bDeathScreenUp = IsValid(DeathScreenWidget) && DeathScreenWidget->IsVisible();
+    SetUIInputEnabled(IsAnyPanelOpen() || bDeathScreenUp);
+}
+
+void APlayerCharacterController::SendChatMessage(const FString& _Message)
+{
+    if (_Message.TrimStartAndEnd().IsEmpty()) { return; }
+
+    Server_SendChatMessage(_Message);
+}
+
+bool APlayerCharacterController::Server_SendChatMessage_Validate(const FString& _Message)
+{
+    return _Message.Len() <= UChatSettings::Get().MaxMessageLength * 4;
+}
+
+void APlayerCharacterController::Server_SendChatMessage_Implementation(const FString& _Message)
+{
+    const UChatSettings& Settings = UChatSettings::Get();
+
+    // Newlines, tabs and the like would break the feed's one-line-per-message
+    // layout, so every control character becomes a space
+    FString Clean = _Message;
+    for (TCHAR& Char : Clean)
+    {
+        if (Char < 32 || Char == 127)
+        {
+            Char = TEXT(' ');
+        }
+    }
+
+    Clean.TrimStartAndEndInline();
+    Clean.LeftInline(Settings.MaxMessageLength);
+    Clean.TrimEndInline();
+
+    if (Clean.IsEmpty()) { return; }
+
+    // The oldest accepted message still inside the window is the one that
+    // decides. Only accepted messages count, so a refused one doesn't push the
+    // spammer's wait out any further.
+    UWorld* World = GetWorld();
+    if (World == nullptr) { return; }
+
+    const double Now = World->GetRealTimeSeconds();
+
+    RecentChatTimes.RemoveAll([Now, &Settings](double _Time)
+    {
+        return Now - _Time >= Settings.RateLimitWindowSeconds;
+    });
+
+    if (RecentChatTimes.Num() >= Settings.RateLimitCount)
+    {
+        Client_ChatRateLimited();
+        return;
+    }
+
+    RecentChatTimes.Add(Now);
+
+    // Stamped from the connection the message arrived on, never from anything
+    // the client sent
+    if (!IsValid(PlayerState)) { return; }
+    const FUniqueNetIdRepl& SenderId = PlayerState->GetUniqueId();
+
+    for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+    {
+        if (APlayerCharacterController* Recipient = Cast<APlayerCharacterController>(It->Get()))
+        {
+            Recipient->Client_ReceiveChatMessage(SenderId, Clean);
+        }
+    }
+}
+
+void APlayerCharacterController::Client_ReceiveChatMessage_Implementation(const FUniqueNetIdRepl& _Sender, const FString& _Message)
+{
+    // On a listen server the host's copy arrives here locally, and the
+    // controllers it owns for remote players have no widget to show it on
+    if (!IsValid(ChatWidget)) { return; }
+
+    ChatWidget->AddPlayerMessage(_Sender, _Message);
+}
+
+void APlayerCharacterController::Client_ChatRateLimited_Implementation()
+{
+    if (!IsValid(ChatWidget)) { return; }
+
+    ChatWidget->AddSystemMessage(TEXT("You're sending messages too fast."));
 }
 
 void APlayerCharacterController::RequestRespawn()
