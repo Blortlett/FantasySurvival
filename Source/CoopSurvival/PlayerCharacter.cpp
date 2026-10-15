@@ -41,6 +41,7 @@
 #include "Camera/CameraShakeBase.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
+#include "ArmourItemData.h"
 
 // Where the view sits inside the arms rig's head, taken from the UE first
 // person template. The rotation orients the component against the head bone's
@@ -117,6 +118,9 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 
 	ToolStaticMeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ToolStaticMeshComponent"));
 	ToolStaticMeshComponent->SetupAttachment(GetMesh(), WeaponSocketName);
+	
+	//Creating the Armour Component
+	ArmourComponent = CreateDefaultSubobject<UArmourComponent>(TEXT("ArmourComponent"));
 
 	//
 	// First person arms
@@ -999,7 +1003,40 @@ void APlayerCharacter::MulticastPlayMontage_Implementation(UAnimMontage* _Montag
 
 void APlayerCharacter::UsePrimary()
 {
+	UE_LOG(LogTemp, Warning, TEXT("[ArmourDebug] UsePrimary called"));
 	if (bIsDead) { return; }
+	
+	//TODO: Temporary armour equip bind
+	//Selecting armour in the hotbar and left-clicking it equips it
+	if (IsValid(HotbarComponent) && IsValid(ArmourComponent))
+	{
+		UObject* ActiveItem = HotbarComponent->GetActiveItem();
+		
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("[ArmourDebug] Active item: %s | Slot: %d"),
+			IsValid(ActiveItem) ? *ActiveItem->GetName() : TEXT("None"),
+			HotbarComponent->GetActiveSlotIndex()
+		);
+		
+		if (Cast<UArmourItemData>(ActiveItem))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[ArmourDebug] Armour detected; requesting equip"));
+			
+			ArmourComponent->Server_EquipArmour(HotbarComponent->GetActiveSlotIndex());
+			
+			return;
+		}
+	}
+	else
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("[ArmourDebug] HotbarComponent or ArmourComponent is invalid")
+		);
+	}
 
 	if (!IsValid(EquipmentComponent)) { return; }
 

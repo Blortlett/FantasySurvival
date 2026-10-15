@@ -6,6 +6,7 @@
 #include "ConsumableItemData.h"
 #include "EquippableItemData.h"
 #include "ItemDefinition.h"
+#include "ArmourItemData.h"
 #include "Net/UnrealNetwork.h"
 
 UHotbarComponent::UHotbarComponent()
@@ -72,7 +73,7 @@ void UHotbarComponent::Server_UseSlot_Implementation(int32 SlotIndex)
 
 	UItemDefinition* ItemDef = Slot->ItemDef;
 
-	if (ItemDef->IsA<UEquippableItemData>())
+	if (ItemDef->IsA<UEquippableItemData>() || ItemDef->IsA<UArmourItemData>())
 	{
 		SetActiveSlotIndex(SlotIndex);
 	}

@@ -26,7 +26,7 @@
 #include "NiagaraFunctionLibrary.h" 
 #include "SoundReplicationComponent.h"
 #include "Sound/SoundBase.h"
-
+#include "ArmourComponent.h"
 
 #include "PlayerCharacter.generated.h"
 
@@ -260,6 +260,10 @@ protected:
 	//
 	// First person rig
 	//
+	
+	//Armour components
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UArmourComponent> ArmourComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "First Person")
 	TObjectPtr<USkeletalMeshComponent> ArmsMesh;
