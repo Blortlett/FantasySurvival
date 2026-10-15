@@ -155,8 +155,6 @@ void UArmourComponent::RefreshArmourMeshes()
 			if (i == GetSlotIndex(EArmourEquipmentSlot::Head))
 			{
 				StaticComponent->AttachToComponent(CharMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("head"));
-				
-				StaticComponent->SetRelativeRotation(FRotator(-90.0f, 0.0f, 0.0f));
 			}
 		}
 		else
