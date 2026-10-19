@@ -1611,7 +1611,7 @@ void APlayerCharacter::PerformToolHit()
 			PlayToolImpactSound(Tool, ResourceType);
 		}
 
-		Server_ToolHit(HitActor);
+		Server_ToolHit(HitActor, HitResult.ImpactPoint);
 		return;
 	}
 
@@ -1625,7 +1625,7 @@ void APlayerCharacter::PerformToolHit()
 		// it gets the wood one
 		PlayToolImpactSound(Tool, FGameplayTag::EmptyTag);
 
-		Server_ToolHitFoliage(FoliageComponent, HitResult.Item);
+		Server_ToolHitFoliage(FoliageComponent, HitResult.Item, HitResult.ImpactPoint);
 		return;
 	}
 
@@ -1817,14 +1817,14 @@ void APlayerCharacter::Server_Interact_Implementation(AActor* _Target)
 	IInteractionInterface::Execute_OnInteract(_Target, this);
 }
 
-bool APlayerCharacter::Server_ToolHit_Validate(AActor* _Target)
+bool APlayerCharacter::Server_ToolHit_Validate(AActor* _Target, FVector_NetQuantize _ImpactPoint)
 {
 	// Only structurally impossible requests are rejected here — a false return
 	// disconnects the client. Out of reach is an ordinary miss.
 	return true;
 }
 
-void APlayerCharacter::Server_ToolHit_Implementation(AActor* _Target)
+void APlayerCharacter::Server_ToolHit_Implementation(AActor* _Target, FVector_NetQuantize _ImpactPoint)
 {
 	if (!IsValid(_Target) || _Target == this) { return; }
 
@@ -1837,17 +1837,17 @@ void APlayerCharacter::Server_ToolHit_Implementation(AActor* _Target)
 
 	if (!Tool) { return; }
 
-	ApplyToolHitToActor(_Target, Tool);
+	ApplyToolHitToActor(_Target, Tool, _ImpactPoint);
 }
 
 bool APlayerCharacter::Server_ToolHitFoliage_Validate(UInstancedStaticMeshComponent* _FoliageComponent,
-	int32 _FoliageInstanceIndex)
+	int32 _FoliageInstanceIndex, FVector_NetQuantize _ImpactPoint)
 {
 	return true;
 }
 
 void APlayerCharacter::Server_ToolHitFoliage_Implementation(UInstancedStaticMeshComponent* _FoliageComponent,
-	int32 _FoliageInstanceIndex)
+	int32 _FoliageInstanceIndex, FVector_NetQuantize _ImpactPoint)
 {
 	if (!IsValid(_FoliageComponent) || _FoliageInstanceIndex == INDEX_NONE) { return; }
 
@@ -1900,10 +1900,10 @@ void APlayerCharacter::Server_ToolHitFoliage_Implementation(UInstancedStaticMesh
 	// The swing that stood it up counts. Without this the first blow on every
 	// painted tree does nothing but spawn it, and the player pays a swing for
 	// no wood.
-	ApplyToolHitToActor(Node, Tool);
+	ApplyToolHitToActor(Node, Tool, _ImpactPoint);
 }
 
-void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool)
+void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool, const FVector& _ImpactPoint)
 {
 	if (!IsValid(_Target) || !IsValid(_Tool)) { return; }
 
@@ -1937,8 +1937,14 @@ void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool
 		// seven times the swings and collects exactly the same wood.
 		const float GatherRate = _Tool->GetGatherRate(Harvestable->GetResourceType());
 		if (GatherRate <= 0.0f) { return; }
-
-		TargetHealth->DamageActor(_Tool->Damage * GatherRate, this);
+		
+		float SweetSpotMulti = 1.f;
+		if (AResourceNode* ResourceNode = Cast<AResourceNode>(_Target))
+		{
+			SweetSpotMulti = ResourceNode->ProcessSweetSpot(this, _ImpactPoint);
+		}
+		
+		TargetHealth->DamageActor(_Tool->Damage * GatherRate * SweetSpotMulti, this);
 		return;
 	}
 

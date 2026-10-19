@@ -11,6 +11,7 @@
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "PlayerCharacter.h"
 
 AResourceNode::AResourceNode()
 {
@@ -27,6 +28,12 @@ AResourceNode::AResourceNode()
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
 
 	HarvestableComponent = CreateDefaultSubobject<UHarvestableComponent>(TEXT("HarvestableComponent"));
+	
+	SweetSpotMarker = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SweetSpotMarker"));
+	
+	SweetSpotMarker->SetupAttachment(RootComponent);
+	SweetSpotMarker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SweetSpotMarker->SetVisibility(false);
 }
 
 void AResourceNode::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -34,6 +41,10 @@ void AResourceNode::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(AResourceNode, bDepleted);
+	DOREPLIFETIME(AResourceNode, hasSweetSpot);
+	DOREPLIFETIME(AResourceNode, SweetSpotLoc);
+	DOREPLIFETIME(AResourceNode, SweetSpotNorm);
+	DOREPLIFETIME(AResourceNode, SweetSpotStreak);
 }
 
 void AResourceNode::BeginPlay()
@@ -60,6 +71,130 @@ void AResourceNode::SetFoliageOrigin(UInstancedStaticMeshComponent* _Component, 
 
 	FoliageComponent = _Component;
 	FoliageInstanceIndex = _InstanceIndex;
+}
+
+float AResourceNode::ProcessSweetSpot(APlayerCharacter* _Player, const FVector& _HitLoc)
+{
+	if (!HasAuthority() || bDepleted || !_Player) return 1.f;
+	
+	FVector NewLoc;
+	FVector NewNorm;
+	
+	//First hit only generates the spot, no bonus
+	if (!hasSweetSpot)
+	{
+		
+		
+		if (TryChooseSweetSpot(_Player, _HitLoc, NewLoc, NewNorm))
+		{
+			SweetSpotLoc = NewLoc;
+			SweetSpotNorm = NewNorm;
+			hasSweetSpot = true;
+			
+			OnRep_SweetSpotChanged();
+		}
+		
+		return 1.f;
+	}
+	
+	//Compare players hit to radius of sweetspot
+	const float DistanceSquared = FVector::DistSquared(_HitLoc, FVector(SweetSpotLoc));
+	
+	//Missed, keep marker and streak the same
+	if (DistanceSquared > FMath::Square(SweetSpotRadius)) return 1.f;
+	
+	//If they didn't miss, they hit (probably)
+	const float Multi = StartingSweetSpotMultiplier + (SweetSpotStreak * SweetSpotIncrement);
+	
+	++SweetSpotStreak;
+	
+	//Move the marker
+	if (TryChooseSweetSpot(_Player, _HitLoc, NewLoc, NewNorm))
+	{
+		SweetSpotLoc = NewLoc;
+		SweetSpotNorm = NewNorm;
+		
+		OnRep_SweetSpotChanged();
+	}
+	
+	if (MaxSweetSpotMulti > 0.f)
+	{
+		return FMath::Min(Multi, MaxSweetSpotMulti);
+	}
+	
+	return Multi;
+}
+
+void AResourceNode::OnRep_SweetSpotChanged()
+{
+	if (!SweetSpotMarker) return;
+	
+	if (!hasSweetSpot || bDepleted)
+	{
+		SweetSpotMarker->SetVisibility(false);
+		return;
+	}
+	
+	const FVector Loc = FVector(SweetSpotLoc);
+	const FVector Norm = FVector(SweetSpotNorm).GetSafeNormal();
+	
+	SweetSpotMarker->SetWorldLocation(Loc + Norm);
+	
+	//Align with surface normal
+	const FRotator MarkerRot = FRotationMatrix::MakeFromZ(Norm).Rotator();
+	SweetSpotMarker->SetWorldRotation(MarkerRot);
+	SweetSpotMarker->SetVisibility(true);
+}
+
+bool AResourceNode::TryChooseSweetSpot(APlayerCharacter* _Player, const FVector& _InitHitLoc, FVector& _SweetSpotLoc,
+                                       FVector& _SweetSpotNorm)
+{
+	if (!HasAuthority() || !_Player || !GetWorld()) return false;
+	
+	APlayerController* PC = Cast<APlayerController>(_Player->GetController());
+	
+	if (!PC) return false;
+	
+	FVector PCViewLoc;
+	FRotator PCViewRot;
+	
+	PC->GetPlayerViewPoint(PCViewLoc, PCViewRot);
+	
+	//Aim direction of initial hit
+	const FVector AimDirection = (_InitHitLoc - PCViewLoc).GetSafeNormal();
+	
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(SweetSpotTrace), true);
+	
+	QueryParams.AddIgnoredActor(_Player);
+	
+	constexpr int32 MaxAttempts = 40;
+	constexpr float SearchConeDeg = 18.f;
+	constexpr float TraceDistance = 1000.f;
+	
+	//Generate random direction
+	for (int32 Attempts = 0; Attempts < MaxAttempts; Attempts++)
+	{
+		const FVector RandDir = FMath::VRandCone(AimDirection, FMath::DegreesToRadians(SearchConeDeg));
+		
+		const FVector TraceEnd = PCViewLoc + RandDir * TraceDistance;
+		
+		FHitResult Hit;
+		
+		//Check if we hit something and store the result
+		if (GetWorld()->LineTraceSingleByChannel(Hit, PCViewLoc, TraceEnd, ECC_Visibility, QueryParams))
+		{
+			//Check if the thing that was hit is the resource being mined
+			if (Hit.GetActor() == this)
+			{
+				_SweetSpotLoc = Hit.ImpactPoint;
+				_SweetSpotNorm = Hit.ImpactNormal;
+				return true;
+			}
+		}
+	}
+	
+	//Nothing suitable found
+	return false;
 }
 
 void AResourceNode::HandleDeath(AActor* _Attacker)

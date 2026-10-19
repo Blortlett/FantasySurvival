@@ -607,13 +607,13 @@ protected:
 	// anything else with a health pool is damaged. Three RPCs that each
 	// re-derived the same preamble collapsed into this one.
 	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_ToolHit(AActor* _Target);
+	void Server_ToolHit(AActor* _Target, FVector_NetQuantize _ImpactPoint);
 
 	// A swing that landed on a painted foliage instance, which has no actor to
 	// hit yet. The server stands the node up in its place and puts this swing
 	// into it, so the first blow costs the same as every one after it.
 	UFUNCTION(Server, Reliable, WithValidation)
-	void Server_ToolHitFoliage(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex);
+	void Server_ToolHitFoliage(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex, FVector_NetQuantize _ImpactPoint);
 
 	// Applies a shot's damage, on the same terms as Server_ToolHit
 	UFUNCTION(Server, Reliable, WithValidation)
@@ -621,7 +621,7 @@ protected:
 
 	// Shared by both of the above: the reach check and the damage, once the
 	// target is an actor the server is holding.
-	void ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool);
+	void ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool, const FVector& _ImpactPoint);
 
 	// What a swing landed on, as a Harvest.* tag. A node names its own material;
 	// anything else is sorted into flesh or ground by whether it can be hurt.

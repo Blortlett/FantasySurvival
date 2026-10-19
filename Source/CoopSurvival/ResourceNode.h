@@ -7,6 +7,7 @@
 
 #include "ResourceNode.generated.h"
 
+class APlayerCharacter;
 class UHarvestableComponent;
 class UHealthComponent;
 class UInstancedStaticMeshComponent;
@@ -62,6 +63,10 @@ public:
 	// when it goes it can hand that instance back rather than leaving a gap.
 	// Called by whoever ran the swap, on the server.
 	void SetFoliageOrigin(UInstancedStaticMeshComponent* _Component, int32 _InstanceIndex);
+	
+	//Sweet spot system
+	float ProcessSweetSpot(APlayerCharacter* _Player, const FVector& _HitLoc);
+	
 
 protected:
 	virtual void BeginPlay() override;
@@ -127,4 +132,41 @@ protected:
 	int32 FoliageInstanceIndex = INDEX_NONE;
 
 	FTimerHandle DespawnTimer;
+	
+	//Sweet spot stuff
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sweet Spot")
+	float StartingSweetSpotMultiplier = 1.5f;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sweet Spot")
+	float SweetSpotIncrement = 0.5f;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sweet Spot")
+	float MaxSweetSpotMulti = 0.f; //0 is no maximum
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sweet Spot")
+	float SweetSpotRadius = 25.f;
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Sweet Spot")
+	TObjectPtr<UStaticMeshComponent> SweetSpotMarker;
+	
+private:
+	//Sweet spot stuff
+	UPROPERTY(ReplicatedUsing = OnRep_SweetSpotChanged)
+	bool hasSweetSpot = false;
+	
+	UPROPERTY(ReplicatedUsing = OnRep_SweetSpotChanged)
+	//NetQuantize rounds components to nearest whole number
+	//Saves bandwidth compared to regular FVector
+	FVector_NetQuantize SweetSpotLoc; 
+	
+	UPROPERTY(ReplicatedUsing = OnRep_SweetSpotChanged)
+	FVector_NetQuantizeNormal SweetSpotNorm;
+	
+	UPROPERTY(Replicated)
+	int32 SweetSpotStreak = 0;
+	
+	UFUNCTION()
+	void OnRep_SweetSpotChanged();
+	
+	bool TryChooseSweetSpot(APlayerCharacter* _Player, const FVector& _InitHitLoc, FVector& _SweetSpotLoc, FVector& _SweetSpotNorm);
 };
