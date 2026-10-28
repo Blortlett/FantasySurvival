@@ -2,6 +2,9 @@
 
 #include "InventoryWidget.h"
 #include "SlotWidget.h"
+#include "ItemDragDropOperation.h"
+#include "QuickMoveComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Components/UniformGridPanel.h"
 #include "Components/UniformGridSlot.h"
 #include "InventoryComponent.h"
@@ -10,6 +13,13 @@
 void UInventoryWidget::NativeOnInitialized()
 {
     Super::NativeOnInitialized();
+}
+
+bool UInventoryWidget::NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation)
+{
+    Super::NativeOnDrop(InGeometry, InDragDropEvent, InOperation);
+
+    return Cast<UItemDragDropOperation>(InOperation) != nullptr;
 }
 
 void UInventoryWidget::NativeConstruct()
@@ -96,6 +106,7 @@ USlotWidget* UInventoryWidget::CreateSlotWidget()
 
     NewSlot->OnSlotClicked.AddUniqueDynamic(this, &UInventoryWidget::HandleSlotClicked);
     NewSlot->OnSlotDroppedOn.AddUniqueDynamic(this, &UInventoryWidget::HandleSlotDroppedOn);
+    NewSlot->OnSlotRightClicked.AddUniqueDynamic(this, &UInventoryWidget::HandleSlotRightClicked);
 
     return NewSlot;
 }
@@ -198,6 +209,20 @@ void UInventoryWidget::HandleSlotDroppedOn(UInventoryComponent* SourceInventory,
     {
         // Neither end is ours — nothing this client sends could be routed
         UE_LOG(LogTemp, Warning, TEXT("UInventoryWidget: no owned route for a transfer between two remote inventories"));
+    }
+}
+
+void UInventoryWidget::HandleSlotRightClicked(int32 SlotIndex)
+{
+    if (!IsValid(InventoryComponent)) { return; }
+    if (SlotIndex < 0 || SlotIndex >= InventoryComponent->GetNumSlots()) { return; }
+
+    const APlayerController* Owner = GetOwningPlayer();
+    UQuickMoveComponent* QuickMove = IsValid(Owner) ? Owner->FindComponentByClass<UQuickMoveComponent>() : nullptr;
+
+    if (IsValid(QuickMove))
+    {
+        QuickMove->Toggle(InventoryComponent, SlotIndex);
     }
 }
 

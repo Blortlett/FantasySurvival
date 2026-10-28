@@ -6,6 +6,9 @@
 
 #include "BuildPrivilegeWidget.h"
 #include "ColdIndicatorWidget.h"
+#include "RuneAmmoWidget.h"
+#include "WorldDropZoneWidget.h"
+#include "QuickMoveComponent.h"
 #include "ContainerInventoryComponent.h"
 #include "HotbarComponent.h"
 #include "HotbarWidget.h"
@@ -75,6 +78,10 @@ APlayerCharacterController::APlayerCharacterController()
 	// player's screen, and it has to survive a respawn swapping the pawn out
 	// from under it.
 	RadialMenu = CreateDefaultSubobject<URadialMenuComponent>(TEXT("RadialMenu"));
+
+	// Here for the same reason: the countdowns belong to this player's panels,
+	// which outlive the pawn
+	QuickMove = CreateDefaultSubobject<UQuickMoveComponent>(TEXT("QuickMove"));
 }
 
 void APlayerCharacterController::BeginPlay()
@@ -220,6 +227,26 @@ void APlayerCharacterController::BeginPlay()
         if (IsValid(ColdIndicatorWidget))
         {
             ColdIndicatorWidget->AddToViewport(/*ZOrder=*/ 6);
+        }
+    }
+
+    // Under the hotbar (5) and the inventory (10), so a drop over any of their
+    // slots lands on the slot and only a drop on bare screen reaches the zone
+    WorldDropZoneWidget = CreateWidget<UWorldDropZoneWidget>(this, UWorldDropZoneWidget::StaticClass());
+    if (IsValid(WorldDropZoneWidget))
+    {
+        WorldDropZoneWidget->AddToViewport(/*ZOrder=*/ 3);
+        WorldDropZoneWidget->SetVisibility(ESlateVisibility::Collapsed);
+    }
+
+    // Shares the bottom-left corner with the chat feed, at the depth of the
+    // other always-up readouts
+    if (IsValid(RuneAmmoWidgetClass))
+    {
+        RuneAmmoWidget = CreateWidget<URuneAmmoWidget>(this, RuneAmmoWidgetClass);
+        if (IsValid(RuneAmmoWidget))
+        {
+            RuneAmmoWidget->AddToViewport(/*ZOrder=*/ 6);
         }
     }
 
@@ -646,8 +673,23 @@ void APlayerCharacterController::OpenInventory()
     PlayerInventoryWidget->RefreshInventoryUI();
 
     SetUIInputEnabled(true);
+    SetSlotPanelsActive(true);
 
     OpenPanel = EUIPanel::Inventory;
+}
+
+void APlayerCharacterController::SetSlotPanelsActive(bool _bActive)
+{
+    if (IsValid(WorldDropZoneWidget))
+    {
+        WorldDropZoneWidget->SetVisibility(_bActive ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+    }
+
+    // A quick-move is only ever finished with the panel still up
+    if (!_bActive && IsValid(QuickMove))
+    {
+        QuickMove->CancelAll();
+    }
 }
 
 void APlayerCharacterController::ToggleCrafting(const FInputActionValue& _Value)
@@ -794,6 +836,7 @@ void APlayerCharacterController::Client_OpenContainer_Implementation(AInteractab
     OpenPanel = EUIPanel::Container;
 
     SetUIInputEnabled(true);
+    SetSlotPanelsActive(true);
 }
 
 void APlayerCharacterController::CloseContainer()
@@ -826,6 +869,7 @@ void APlayerCharacterController::CloseContainer()
     OpenPanel = EUIPanel::None;
 
     SetUIInputEnabled(false);
+    SetSlotPanelsActive(false);
 }
 
 void APlayerCharacterController::Client_CloseContainer_Implementation(AInteractableContainer* _Container)
@@ -1480,6 +1524,7 @@ void APlayerCharacterController::CloseInventory()
     PlayerInventoryWidget->SetVisibility(ESlateVisibility::Collapsed);
 
     SetUIInputEnabled(false);
+    SetSlotPanelsActive(false);
 
     OpenPanel = EUIPanel::None;
 }

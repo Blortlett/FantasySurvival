@@ -115,6 +115,14 @@ public:
     // which is zero if the slot holds something else or is already full.
     int32 AddItemToSlot(int32 SlotIndex, UItemDefinition* ItemDef, int32 Quantity);
 
+    // Server only. Moves FromSlot's stack into Dest without the caller naming a
+    // slot: stacks of the same item in Dest are topped up first, then the rest
+    // goes into the first empty slots that will take it. Never swaps. Whatever
+    // doesn't fit stays where it was. Returns whether anything moved.
+    //
+    // Dest's CanTransferFrom is asked first, the same as for a drag.
+    bool MoveSlotInto(int32 FromSlot, UInventoryComponent& Dest);
+
     const FInventorySlot* GetSlot(int32 SlotIndex) const;
 
     // How many slots this inventory has. Safe to read on clients — the count

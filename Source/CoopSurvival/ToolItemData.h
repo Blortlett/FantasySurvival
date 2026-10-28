@@ -31,6 +31,11 @@ public:
 	// A click swings this at whatever is in front of the player
 	virtual void UsePrimary(APlayerCharacter* _User) override;
 
+	// Holding the button swings again each time the last swing's montage ends.
+	// SwingTool refuses while one is playing, so this asks every frame and gets
+	// one swing per montage.
+	virtual void HoldPrimary(APlayerCharacter* _User) override;
+
 	// Taken off a node's health per landed swing before the gather rate for what
 	// was struck is applied, and the size of a corpse's payout per swing when
 	// butchering

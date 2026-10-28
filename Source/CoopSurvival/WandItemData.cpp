@@ -4,7 +4,9 @@
 #include "WandItemData.h"
 
 #include "AttackTypeData.h"
+#include "LootTable.h"
 #include "PlayerCharacter.h"
+#include "RuneItemData.h"
 
 #if WITH_EDITORONLY_DATA
 #include "UObject/LinkerLoad.h"
@@ -58,6 +60,22 @@ UAttackTypeData* UWandItemData::GetDefaultPrimaryAttack() const
 bool UWandItemData::CanCastPrimary(const UAttackTypeData* _Attack) const
 {
 	return IsValid(_Attack) && CastableAttacks.Contains(_Attack);
+}
+
+void UWandItemData::AppendLootExtras(TArray<FLootRollResult>& _OutResults) const
+{
+	const UAttackTypeData* Attack = GetDefaultPrimaryAttack();
+	if (!IsValid(Attack) || !IsValid(Attack->CostRune)) { return; }
+
+	const int32 Min = FMath::Max(0, LootRunesMin);
+	const int32 Max = FMath::Max(Min, LootRunesMax);
+	const int32 Quantity = FMath::RandRange(Min, Max);
+
+	if (Quantity <= 0) { return; }
+
+	FLootRollResult& Result = _OutResults.AddDefaulted_GetRef();
+	Result.ItemDef = Attack->CostRune;
+	Result.Quantity = Quantity;
 }
 
 void UWandItemData::PostLoad()

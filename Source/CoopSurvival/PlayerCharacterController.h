@@ -19,6 +19,9 @@ class UInventoryWidget;
 class UCraftingWidget;
 class UHotbarWidget;
 class UColdIndicatorWidget;
+class URuneAmmoWidget;
+class UWorldDropZoneWidget;
+class UQuickMoveComponent;
 class UBuildPrivilegeWidget;
 class UCrosshairWidget;
 class UPickupNotificationListWidget;
@@ -308,6 +311,14 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UColdIndicatorWidget> ColdIndicatorWidget;
 
+	// Assign WBP_RuneAmmo. Up for the whole session, and collapsed by the
+	// widget itself while nothing in hand casts.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<URuneAmmoWidget> RuneAmmoWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<URuneAmmoWidget> RuneAmmoWidget;
+
 	// Assign WBP_BuildPrivilege. Up for the whole session, and collapsed by the
 	// widget itself while no ward stone covers the player.
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
@@ -376,6 +387,16 @@ protected:
 	// The container whose panel is up, or null. Weak — a container can be
 	// destroyed while its panel is still on screen.
 	TWeakObjectPtr<AInteractableContainer> OpenContainer;
+
+	// Catches items dragged out of the inventory onto the world. Built here
+	// rather than from a WBP class — it has nothing in it to lay out.
+	UPROPERTY()
+	TObjectPtr<UWorldDropZoneWidget> WorldDropZoneWidget;
+
+	// Called as a panel with slots in it comes up or goes away. Makes the drop
+	// zone hit-testable while one is up, and cancels every quick-move
+	// countdown when it goes.
+	void SetSlotPanelsActive(bool _bActive);
 
 	// Points the inventory and hotbar widgets at the possessed pawn's
 	// components. Safe to call more than once — each widget is bound the first
@@ -566,5 +587,13 @@ protected:
 	// the tier index and its Payload the piece itself.
 	void GatherHammerUpgradeOptions(UHammerItemData* _Hammer, TArray<FRadialMenuOption>& _OutOptions);
 
+	// Right-click countdowns, shared by every panel's slots
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
+	TObjectPtr<UQuickMoveComponent> QuickMove;
+
 public:
+	UQuickMoveComponent* GetQuickMove() const { return QuickMove; }
+
+	// The container whose panel is up, or null
+	AInteractableContainer* GetOpenContainer() const { return OpenContainer.Get(); }
 };

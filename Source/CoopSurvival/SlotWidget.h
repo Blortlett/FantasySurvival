@@ -11,6 +11,7 @@ class UTextBlock;
 class UInventoryComponent;
 class UItemDefinition;
 class UDragDropOperation;
+class UQuickMoveComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSlotClicked, int32, SlotIndex);
 
@@ -59,8 +60,16 @@ public:
     UPROPERTY(BlueprintAssignable, Category = "Inventory")
     FOnSlotDroppedOn OnSlotDroppedOn;
 
+    // Right mouse pressed on a slot with something in it. UInventoryWidget
+    // starts or cancels the quick-move countdown.
+    UPROPERTY(BlueprintAssignable, Category = "Inventory")
+    FOnSlotClicked OnSlotRightClicked;
+
 protected:
     virtual void NativeOnInitialized() override;
+
+    // Draws the quick-move ring while this slot has a countdown running
+    virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
     // Clicks and drags both start here rather than from a Button
     virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
@@ -88,6 +97,16 @@ protected:
     // have a use for it, so an inventory WBP can leave it out entirely.
     UPROPERTY(meta = (BindWidgetOptional))
     UImage* ActiveHighlight;
+
+    // Optional. The ring drawn over the slot while a right-click quick-move
+    // counts down. Its brush is a radial material with a scalar parameter
+    // (QuickMoveRingParameter) that runs from 1, a full circle, down to 0.
+    // Hidden when no countdown is running.
+    UPROPERTY(meta = (BindWidgetOptional))
+    UImage* QuickMoveRing;
+
+    UPROPERTY(EditDefaultsOnly, Category = "Inventory|Quick Move")
+    FName QuickMoveRingParameter = TEXT("Percent");
 
     // Widget class for the icon that follows the cursor during a drag.
     // Left unset, the slot clones its own class — so the thing you drag looks
@@ -123,6 +142,12 @@ private:
     void SetDraggedAppearance(bool bBeingDragged);
     void SetDropHighlightVisible(bool bVisible);
     void SetActiveHighlightVisible(bool bVisible);
+    void SetQuickMoveRingVisible(bool bVisible);
+
+    // Found on the owning controller the first time it is needed
+    TWeakObjectPtr<UQuickMoveComponent> QuickMove;
+
+    bool bQuickMoveRingShown = false;
 
     // Bound to the drag operation's own OnDrop/OnDragCancelled so the source
     // slot un-dims no matter how the drag ends — including a drop the server

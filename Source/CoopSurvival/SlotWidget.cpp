@@ -5,7 +5,10 @@
 #include "InventoryComponent.h"
 #include "ItemDefinition.h"
 #include "ItemDragDropOperation.h"
+#include "QuickMoveComponent.h"
 #include "Components/Image.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Components/TextBlock.h"
 
 void USlotWidget::NativeOnInitialized()
@@ -19,6 +22,37 @@ void USlotWidget::NativeOnInitialized()
 
     SetDropHighlightVisible(false);
     SetActiveHighlightVisible(false);
+    SetQuickMoveRingVisible(false);
+}
+
+void USlotWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+    Super::NativeTick(MyGeometry, InDeltaTime);
+
+    if (!QuickMoveRing) { return; }
+
+    if (!QuickMove.IsValid())
+    {
+        const APlayerController* Owner = GetOwningPlayer();
+        QuickMove = IsValid(Owner) ? Owner->FindComponentByClass<UQuickMoveComponent>() : nullptr;
+    }
+
+    const float Remaining = QuickMove.IsValid()
+        ? QuickMove->GetRemainingFraction(OwningInventory.Get(), SlotIndex)
+        : -1.0f;
+
+    if (Remaining < 0.0f)
+    {
+        if (bQuickMoveRingShown) { SetQuickMoveRingVisible(false); }
+        return;
+    }
+
+    if (!bQuickMoveRingShown) { SetQuickMoveRingVisible(true); }
+
+    if (UMaterialInstanceDynamic* Material = QuickMoveRing->GetDynamicMaterial())
+    {
+        Material->SetScalarParameterValue(QuickMoveRingParameter, Remaining);
+    }
 }
 
 void USlotWidget::SetOwningInventory(UInventoryComponent* InInventoryComponent)
@@ -83,6 +117,15 @@ void USlotWidget::SetSlotData(int32 InSlotIndex, UItemDefinition* InItemData, in
 FReply USlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
     Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
+
+    // On the press, so the countdown starts the moment the button goes down
+    if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
+    {
+        if (IsSlotEmpty()) { return FReply::Unhandled(); }
+
+        OnSlotRightClicked.Broadcast(SlotIndex);
+        return FReply::Handled();
+    }
 
     if (InMouseEvent.GetEffectingButton() != EKeys::LeftMouseButton)
     {
@@ -229,6 +272,16 @@ void USlotWidget::SetDropHighlightVisible(bool bVisible)
     if (DropHighlight)
     {
         DropHighlight->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+    }
+}
+
+void USlotWidget::SetQuickMoveRingVisible(bool bVisible)
+{
+    bQuickMoveRingShown = bVisible;
+
+    if (QuickMoveRing)
+    {
+        QuickMoveRing->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
     }
 }
 

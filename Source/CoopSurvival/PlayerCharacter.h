@@ -33,6 +33,9 @@
 class ACorpse;
 class UCraftingComponent;
 class ALootBag;
+class AInteractableContainer;
+class UInventoryComponent;
+class UItemDefinition;
 class APlayerCameraManager;
 class UAttackTypeData;
 class UAudioComponent;
@@ -442,6 +445,10 @@ protected:
 	// Server only. Spawns an empty bag at the player's feet with the given slot
 	// counts, or null if there is no LootBagClass to spawn.
 	ALootBag* SpawnLootBag(int32 _BackpackSlots, int32 _HotbarSlots);
+
+	// Server only. The bag this player's last Server_DropItem went into, which
+	// the next drop tops up if it is still near their feet
+	TWeakObjectPtr<ALootBag> LastDroppedBag;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement")
 	float WalkSpeed = 300.0f;
@@ -991,6 +998,32 @@ public:
 	// item asked to be used drives the character from here.
 	void SwingTool(UToolItemData* _Tool);
 	void FireWeapon(UWeaponTypeData* _Weapon);
+
+	//
+	// Moving items by hand
+	//
+
+	// Puts the whole stack in _SlotIndex on the ground in a loot bag. Sent when
+	// a drag is released on UWorldDropZoneWidget.
+	//
+	// _Inventory may be the player's own backpack or hotbar, or a container
+	// they have open. The stack goes into the last bag this player dropped if
+	// it is near their feet and has room, and into a new bag otherwise — see
+	// UInventorySettings.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_DropItem(UInventoryComponent* _Inventory, int32 _SlotIndex);
+
+	// A right-click quick-move whose countdown finished. The server picks the
+	// destination from its own state; see Docs/SlicePolishPass1.md.
+	//
+	// _ExpectedItem is what the client saw in the slot. The move is refused if
+	// the slot holds anything else by the time this arrives, so a slot that
+	// changed during the countdown never moves the wrong thing.
+	//
+	// _OpenContainer is the container the client has open, or null. Trusted
+	// only as far as the container's own CanBeAccessedBy says.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_QuickMoveItem(UInventoryComponent* _Source, int32 _SlotIndex, UItemDefinition* _ExpectedItem, AInteractableContainer* _OpenContainer);
 
 	//
 	// Magic

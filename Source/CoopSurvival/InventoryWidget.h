@@ -42,6 +42,12 @@ protected:
     virtual void NativeOnInitialized() override;
     virtual void NativeConstruct() override;
 
+    // Takes any item drop that lands on the panel but not on a slot, and does
+    // nothing with it. The panel's background has to be hit-testable for the
+    // drop to get here; otherwise it falls through to UWorldDropZoneWidget
+    // underneath and the stack is put on the ground.
+    virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
+
     // Optional so a panel that lays its slots out some other way — labelled
     // boxes rather than one grid — can leave it out entirely
     UPROPERTY(meta = (BindWidgetOptional))
@@ -85,6 +91,11 @@ protected:
 
     UFUNCTION()
     virtual void HandleSlotClicked(int32 SlotIndex);
+
+    // Starts or cancels the slot's quick-move countdown on the controller's
+    // UQuickMoveComponent
+    UFUNCTION()
+    void HandleSlotRightClicked(int32 SlotIndex);
 
     // Bound to every slot's USlotWidget::OnSlotDroppedOn. The slots report the
     // gesture, this decides what it means for the inventories behind them.

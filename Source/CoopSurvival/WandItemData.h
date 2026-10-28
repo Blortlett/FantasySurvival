@@ -78,6 +78,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Wand")
 	bool CanCastPrimary(const UAttackTypeData* _Attack) const;
 
+	//
+	// Loot
+	//
+
+	// How many runes come with this wand when a loot roll produces it, rolled
+	// evenly between the two. The rune is whatever the default spell costs, so
+	// a found wand can be fired straight away. Both at zero, none come.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Loot", meta = (ClampMin = "0"))
+	int32 LootRunesMin = 0;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Wand|Loot", meta = (ClampMin = "0"))
+	int32 LootRunesMax = 0;
+
+	virtual void AppendLootExtras(TArray<FLootRollResult>& _OutResults) const override;
+
 #if WITH_EDITORONLY_DATA
 	//
 	// Pre-Phase 3 fields

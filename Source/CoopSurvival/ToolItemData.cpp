@@ -11,6 +11,17 @@ void UToolItemData::UsePrimary(APlayerCharacter* _User)
 	_User->SwingTool(this);
 }
 
+void UToolItemData::HoldPrimary(APlayerCharacter* _User)
+{
+	if (!IsValid(_User)) { return; }
+
+	// A tool with no montage lands its hit the moment it is swung, so nothing
+	// would hold the next swing back and the hold would hit every frame
+	if (!_User->GetActionMontage(this)) { return; }
+
+	_User->SwingTool(this);
+}
+
 float UToolItemData::GetGatherRate(FGameplayTag _ResourceType) const
 {
 	// An untagged node is one nobody filled a ResourceType in on — a corpse

@@ -347,6 +347,42 @@ bool UInventoryComponent::IsEmpty() const
     return true;
 }
 
+bool UInventoryComponent::MoveSlotInto(int32 FromSlot, UInventoryComponent& Dest)
+{
+    if (!HasAuthorityCheck(TEXT("MoveSlotInto"))) return false;
+    if (&Dest == this) return false;
+    if (!Dest.CanTransferFrom(this)) return false;
+
+    FInventorySlot* From = InventoryList.FindSlot(FromSlot);
+    if (!From || From->IsEmpty()) return false;
+
+    const int32 MaxStack = FMath::Max(1, From->ItemDef->MaxStackSize);
+    bool bMovedAny = false;
+
+    // Two passes over the destination: partial stacks of the same item, then
+    // empty slots. ApplySlotMove only ever merges or moves here, because both
+    // passes skip slots holding anything else.
+    for (int32 Pass = 0; Pass < 2 && !From->IsEmpty(); ++Pass)
+    {
+        const bool bMerging = Pass == 0;
+
+        for (FInventorySlot& To : Dest.InventoryList.Slots)
+        {
+            if (From->IsEmpty()) break;
+
+            const bool bCandidate = bMerging
+                ? (To.ItemDef == From->ItemDef && To.Quantity < MaxStack)
+                : To.IsEmpty();
+
+            if (!bCandidate) continue;
+
+            bMovedAny |= ApplySlotMove(*this, *From, Dest, To);
+        }
+    }
+
+    return bMovedAny;
+}
+
 bool UInventoryComponent::RemoveItem(int32 SlotIndex, int32 Quantity)
 {
     if (!HasAuthorityCheck(TEXT("RemoveItem"))) return false;

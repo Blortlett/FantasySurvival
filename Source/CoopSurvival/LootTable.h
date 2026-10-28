@@ -74,6 +74,10 @@ public:
     void RollLoot(TArray<FLootRollResult>& OutResults) const;
 
 private:
+    // The table's own roll: guaranteed entries, then chance rolls up to
+    // MaxStacks. RollLoot adds each rolled item's extras on top.
+    void RollStacks(TArray<FLootRollResult>& OutResults) const;
+
     // Guards the re-attempt loop. A table of very low chances would otherwise
     // spin for a long time trying to reach MinStacks.
     static constexpr int32 MaxRollPasses = 32;

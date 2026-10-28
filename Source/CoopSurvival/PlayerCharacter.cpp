@@ -18,6 +18,9 @@
 #include "ItemDefinition.h"
 #include "LootBag.h"
 #include "ContainerInventoryComponent.h"
+#include "HotbarComponent.h"
+#include "InventorySettings.h"
+#include "InventoryTypes.h"
 #include "PlayerCharacterController.h"
 #include "AttackTypeData.h"
 #include "RuneItemData.h"
@@ -799,6 +802,130 @@ void APlayerCharacter::DropItemsAtFeet(const TArray<TPair<UItemDefinition*, int3
 
 		int32 Remainder = 0;
 		BagInventory->AddItem(Item.Key, Item.Value, Remainder);
+	}
+}
+
+bool APlayerCharacter::Server_DropItem_Validate(UInventoryComponent* _Inventory, int32 _SlotIndex)
+{
+	// Only structurally impossible requests are rejected here — a false return
+	// disconnects the client. A slot that emptied on the way is an ordinary
+	// miss, handled in the implementation.
+	return _SlotIndex >= 0;
+}
+
+void APlayerCharacter::Server_DropItem_Implementation(UInventoryComponent* _Inventory, int32 _SlotIndex)
+{
+	if (bIsDead || !IsValid(_Inventory)) { return; }
+
+	// The player's own two inventories, or a container that says this player
+	// may reach into it right now
+	const bool bOwn = _Inventory == InventoryComponent || _Inventory == HotbarComponent;
+	if (!bOwn && !_Inventory->CanBeAccessedBy(this)) { return; }
+
+	const FInventorySlot* Slot = _Inventory->GetSlot(_SlotIndex);
+	if (!Slot || Slot->IsEmpty()) { return; }
+
+	UItemDefinition* ItemDef = Slot->ItemDef;
+	const int32 Quantity = Slot->Quantity;
+
+	if (!_Inventory->RemoveItem(_SlotIndex, Quantity)) { return; }
+
+	const UInventorySettings& Settings = UInventorySettings::Get();
+	int32 Remainder = Quantity;
+
+	// Topped up rather than a new bag each time, so a player emptying their
+	// pockets in one spot leaves one actor behind rather than a dozen
+	if (ALootBag* Previous = LastDroppedBag.Get())
+	{
+		const float CapsuleHalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0f;
+		const FVector Feet = GetActorLocation() - FVector(0.0f, 0.0f, CapsuleHalfHeight);
+
+		UContainerInventoryComponent* PreviousInventory = Previous->GetBackpackInventory();
+
+		if (IsValid(PreviousInventory)
+			&& FVector::DistSquared(Feet, Previous->GetActorLocation()) <= FMath::Square(Settings.DropMergeRadius))
+		{
+			PreviousInventory->AddItem(ItemDef, Remainder, Remainder);
+		}
+	}
+
+	if (Remainder <= 0) { return; }
+
+	const int32 SlotsNeeded = FMath::Max(Settings.DroppedBagSlots,
+		FMath::DivideAndRoundUp(Remainder, FMath::Max(1, ItemDef->MaxStackSize)));
+
+	ALootBag* Bag = SpawnLootBag(SlotsNeeded, 0);
+	UContainerInventoryComponent* BagInventory = IsValid(Bag) ? Bag->GetBackpackInventory() : nullptr;
+
+	if (!IsValid(BagInventory))
+	{
+		// Nowhere to put it, so it goes back where it came from rather than
+		// out of the game
+		int32 Unplaced = 0;
+		_Inventory->AddItem(ItemDef, Remainder, Unplaced);
+		return;
+	}
+
+	BagInventory->AddItem(ItemDef, Remainder, Remainder);
+	LastDroppedBag = Bag;
+}
+
+bool APlayerCharacter::Server_QuickMoveItem_Validate(UInventoryComponent* _Source, int32 _SlotIndex, UItemDefinition* _ExpectedItem, AInteractableContainer* _OpenContainer)
+{
+	return _SlotIndex >= 0;
+}
+
+void APlayerCharacter::Server_QuickMoveItem_Implementation(UInventoryComponent* _Source, int32 _SlotIndex, UItemDefinition* _ExpectedItem, AInteractableContainer* _OpenContainer)
+{
+	if (bIsDead || !IsValid(_Source) || !IsValid(_ExpectedItem)) { return; }
+
+	const FInventorySlot* Slot = _Source->GetSlot(_SlotIndex);
+	if (!Slot || Slot->IsEmpty() || Slot->ItemDef != _ExpectedItem) { return; }
+
+	const bool bFromOwn = _Source == InventoryComponent || _Source == HotbarComponent;
+
+	// Where the stack goes, tried in order until it has all moved. Each
+	// destination still decides for itself whether it takes the item, through
+	// MoveSlotInto's CanTransferFrom and the slot filters.
+	TArray<UInventoryComponent*, TInlineAllocator<2>> Destinations;
+
+	if (!bFromOwn)
+	{
+		// Out of a container, into the backpack and then the hotbar
+		if (!_Source->CanBeAccessedBy(this)) { return; }
+
+		Destinations.Add(InventoryComponent);
+		Destinations.Add(HotbarComponent);
+	}
+	else if (IsValid(_OpenContainer))
+	{
+		// Into whatever the player has open. A loot bag lists both its halves,
+		// and refuses deposits into either.
+		for (UContainerInventoryComponent* ContainerInventory : _OpenContainer->GetInventories())
+		{
+			if (IsValid(ContainerInventory) && ContainerInventory->CanBeAccessedBy(this))
+			{
+				Destinations.Add(ContainerInventory);
+			}
+		}
+	}
+	else if (_Source == InventoryComponent)
+	{
+		Destinations.Add(HotbarComponent);
+	}
+	else
+	{
+		Destinations.Add(InventoryComponent);
+	}
+
+	for (UInventoryComponent* Dest : Destinations)
+	{
+		if (!IsValid(Dest)) { continue; }
+
+		_Source->MoveSlotInto(_SlotIndex, *Dest);
+
+		const FInventorySlot* After = _Source->GetSlot(_SlotIndex);
+		if (!After || After->IsEmpty()) { break; }
 	}
 }
 

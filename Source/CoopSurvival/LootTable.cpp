@@ -19,6 +19,25 @@ void ULootTable::RollLoot(TArray<FLootRollResult>& OutResults) const
 {
     OutResults.Reset();
 
+    RollStacks(OutResults);
+
+    // Asked after the stacks are settled, so whatever an item brings with it
+    // rides along on top of the table's ceiling. Only the items the table
+    // rolled are asked — the extras just added are not, so an extra can't
+    // bring extras of its own.
+    const int32 NumRolled = OutResults.Num();
+
+    for (int32 i = 0; i < NumRolled; ++i)
+    {
+        if (const UItemDefinition* ItemDef = OutResults[i].ItemDef)
+        {
+            ItemDef->AppendLootExtras(OutResults);
+        }
+    }
+}
+
+void ULootTable::RollStacks(TArray<FLootRollResult>& OutResults) const
+{
     const int32 Ceiling = FMath::Max(1, MaxStacks);
     const int32 Floor = FMath::Clamp(MinStacks, 0, Ceiling);
 
