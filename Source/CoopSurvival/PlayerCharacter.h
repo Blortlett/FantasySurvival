@@ -628,7 +628,22 @@ protected:
 
 	// Shared by both of the above: the reach check and the damage, once the
 	// target is an actor the server is holding.
-	void ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool, const FVector& _ImpactPoint);
+	//
+	// _bSwingerSpawnedEffect says whether the swinging client already threw the
+	// chips for this hit itself. It couldn't for the first swing at a painted
+	// node, whose material it didn't know yet.
+	void ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool, const FVector& _ImpactPoint,
+		bool _bSwingerSpawnedEffect = true);
+
+	// Throws the chips for a landed harvest hit on every machine but the one
+	// that already did. Unreliable — a lost one costs a puff of chips. The
+	// normal isn't sent; remote machines aim the burst back at the swinger.
+	UFUNCTION(NetMulticast, Unreliable)
+	void Multicast_ToolImpactEffect(FVector_NetQuantize _ImpactPoint, FGameplayTag _ResourceType, bool _bSwingerSpawnedEffect);
+
+	// Spawns the material's chip effect from UHarvestSettings::ImpactEffects,
+	// or nothing for a material with no entry. Cosmetic and local.
+	void SpawnToolImpactEffect(FGameplayTag _ResourceType, const FVector& _Location, const FVector& _Normal);
 
 	// What a swing landed on, as a Harvest.* tag. A node names its own material;
 	// anything else is sorted into flesh or ground by whether it can be hurt.

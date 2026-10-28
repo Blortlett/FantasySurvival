@@ -25,6 +25,7 @@
 #include "AttackTypeData.h"
 #include "RuneItemData.h"
 #include "HarvestableComponent.h"
+#include "HarvestSettings.h"
 #include "ResourceNode.h"
 #include "ResourceRespawnSubsystem.h"
 #include "ToolItemData.h"
@@ -1738,6 +1739,14 @@ void APlayerCharacter::PerformToolHit()
 			PlayToolImpactSound(Tool, ResourceType);
 		}
 
+		// Thrown here rather than waiting on the server, so the chips leave the
+		// trunk on the frame the axe meets it. The server's copy goes to
+		// everyone else.
+		if (Harvestable != nullptr)
+		{
+			SpawnToolImpactEffect(ResourceType, HitResult.ImpactPoint, HitResult.ImpactNormal);
+		}
+
 		Server_ToolHit(HitActor, HitResult.ImpactPoint);
 		return;
 	}
@@ -1784,6 +1793,40 @@ FGameplayTag APlayerCharacter::ResolveImpactTag(const AActor* _Target)
 	}
 
 	return FGameplayTag::RequestGameplayTag(TEXT("Harvest.Ground"), /*ErrorIfNotFound=*/ false);
+}
+
+void APlayerCharacter::Multicast_ToolImpactEffect_Implementation(FVector_NetQuantize _ImpactPoint,
+	FGameplayTag _ResourceType, bool _bSwingerSpawnedEffect)
+{
+	// Nobody is looking on a dedicated server
+	if (GetNetMode() == NM_DedicatedServer) { return; }
+
+	if (_bSwingerSpawnedEffect && IsLocallyControlled()) { return; }
+
+	// The swinger is on the side of the node the chips come off
+	const FVector TowardSwinger = (GetActorLocation() - _ImpactPoint).GetSafeNormal();
+
+	SpawnToolImpactEffect(_ResourceType, _ImpactPoint, TowardSwinger);
+}
+
+void APlayerCharacter::SpawnToolImpactEffect(FGameplayTag _ResourceType, const FVector& _Location, const FVector& _Normal)
+{
+	const TSoftObjectPtr<UNiagaraSystem>* Entry = UHarvestSettings::Get().ImpactEffects.Find(_ResourceType);
+	if (!Entry) { return; }
+
+	// Loaded on first use. There are two of these and each is small.
+	UNiagaraSystem* Effect = Entry->LoadSynchronous();
+	if (!IsValid(Effect)) { return; }
+
+	UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+		GetWorld(),
+		Effect,
+		_Location,
+		_Normal.Rotation(),
+		FVector(1.0f),
+		/*bAutoDestroy=*/ true,
+		/*bAutoActivate=*/ true,
+		ENCPoolMethod::AutoRelease);
 }
 
 void APlayerCharacter::PlayToolImpactSound(const UToolItemData* _Tool, FGameplayTag _ResourceType)
@@ -2027,10 +2070,14 @@ void APlayerCharacter::Server_ToolHitFoliage_Implementation(UInstancedStaticMesh
 	// The swing that stood it up counts. Without this the first blow on every
 	// painted tree does nothing but spawn it, and the player pays a swing for
 	// no wood.
-	ApplyToolHitToActor(Node, Tool, _ImpactPoint);
+	//
+	// The swinger threw no chips for it, not knowing yet what it was made of,
+	// so they take the server's copy along with everyone else.
+	ApplyToolHitToActor(Node, Tool, _ImpactPoint, /*_bSwingerSpawnedEffect=*/ false);
 }
 
-void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool, const FVector& _ImpactPoint)
+void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool, const FVector& _ImpactPoint,
+	bool _bSwingerSpawnedEffect)
 {
 	if (!IsValid(_Target) || !IsValid(_Tool)) { return; }
 
@@ -2072,6 +2119,14 @@ void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool
 		}
 		
 		TargetHealth->DamageActor(_Tool->Damage * GatherRate * SweetSpotMulti, this);
+
+		// Asked here so a material with no effect costs no message at all
+		const FGameplayTag ResourceType = Harvestable->GetResourceType();
+		if (UHarvestSettings::Get().ImpactEffects.Contains(ResourceType))
+		{
+			Multicast_ToolImpactEffect(_ImpactPoint, ResourceType, _bSwingerSpawnedEffect);
+		}
+
 		return;
 	}
 

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "GameplayTagContainer.h"
 
 #include "HarvestSettings.generated.h"
 
@@ -41,4 +42,11 @@ public:
 	// nothing, which is the right default for grass and for rubble.
 	UPROPERTY(EditAnywhere, Config, Category = "Harvesting")
 	TMap<TSoftObjectPtr<UStaticMesh>, TSoftClassPtr<class AResourceNode>> FoliageNodeClasses;
+
+	// The burst of chips a tool hit throws off a node, keyed by the node's
+	// material (Harvest.Wood, Harvest.Stone). On the material rather than the
+	// tool, because the chips are made of what was struck. A material with no
+	// entry throws nothing, and the server sends nothing for it.
+	UPROPERTY(EditAnywhere, Config, Category = "Harvesting|Effects")
+	TMap<FGameplayTag, TSoftObjectPtr<class UNiagaraSystem>> ImpactEffects;
 };
