@@ -4,6 +4,7 @@
 #include "EquippableItemData.h"
 #include "AnimStanceData.h"
 #include "Animation/AnimMontage.h"
+#include "Engine/StaticMesh.h"
 
 void UEquippableItemData::PostLoad()
 {
@@ -38,4 +39,14 @@ void UEquippableItemData::PostLoad()
 			*GetName(),
 			IsValid(FPStance_DEPRECATED) ? *FPStance_DEPRECATED->GetName() : TEXT("none"));
 	}
+}
+
+UStaticMesh* UEquippableItemData::GetPickupMesh() const
+{
+	if (UStaticMesh* Own = Super::GetPickupMesh())
+	{
+		return Own;
+	}
+
+	return TPStaticMesh;
 }

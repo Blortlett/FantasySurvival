@@ -2,3 +2,9 @@
 
 
 #include "ItemDefinition.h"
+#include "Engine/StaticMesh.h"
+
+UStaticMesh* UItemDefinition::GetPickupMesh() const
+{
+    return PickupMesh.LoadSynchronous();
+}

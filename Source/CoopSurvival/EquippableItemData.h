@@ -156,6 +156,9 @@ public:
 	// Anything held in hand belongs on the hotbar
 	virtual bool PrefersHotbar() const override { return true; }
 
+	// The item's own PickupMesh, or else the static mesh the body holds
+	virtual UStaticMesh* GetPickupMesh() const override;
+
 	// Migrates assets saved under the per-perspective names into the single
 	// fields above
 	virtual void PostLoad() override;

@@ -46,6 +46,9 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
 #include "ArmourItemData.h"
+#include "ItemPickup.h"
+#include "Kismet/GameplayStaticsTypes.h"
+#include "Engine/OverlapResult.h"
 
 // Where the view sits inside the arms rig's head, taken from the UE first
 // person template. The rotation orients the component against the head bone's
@@ -774,36 +777,103 @@ void APlayerCharacter::DropItemsAtFeet(const TArray<TPair<UItemDefinition*, int3
 {
 	if (!HasAuthority()) { return; }
 
-	// One slot per full or partial stack
-	int32 SlotsNeeded = 0;
-
 	for (const TPair<UItemDefinition*, int32>& Item : _Items)
 	{
 		if (!IsValid(Item.Key) || Item.Value <= 0) { continue; }
 
-		SlotsNeeded += FMath::DivideAndRoundUp(Item.Value, FMath::Max(1, Item.Key->MaxStackSize));
+		if (ThrowPickup(Item.Key, Item.Value) > 0)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("%s could not drop %d x %s, so it was lost."),
+				*GetName(), Item.Value, *GetNameSafe(Item.Key));
+		}
 	}
+}
 
-	if (SlotsNeeded <= 0) { return; }
+int32 APlayerCharacter::ThrowPickup(UItemDefinition* _ItemDef, int32 _Quantity)
+{
+	if (!HasAuthority() || !IsValid(_ItemDef) || _Quantity <= 0) { return _Quantity; }
 
-	ALootBag* Bag = SpawnLootBag(SlotsNeeded, 0);
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) { return _Quantity; }
 
-	if (!IsValid(Bag))
+	const UInventorySettings& Settings = UInventorySettings::Get();
+
+	// Out of the player's hands along where they're looking. A little spread on
+	// each throw, so several items dropped at once don't land in one pile.
+	const FRotator Aim = GetBaseAimRotation() + FRotator(0.0f, FMath::FRandRange(-8.0f, 8.0f), 0.0f);
+	const FVector Forward = Aim.Vector();
+
+	const FVector Origin = GetPawnViewLocation() + Forward * 40.0f - FVector(0.0f, 0.0f, 30.0f);
+	const FVector Velocity = Forward * Settings.ThrowSpeed * FMath::FRandRange(0.9f, 1.1f)
+		+ FVector(0.0f, 0.0f, Settings.ThrowLift);
+
+	FPredictProjectilePathParams PathParams(/*Radius=*/ 8.0f, Origin, Velocity, /*MaxSimTime=*/ 3.0f, ECC_Visibility, this);
+	PathParams.SimFrequency = 20.0f;
+
+	FPredictProjectilePathResult Path;
+	UGameplayStatics::PredictProjectilePath(this, PathParams, Path);
+
+	FVector Landing = Path.LastTraceDestination.Location;
+	const float FlightSeconds = Path.LastTraceDestination.Time;
+
+	// A throw into a wall stops against it, then drops to whatever floor is
+	// beneath that point
+	const FVector DropStart = Path.HitResult.bBlockingHit
+		? Path.HitResult.ImpactPoint + Path.HitResult.ImpactNormal * 15.0f
+		: Landing;
+
+	FHitResult Floor;
+	FCollisionQueryParams FloorParams(SCENE_QUERY_STAT(PickupFloor), false, this);
+
+	if (World->LineTraceSingleByChannel(Floor, DropStart + FVector(0.0f, 0.0f, 20.0f), DropStart - FVector(0.0f, 0.0f, 2000.0f), ECC_Visibility, FloorParams))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("%s had items to drop but no LootBagClass set, so they were lost."), *GetName());
-		return;
+		Landing = Floor.ImpactPoint;
 	}
 
-	UContainerInventoryComponent* BagInventory = Bag->GetBackpackInventory();
-	if (!IsValid(BagInventory)) { return; }
-
-	for (const TPair<UItemDefinition*, int32>& Item : _Items)
+	// Topped up rather than a second actor, when the same item is already
+	// lying where this one lands
+	if (Settings.DropMergeRadius > 0.0f)
 	{
-		if (!IsValid(Item.Key) || Item.Value <= 0) { continue; }
+		TArray<FOverlapResult> Overlaps;
+		World->OverlapMultiByChannel(Overlaps, Landing, FQuat::Identity, ECC_Visibility,
+			FCollisionShape::MakeSphere(Settings.DropMergeRadius));
 
-		int32 Remainder = 0;
-		BagInventory->AddItem(Item.Key, Item.Value, Remainder);
+		for (const FOverlapResult& Overlap : Overlaps)
+		{
+			AItemPickup* Existing = Cast<AItemPickup>(Overlap.GetActor());
+
+			if (IsValid(Existing) && Existing->GetItem() == _ItemDef)
+			{
+				Existing->AddQuantity(_Quantity);
+				return 0;
+			}
+		}
 	}
+
+	UClass* PickupClass = Settings.PickupClass.LoadSynchronous();
+
+	if (!PickupClass)
+	{
+		PickupClass = AItemPickup::StaticClass();
+	}
+
+	const FTransform SpawnTransform(FRotator(0.0f, FMath::FRandRange(0.0f, 360.0f), 0.0f), Landing);
+
+	// Deferred so the item and the throw are set before the first replication.
+	// No owner: anyone may pick it up.
+	AItemPickup* Pickup = World->SpawnActorDeferred<AItemPickup>(
+		PickupClass,
+		SpawnTransform,
+		/*Owner=*/ nullptr,
+		/*Instigator=*/ nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+
+	if (!IsValid(Pickup)) { return _Quantity; }
+
+	Pickup->Initialise(_ItemDef, _Quantity, Origin, Velocity, FlightSeconds);
+	Pickup->FinishSpawning(SpawnTransform);
+
+	return 0;
 }
 
 bool APlayerCharacter::Server_DropItem_Validate(UInventoryComponent* _Inventory, int32 _SlotIndex)
@@ -831,44 +901,15 @@ void APlayerCharacter::Server_DropItem_Implementation(UInventoryComponent* _Inve
 
 	if (!_Inventory->RemoveItem(_SlotIndex, Quantity)) { return; }
 
-	const UInventorySettings& Settings = UInventorySettings::Get();
-	int32 Remainder = Quantity;
+	const int32 Remainder = ThrowPickup(ItemDef, Quantity);
 
-	// Topped up rather than a new bag each time, so a player emptying their
-	// pockets in one spot leaves one actor behind rather than a dozen
-	if (ALootBag* Previous = LastDroppedBag.Get())
+	// Nowhere to put it, so it goes back where it came from rather than out of
+	// the game
+	if (Remainder > 0)
 	{
-		const float CapsuleHalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0f;
-		const FVector Feet = GetActorLocation() - FVector(0.0f, 0.0f, CapsuleHalfHeight);
-
-		UContainerInventoryComponent* PreviousInventory = Previous->GetBackpackInventory();
-
-		if (IsValid(PreviousInventory)
-			&& FVector::DistSquared(Feet, Previous->GetActorLocation()) <= FMath::Square(Settings.DropMergeRadius))
-		{
-			PreviousInventory->AddItem(ItemDef, Remainder, Remainder);
-		}
-	}
-
-	if (Remainder <= 0) { return; }
-
-	const int32 SlotsNeeded = FMath::Max(Settings.DroppedBagSlots,
-		FMath::DivideAndRoundUp(Remainder, FMath::Max(1, ItemDef->MaxStackSize)));
-
-	ALootBag* Bag = SpawnLootBag(SlotsNeeded, 0);
-	UContainerInventoryComponent* BagInventory = IsValid(Bag) ? Bag->GetBackpackInventory() : nullptr;
-
-	if (!IsValid(BagInventory))
-	{
-		// Nowhere to put it, so it goes back where it came from rather than
-		// out of the game
 		int32 Unplaced = 0;
 		_Inventory->AddItem(ItemDef, Remainder, Unplaced);
-		return;
 	}
-
-	BagInventory->AddItem(ItemDef, Remainder, Remainder);
-	LastDroppedBag = Bag;
 }
 
 bool APlayerCharacter::Server_QuickMoveItem_Validate(UInventoryComponent* _Source, int32 _SlotIndex, UItemDefinition* _ExpectedItem, AInteractableContainer* _OpenContainer)

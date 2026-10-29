@@ -33,6 +33,7 @@
 class ACorpse;
 class UCraftingComponent;
 class ALootBag;
+class AItemPickup;
 class AInteractableContainer;
 class UInventoryComponent;
 class UItemDefinition;
@@ -445,10 +446,6 @@ protected:
 	// Server only. Spawns an empty bag at the player's feet with the given slot
 	// counts, or null if there is no LootBagClass to spawn.
 	ALootBag* SpawnLootBag(int32 _BackpackSlots, int32 _HotbarSlots);
-
-	// Server only. The bag this player's last Server_DropItem went into, which
-	// the next drop tops up if it is still near their feet
-	TWeakObjectPtr<ALootBag> LastDroppedBag;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement")
 	float WalkSpeed = 300.0f;
@@ -1018,13 +1015,11 @@ public:
 	// Moving items by hand
 	//
 
-	// Puts the whole stack in _SlotIndex on the ground in a loot bag. Sent when
-	// a drag is released on UWorldDropZoneWidget.
+	// Throws the whole stack in _SlotIndex out in front of the player as a
+	// pickup. Sent when a drag is released on UWorldDropZoneWidget.
 	//
 	// _Inventory may be the player's own backpack or hotbar, or a container
-	// they have open. The stack goes into the last bag this player dropped if
-	// it is near their feet and has room, and into a new bag otherwise — see
-	// UInventorySettings.
+	// they have open. See ThrowPickup.
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_DropItem(UInventoryComponent* _Inventory, int32 _SlotIndex);
 
@@ -1307,9 +1302,17 @@ public:
 	// components are left out.
 	TArray<UInventoryComponent*, TInlineAllocator<2>> GetStowOrder(const UItemDefinition* _ItemDef) const;
 
-	// Server only. Drops everything in _Items in one loot bag at the player's
-	// feet. Does nothing for an empty list.
+	// Server only. Throws each entry of _Items out as a pickup. Does nothing for
+	// an empty list.
 	void DropItemsAtFeet(const TArray<TPair<UItemDefinition*, int32>>& _Items);
+
+	// Server only. Throws _Quantity of _ItemDef out in front of the player along
+	// their view, the way Rust does. The arc is traced here and the pickup is
+	// placed where it lands; a pickup of the same item already lying within
+	// UInventorySettings::DropMergeRadius of that spot takes it instead.
+	// Returns how many could not be put on the ground, which is only ever all
+	// or nothing.
+	int32 ThrowPickup(UItemDefinition* _ItemDef, int32 _Quantity);
 
 	// How many of _ItemDef the backpack and hotbar hold together. Safe on
 	// clients, which read the replicated slots.
