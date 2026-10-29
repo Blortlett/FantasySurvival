@@ -6,6 +6,8 @@
 #include "Blueprint/UserWidget.h"
 #include "GameFramework/OnlineReplStructs.h"
 
+enum class EChatDisplayMode : uint8;
+
 #include "ChatWidget.generated.h"
 
 class UChatMessageWidget;
@@ -66,6 +68,10 @@ public:
 	// Only the look of the two states — the controller sets the input mode
 	// around this
 	void SetFocused(bool _bFocused);
+
+	// From the options menu. Off collapses the whole widget; the controller
+	// also refuses to open chat then.
+	void SetDisplayMode(EChatDisplayMode _Mode);
 
 	bool IsFocused() const { return bFocused; }
 
@@ -130,6 +136,9 @@ private:
 	TArray<FChatFeedRow> Rows;
 
 	bool bFocused = false;
+
+	// Always, until the options say otherwise
+	EChatDisplayMode DisplayMode{};
 
 	FDelegateHandle AvatarReadyHandle;
 };

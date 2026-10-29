@@ -25,6 +25,10 @@
 #include "InteractableContainer.h"
 #include "CrosshairWidget.h"
 #include "NetworkedGameInstance.h"
+#include "PauseMenuWidget.h"
+#include "CoopGameUserSettings.h"
+#include "KeyBindings.h"
+#include "InputMappingContext.h"
 #include "Blueprint/UserWidget.h"
 
 #include "CoopPlayerState.h"
@@ -99,12 +103,12 @@ void APlayerCharacterController::BeginPlay()
         return;
     }
 
-    if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
+    // The mapping context and voice mode come with the rest of the settings
+    // at the end, once the widgets they configure exist
+    if (UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get())
     {
-        Subsystem->AddMappingContext(MappingContext, 0);
+        SettingsAppliedHandle = Settings->OnSettingsApplied.AddUObject(this, &APlayerCharacterController::HandleSettingsApplied);
     }
-
-    ConsoleCommand(TEXT("ToggleSpeaking 1"));
 
     if (IsValid(RadialMenu))
     {
@@ -298,6 +302,101 @@ void APlayerCharacterController::BeginPlay()
     // The pawn may not be possessed/replicated yet, in which case this does
     // nothing and we retry on possession and when the inventory is first opened
     BindWidgetSources();
+
+    HandleSettingsApplied();
+}
+
+void APlayerCharacterController::EndPlay(const EEndPlayReason::Type _EndPlayReason)
+{
+    if (UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get())
+    {
+        Settings->OnSettingsApplied.Remove(SettingsAppliedHandle);
+    }
+    SettingsAppliedHandle.Reset();
+
+    Super::EndPlay(_EndPlayReason);
+}
+
+void APlayerCharacterController::RebuildMappingContext()
+{
+    UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer());
+    if (Subsystem == nullptr || !IsValid(MappingContext)) { return; }
+
+    if (IsValid(RuntimeMappingContext))
+    {
+        Subsystem->RemoveMappingContext(RuntimeMappingContext);
+    }
+
+    RuntimeMappingContext = FKeyBindings::BuildRuntimeContext(MappingContext, UCoopGameUserSettings::Get(), this);
+    Subsystem->AddMappingContext(RuntimeMappingContext, 0);
+}
+
+void APlayerCharacterController::HandleSettingsApplied()
+{
+    if (!IsLocalController()) { return; }
+
+    RebuildMappingContext();
+    ApplyVoiceMode();
+
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    if (Settings == nullptr) { return; }
+
+    if (IsValid(InteractablePromptWidget))
+    {
+        InteractablePromptWidget->ApplyOptions(Settings->Gameplay.bShowCrosshair, Settings->GetCrosshairColor(), Settings->Accessibility.CrosshairScale);
+    }
+
+    if (IsValid(ChatWidget))
+    {
+        // Leaving chat open while it is being turned off would strand the
+        // keyboard in a text box nobody can see
+        if (Settings->Gameplay.ChatMode == EChatDisplayMode::Off)
+        {
+            CloseChat();
+        }
+
+        ChatWidget->SetDisplayMode(Settings->Gameplay.ChatMode);
+    }
+
+    if (APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn()))
+    {
+        PlayerCharacter->ApplyCameraOptions();
+    }
+}
+
+void APlayerCharacterController::ApplyVoiceMode()
+{
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    const bool bPushToTalk = Settings != nullptr && Settings->Sound.bPushToTalk;
+
+    // Push to talk with no key to push would be no voice at all, so it falls
+    // back to open mic until the action is assigned
+    if (bPushToTalk && IsValid(PushToTalkAction))
+    {
+        StopTalking();
+    }
+    else
+    {
+        StartTalking();
+    }
+}
+
+void APlayerCharacterController::PushToTalkStarted(const FInputActionValue& _Value)
+{
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    if (Settings != nullptr && Settings->Sound.bPushToTalk)
+    {
+        StartTalking();
+    }
+}
+
+void APlayerCharacterController::PushToTalkCompleted(const FInputActionValue& _Value)
+{
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    if (Settings != nullptr && Settings->Sound.bPushToTalk)
+    {
+        StopTalking();
+    }
 }
 
 void APlayerCharacterController::SetupInputComponent()
@@ -377,6 +476,13 @@ void APlayerCharacterController::SetupInputComponent()
             EnhancedInputComponent->BindAction(RadialMenuAction, ETriggerEvent::Completed, this, &APlayerCharacterController::RadialMenuCompleted);
         }
 
+        // Push to talk. Bound either way; the handlers check the setting.
+        if (IsValid(PushToTalkAction))
+        {
+            EnhancedInputComponent->BindAction(PushToTalkAction, ETriggerEvent::Started, this, &APlayerCharacterController::PushToTalkStarted);
+            EnhancedInputComponent->BindAction(PushToTalkAction, ETriggerEvent::Completed, this, &APlayerCharacterController::PushToTalkCompleted);
+        }
+
         // Focuses chat
         if (IsValid(ChatAction))
         {
@@ -406,6 +512,9 @@ void APlayerCharacterController::Move(const FInputActionValue& _Value)
 
     if (IsTypingInPanel()) { return; }
 
+    // The world keeps running behind the pause menu, but the player has let go
+    if (OpenPanel == EUIPanel::PauseMenu) { return; }
+
     FVector2D AxisValue = _Value.Get<FVector2D>();
 
     FVector X = PlayerCharacter->GetRootComponent()->GetForwardVector();
@@ -429,7 +538,21 @@ void APlayerCharacterController::Look(const FInputActionValue& _Value)
     // the mouse moved since the last frame — so scaling it by delta time would
     // make sensitivity rise and fall with the framerate. A stick reads as a rate
     // and would need the multiply; a mouse does not.
-    const float Scale = MouseSensitivity;
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    float Scale = MouseSensitivity;
+    bool bInvertY = false;
+
+    if (Settings != nullptr)
+    {
+        Scale *= Settings->Input.MouseSensitivity;
+        bInvertY = Settings->Input.bInvertY;
+
+        const APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+        if (IsValid(PlayerCharacter) && PlayerCharacter->GetIsAiming())
+        {
+            Scale *= Settings->Input.AimSensitivity;
+        }
+    }
 
     // Both axes go into the control rotation, which is the one view direction
     // every machine agrees on: ServerMove carries it to the server, and
@@ -443,7 +566,7 @@ void APlayerCharacterController::Look(const FInputActionValue& _Value)
     // Negated so that pushing the mouse forward raises the view: the mapping
     // context's Negate modifier already flips the raw mouse Y, and positive
     // pitch is up.
-    AddPitchInput(-AxisValue.Y * Scale);
+    AddPitchInput((bInvertY ? AxisValue.Y : -AxisValue.Y) * Scale);
 }
 
 // For interaction and combat
@@ -481,6 +604,23 @@ void APlayerCharacterController::ClickReleased(const FInputActionValue& _Value)
 
 void APlayerCharacterController::AimStarted(const FInputActionValue & _Value)
 {
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    const bool bToggleAim = Settings != nullptr && Settings->Accessibility.bToggleAim;
+
+    // The second press of a toggle puts the sights down. Checked against the
+    // character too, since swapping items drops the sights on their own.
+    if (bToggleAim && bSightsToggledOn)
+    {
+        bSightsToggledOn = false;
+
+        APlayerCharacter* AimingCharacter = Cast<APlayerCharacter>(GetPawn());
+        if (IsValid(AimingCharacter) && AimingCharacter->GetIsAiming())
+        {
+            AimingCharacter->StopAiming();
+            return;
+        }
+    }
+
     // Right click is the piece ring while a building plan is in hand, the
     // upgrade ring while the hammer is, and the sights the rest of the time.
     // What is held decides, and the two can never both want the press:
@@ -503,6 +643,7 @@ void APlayerCharacterController::AimStarted(const FInputActionValue & _Value)
     }
 
     PlayerCharacter->StartAiming();
+    bSightsToggledOn = bToggleAim;
 }
 
 void APlayerCharacterController::AimCompleted(const FInputActionValue & _Value)
@@ -536,20 +677,32 @@ void APlayerCharacterController::AimCompleted(const FInputActionValue & _Value)
         return;
     }
 
+    // A toggle keeps the sights up past the release
+    if (bSightsToggledOn) { return; }
+
     PlayerCharacter->StopAiming();
 }
 
 void APlayerCharacterController::SprintStarted(const FInputActionValue& _Value)
 {
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
-    if (IsValid(PlayerCharacter))
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    if (Settings != nullptr && Settings->Accessibility.bToggleSprint && PlayerCharacter->GetIsSprinting())
     {
-        PlayerCharacter->StartSprinting();
+        PlayerCharacter->StopSprinting();
+        return;
     }
+
+    PlayerCharacter->StartSprinting();
 }
 
 void APlayerCharacterController::SprintEnded(const FInputActionValue & _Value)
 {
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    if (Settings != nullptr && Settings->Accessibility.bToggleSprint) { return; }
+
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (IsValid(PlayerCharacter))
     {
@@ -577,7 +730,7 @@ void APlayerCharacterController::CrouchEnded(const FInputActionValue& _Value)
 
 void APlayerCharacterController::Jump(const FInputActionValue& _Value)
 {
-    if (IsTypingInPanel()) { return; }
+    if (IsTypingInPanel() || OpenPanel == EUIPanel::PauseMenu) { return; }
 
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (IsValid(PlayerCharacter))
@@ -611,19 +764,30 @@ void APlayerCharacterController::Escape(const FInputActionValue& _Value)
 
     if (!IsValid(PauseMenuWidget)) { return; }
 
+    UPauseMenuWidget* PauseMenu = Cast<UPauseMenuWidget>(PauseMenuWidget);
+
     if (OpenPanel == EUIPanel::PauseMenu)
     {
-        ClosePauseMenu();
-
+        // The menu backs out of options and dialogs itself, and only closes
+        // once it has nothing left to back out of. This path is for when the
+        // keyboard focus is in the world rather than on the menu.
+        if (!IsValid(PauseMenu) || !PauseMenu->HandleBack())
+        {
+            ClosePauseMenu();
+        }
     }
     else
     {
         PauseMenuWidget->SetVisibility(ESlateVisibility::Visible);
-
-        bShowMouseCursor = true;
-        SetInputMode(FInputModeGameAndUI());
-
         OpenPanel = EUIPanel::PauseMenu;
+
+        SetUIInputEnabled(true);
+
+        // After the input mode, which moves focus to the viewport
+        if (IsValid(PauseMenu))
+        {
+            PauseMenu->Open();
+        }
     }
 }
 
@@ -993,6 +1157,9 @@ void APlayerCharacterController::Client_HideDeathScreen_Implementation()
 void APlayerCharacterController::OpenChat(const FInputActionValue& _Value)
 {
     if (!IsValid(ChatWidget) || ChatWidget->IsFocused()) { return; }
+
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    if (Settings != nullptr && Settings->Gameplay.ChatMode == EChatDisplayMode::Off) { return; }
 
     // A panel holding the mouse keeps it. Chat opens over the death screen,
     // which is where a player most wants to say something.

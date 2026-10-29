@@ -49,6 +49,7 @@
 #include "ItemPickup.h"
 #include "Kismet/GameplayStaticsTypes.h"
 #include "Engine/OverlapResult.h"
+#include "CoopGameUserSettings.h"
 
 // Where the view sits inside the arms rig's head, taken from the UE first
 // person template. The rotation orients the component against the head bone's
@@ -243,6 +244,8 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 void APlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	ApplyCameraOptions();
 
 	// Applied here rather than in the constructor. Both of these are properties
 	// of the capsule itself, so a Blueprint saved against the old values keeps
@@ -2428,11 +2431,11 @@ void APlayerCharacter::PlayCastCameraKick(UAttackTypeData* _Attack, float _Charg
 
 	const FCastFeedback& Feedback = _Attack->Feedback;
 
-	if (Feedback.CastCameraShake)
+	if (Feedback.CastCameraShake && OptionsShakeScale > 0.0f)
 	{
 		if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
 		{
-			const float ShakeScale = FMath::Lerp(1.0f, Feedback.FullChargeCastShakeScale, _ChargeAlpha);
+			const float ShakeScale = FMath::Lerp(1.0f, Feedback.FullChargeCastShakeScale, _ChargeAlpha) * OptionsShakeScale;
 
 			CameraManager->StartCameraShake(Feedback.CastCameraShake, ShakeScale);
 		}
@@ -2513,11 +2516,11 @@ void APlayerCharacter::UpdateChargeFeedback(float _DeltaTime)
 				}
 			}
 
-			if (Attack->Feedback.ChargeReadyCameraShake)
+			if (Attack->Feedback.ChargeReadyCameraShake && OptionsShakeScale > 0.0f)
 			{
 				if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
 				{
-					CameraManager->StartCameraShake(Attack->Feedback.ChargeReadyCameraShake);
+					CameraManager->StartCameraShake(Attack->Feedback.ChargeReadyCameraShake, OptionsShakeScale);
 				}
 			}
 		}
@@ -2593,11 +2596,11 @@ void APlayerCharacter::StartChargeFeedback(UAttackTypeData* _Attack)
 		ChargeAudio->Play();
 	}
 
-	if (Feedback.ChargeCameraShake)
+	if (Feedback.ChargeCameraShake && OptionsShakeScale > 0.0f)
 	{
 		if (APlayerCameraManager* CameraManager = GetLocalCameraManager())
 		{
-			ChargeShakeInstance = CameraManager->StartCameraShake(Feedback.ChargeCameraShake);
+			ChargeShakeInstance = CameraManager->StartCameraShake(Feedback.ChargeCameraShake, OptionsShakeScale);
 		}
 	}
 }
@@ -3228,6 +3231,15 @@ void APlayerCharacter::StopAiming()
 	}
 }
 
+void APlayerCharacter::ApplyCameraOptions()
+{
+	const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+	if (Settings == nullptr) { return; }
+
+	OptionsFOVScale = HipFOV > 0.0f ? Settings->Gameplay.FieldOfView / HipFOV : 1.0f;
+	OptionsShakeScale = FMath::Clamp(Settings->Gameplay.CameraShake, 0.0f, 1.0f);
+}
+
 void APlayerCharacter::ServerSetAiming_Implementation(bool _NewAiming)
 {
 	IsAiming = _NewAiming;
@@ -3268,7 +3280,9 @@ void APlayerCharacter::UpdateAim(float _DeltaTime)
 	// too and narrowing theirs would do nothing but cost.
 	if (IsLocallyControlled() && IsValid(CameraComponent))
 	{
-		CameraComponent->SetFieldOfView(FMath::Lerp(HipFOV, AimFOV, AimAlpha) + CastFOVOffset);
+		// Only the world's field of view follows the option. The first-person
+		// one is the arms' and stays as authored.
+		CameraComponent->SetFieldOfView(FMath::Lerp(HipFOV, AimFOV, AimAlpha) * OptionsFOVScale + CastFOVOffset * OptionsShakeScale);
 		CameraComponent->FirstPersonFieldOfView = FMath::Lerp(HipFirstPersonFOV, AimFirstPersonFOV, AimAlpha);
 	}
 

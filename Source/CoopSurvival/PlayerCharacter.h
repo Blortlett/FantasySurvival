@@ -940,6 +940,12 @@ protected:
 	// a release kicks it out. Read by UpdateAim.
 	float CastFOVOffset = 0.0f;
 
+	// From the options menu, set by ApplyCameraOptions. The field of view as a
+	// multiple of HipFOV, which AimFOV is scaled by too so aiming zooms by the
+	// same ratio at any setting, and the camera shake multiplier.
+	float OptionsFOVScale = 1.0f;
+	float OptionsShakeScale = 1.0f;
+
 	// How fast CastFOVOffset settles towards its target, copied from the spell
 	// on each kick so the recovery outlives the weapon being put away
 	float CastFOVRecoverSpeed = 10.0f;
@@ -1199,6 +1205,10 @@ public:
 	// it's safe to treat them as a state toggle.
 	void StartAiming();
 	void StopAiming();
+
+	// Re-reads field of view and camera shake from UCoopGameUserSettings. On
+	// BeginPlay and whenever the options are applied.
+	void ApplyCameraOptions();
 
 	bool GetIsSprinting() const;
 

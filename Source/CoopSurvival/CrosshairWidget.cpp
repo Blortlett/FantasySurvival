@@ -3,6 +3,7 @@
 
 #include "CrosshairWidget.h"
 
+#include "Components/Image.h"
 #include "Components/Widget.h"
 
 void UCrosshairWidget::NativeConstruct()
@@ -18,8 +19,32 @@ void UCrosshairWidget::NativeConstruct()
 	IsPromptShown = false;
 }
 
+void UCrosshairWidget::ApplyOptions(bool _bCrosshairEnabled, const FLinearColor& _Color, float _Scale)
+{
+	bCrosshairEnabled = _bCrosshairEnabled;
+
+	// The reticle is an image in WBP_InteractableUI, but only its being a
+	// widget is required, so the tint is skipped for anything else
+	if (UImage* Image = Cast<UImage>(Crosshair))
+	{
+		Image->SetColorAndOpacity(_Color);
+	}
+
+	Crosshair->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+	Crosshair->SetRenderScale(FVector2D(_Scale, _Scale));
+
+	// A crosshair already on screen goes away now rather than on the next
+	// change of state
+	if (!bCrosshairEnabled && IsCrosshairShown)
+	{
+		SetState(false, IsPromptShown);
+	}
+}
+
 void UCrosshairWidget::SetState(bool _ShowCrosshair, bool _ShowPrompt)
 {
+	_ShowCrosshair = _ShowCrosshair && bCrosshairEnabled;
+
 	if (_ShowCrosshair == IsCrosshairShown && _ShowPrompt == IsPromptShown) { return; }
 
 	// Hit test invisible while up: the widget sits across the middle of the

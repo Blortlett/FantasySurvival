@@ -30,6 +30,9 @@ public:
 	// hasn't changed still invalidates the layout.
 	void SetState(bool _ShowCrosshair, bool _ShowPrompt);
 
+	// From the options menu. Hiding the crosshair leaves the prompt alone.
+	void ApplyOptions(bool _bCrosshairEnabled, const FLinearColor& _Color, float _Scale);
+
 protected:
 	virtual void NativeConstruct() override;
 
@@ -44,4 +47,6 @@ protected:
 private:
 	bool IsCrosshairShown = false;
 	bool IsPromptShown = false;
+
+	bool bCrosshairEnabled = true;
 };

@@ -7,6 +7,7 @@
 
 #include "Interfaces/OnlineSessionInterface.h"
 #include "OnlineSubsystem.h"
+#include "TimerManager.h"
 
 #include "NetworkedGameInstance.generated.h"
 
@@ -60,6 +61,16 @@ protected:
 	void FindSessions(TSharedPtr<const FUniqueNetId> _UserID, bool _IsLAN);
 	bool JoinSession(TSharedPtr<const FUniqueNetId> _UserID, FName _SessionName, const FOnlineSessionSearchResult& _SearchResult);
 
+	// Sound volumes are per world, so they are pushed again on every map
+	virtual void OnStart() override;
+	void HandlePostLoadMap(UWorld* _World);
+	void ApplyWorldSettings(UWorld* _World);
+
+	// Set by QuitGame while it waits for the session to close
+	bool bQuitAfterSessionDestroyed = false;
+	FTimerHandle QuitFallbackTimer;
+	void QuitNow();
+
 	UFUNCTION()
 	void NetworkFailureHappened(UWorld* _World, UNetDriver* _NetDriver, ENetworkFailure::Type _FailureType, const FString& _ErrorString);
 
@@ -74,6 +85,12 @@ public:
 	// button, through APlayerCharacterController::ReturnToMainMenu.
 	UFUNCTION(BlueprintCallable)
 	bool DestroySession();
+
+	// The Exit Game button. Closes the session first if there is one, so a
+	// host's clients are told the game ended rather than timing out, then
+	// quits. Gives up waiting after a few seconds.
+	UFUNCTION(BlueprintCallable)
+	void QuitGame();
 
 	UPROPERTY(BlueprintReadWrite)
 	FString FindSessionResultText = "";

@@ -6,6 +6,7 @@
 #include "ChatAvatarSubsystem.h"
 #include "ChatMessageWidget.h"
 #include "ChatSettings.h"
+#include "CoopGameUserSettings.h"
 #include "PlayerCharacterController.h"
 
 #include "Components/EditableTextBox.h"
@@ -216,14 +217,40 @@ void UChatWidget::ShowNewRow(UChatMessageWidget* _Row)
 	Entry.Widget = _Row;
 	Entry.ArrivalTime = FPlatformTime::Seconds();
 
-	_Row->SetVisibility(ESlateVisibility::HitTestInvisible);
+	const bool bHidden = DisplayMode == EChatDisplayMode::WhileTyping && !bFocused;
+	_Row->SetVisibility(bHidden ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	_Row->SetRenderOpacity(1.f);
 
 	ChatFeed->ScrollToEnd();
 }
 
+void UChatWidget::SetDisplayMode(EChatDisplayMode _Mode)
+{
+	DisplayMode = _Mode;
+
+	SetVisibility(DisplayMode == EChatDisplayMode::Off ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+
+	if (!bFocused)
+	{
+		UpdateFade();
+	}
+}
+
 void UChatWidget::UpdateFade()
 {
+	// Lines only show while typing, so unfocused every row stays down
+	if (DisplayMode == EChatDisplayMode::WhileTyping)
+	{
+		for (const FChatFeedRow& Row : Rows)
+		{
+			if (IsValid(Row.Widget) && Row.Widget->GetVisibility() != ESlateVisibility::Collapsed)
+			{
+				Row.Widget->SetVisibility(ESlateVisibility::Collapsed);
+			}
+		}
+		return;
+	}
+
 	const UChatSettings& Settings = UChatSettings::Get();
 	const double Now = FPlatformTime::Seconds();
 

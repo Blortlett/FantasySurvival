@@ -66,6 +66,7 @@ class COOPSURVIVAL_API APlayerCharacterController : public APlayerController
 	
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type _EndPlayReason) override;
 	virtual void SetupInputComponent() override;
 
 	// Runs on the owning client (and the listen server host) once a pawn has
@@ -141,6 +142,28 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> ChatAction;
 
+	// Held to talk when the player picks push to talk on the Sound tab. Open
+	// mic ignores it.
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> PushToTalkAction;
+
+	// MappingContext with the player's rebound keys in it. This is the one
+	// added to the input subsystem; the asset itself is never changed. See
+	// FKeyBindings.
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> RuntimeMappingContext;
+
+	void RebuildMappingContext();
+
+	// Re-reads every option this controller and its widgets use
+	void HandleSettingsApplied();
+	FDelegateHandle SettingsAppliedHandle;
+
+	// Open mic talks from the start, push to talk only while the key is held
+	void ApplyVoiceMode();
+	void PushToTalkStarted(const FInputActionValue& _Value);
+	void PushToTalkCompleted(const FInputActionValue& _Value);
+
 	//
 	// Input event functions
 	//
@@ -168,6 +191,10 @@ protected:
 	// down. The release has to go back to whichever one did.
 	bool bAimOpenedRadialMenu = false;
 	bool bAimUsedSecondary = false;
+
+	// With toggle aim on, the sights went up on a press and stay up until the
+	// next one
+	bool bSightsToggledOn = false;
 
 	// Sprint started
 	void SprintStarted(const FInputActionValue& _Value);

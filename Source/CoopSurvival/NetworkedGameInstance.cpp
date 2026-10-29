@@ -6,6 +6,9 @@
 #include "OnlineSessionSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
+#include "CoopGameUserSettings.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "UObject/UObjectGlobals.h"
 
 void UNetworkedGameInstance::Init()
 {
@@ -14,6 +17,8 @@ void UNetworkedGameInstance::Init()
     UE_LOG(LogTemp, Error, TEXT("NETWORK GAME INSTANCE STARTED"));
 
     GEngine->OnNetworkFailure().AddUObject(this, &UNetworkedGameInstance::NetworkFailureHappened);
+
+    FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UNetworkedGameInstance::HandlePostLoadMap);
 
     if (IOnlineSubsystem* const Online = IOnlineSubsystem::Get())
     {
@@ -125,9 +130,65 @@ void UNetworkedGameInstance::OnDestroySessionComplete(FName _SessionName, bool _
     GEngine->AddOnScreenDebugMessage(-1, 10.f, FColor::Red, FString::Printf(TEXT("OnDestroySessionComplete %s, %d"),
         *_SessionName.ToString(), _IsSuccessfull));
 
+    if (bQuitAfterSessionDestroyed)
+    {
+        QuitNow();
+        return;
+    }
+
     if (!SessionInterface.IsValid()) return;
 
     UGameplayStatics::OpenLevel(GetWorld(), "L_MainMenu", true);
+}
+
+void UNetworkedGameInstance::OnStart()
+{
+    Super::OnStart();
+
+    if (UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get(); Settings != nullptr && !IsDedicatedServerInstance())
+    {
+        Settings->ApplyLocalOptions();
+    }
+
+    // The first world of a run, which PostLoadMapWithWorld does not report
+    // in the editor
+    ApplyWorldSettings(GetWorld());
+}
+
+void UNetworkedGameInstance::HandlePostLoadMap(UWorld* _World)
+{
+    ApplyWorldSettings(_World);
+}
+
+void UNetworkedGameInstance::ApplyWorldSettings(UWorld* _World)
+{
+    if (_World == nullptr || IsDedicatedServerInstance()) { return; }
+
+    if (UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get())
+    {
+        Settings->ApplySoundSettings(_World);
+    }
+}
+
+void UNetworkedGameInstance::QuitGame()
+{
+    if (bQuitAfterSessionDestroyed) { return; }
+
+    if (!DestroySession())
+    {
+        QuitNow();
+        return;
+    }
+
+    bQuitAfterSessionDestroyed = true;
+    GetTimerManager().SetTimer(QuitFallbackTimer, this, &UNetworkedGameInstance::QuitNow, 3.f, false);
+}
+
+void UNetworkedGameInstance::QuitNow()
+{
+    GetTimerManager().ClearTimer(QuitFallbackTimer);
+
+    UKismetSystemLibrary::QuitGame(GetWorld(), GetFirstLocalPlayerController(), EQuitPreference::Quit, /*bIgnorePlatformRestrictions=*/ false);
 }
 
 void UNetworkedGameInstance::StartGame()
