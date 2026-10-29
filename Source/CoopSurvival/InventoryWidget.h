@@ -6,6 +6,7 @@
 #include "Blueprint/UserWidget.h"
 #include "InventoryWidget.generated.h"
 
+class UImage;
 class UUniformGridPanel;
 class USlotWidget;
 class UInventoryComponent;
@@ -41,6 +42,23 @@ public:
 protected:
     virtual void NativeOnInitialized() override;
     virtual void NativeConstruct() override;
+
+    // Pushes GetProcessFraction into ProcessArrow's material. Returns at once on
+    // a panel without the arrow.
+    virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+
+    // A station panel's progress arrow, between its input and output. Its brush
+    // should be M_ProcessArrow (or anything with a 0-1 scalar named by
+    // ProcessArrowParameter). Optional: plain inventories have none.
+    UPROPERTY(meta = (BindWidgetOptional))
+    UImage* ProcessArrow;
+
+    UPROPERTY(EditDefaultsOnly, Category = "Inventory|Process Arrow")
+    FName ProcessArrowParameter = TEXT("Percent");
+
+    // How far through its current item the station behind this panel is, 0 to
+    // 1, or below 0 when it's idle, which shows the arrow empty
+    virtual float GetProcessFraction() const { return -1.0f; }
 
     // Takes any item drop that lands on the panel but not on a slot, and does
     // nothing with it. The panel's background has to be hit-testable for the

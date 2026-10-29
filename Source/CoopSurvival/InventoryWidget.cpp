@@ -5,7 +5,9 @@
 #include "ItemDragDropOperation.h"
 #include "QuickMoveComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Components/Image.h"
 #include "Components/UniformGridPanel.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Components/UniformGridSlot.h"
 #include "InventoryComponent.h"
 #include "InventoryTypes.h"
@@ -13,6 +15,18 @@
 void UInventoryWidget::NativeOnInitialized()
 {
     Super::NativeOnInitialized();
+}
+
+void UInventoryWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+    Super::NativeTick(MyGeometry, InDeltaTime);
+
+    if (!ProcessArrow) { return; }
+
+    if (UMaterialInstanceDynamic* Material = ProcessArrow->GetDynamicMaterial())
+    {
+        Material->SetScalarParameterValue(ProcessArrowParameter, FMath::Max(GetProcessFraction(), 0.0f));
+    }
 }
 
 bool UInventoryWidget::NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation)

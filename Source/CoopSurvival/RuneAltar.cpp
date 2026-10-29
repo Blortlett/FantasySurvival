@@ -9,6 +9,7 @@
 
 #include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "NiagaraComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
@@ -48,6 +49,7 @@ void ARuneAltar::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(ARuneAltar, bIsInfusing);
     DOREPLIFETIME(ARuneAltar, SelectedRecipeIndex);
+    DOREPLIFETIME(ARuneAltar, InfuseStartTime);
 }
 
 void ARuneAltar::BeginPlay()
@@ -105,6 +107,14 @@ URuneItemData* ARuneAltar::GetSelectedRune() const
     return Recipe ? Recipe->InfusedRune.Get() : nullptr;
 }
 
+float ARuneAltar::GetProcessFraction() const
+{
+    const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    if (!bIsInfusing || InfuseStartTime < 0.0f || !IsValid(GameState)) { return -1.0f; }
+
+    return FMath::Clamp((GameState->GetServerWorldTimeSeconds() - InfuseStartTime) / InfuseIntervalSeconds, 0.0f, 1.0f);
+}
+
 void ARuneAltar::SetSelectedRecipe(int32 _RecipeIndex)
 {
     if (!HasAuthority() || _RecipeIndex == SelectedRecipeIndex) { return; }
@@ -154,10 +164,12 @@ void ARuneAltar::UpdateInfusionTimer()
     if (!bIsInfusing)
     {
         Timers.ClearTimer(InfuseTimerHandle);
+        InfuseStartTime = -1.0f;
         return;
     }
 
     Timers.SetTimer(InfuseTimerHandle, this, &ARuneAltar::InfuseTick, InfuseIntervalSeconds, /*bLoop=*/ true);
+    InfuseStartTime = GetWorld()->GetTimeSeconds();
 }
 
 void ARuneAltar::InfuseTick()
@@ -189,6 +201,9 @@ void ARuneAltar::InfuseTick()
     }
 
     AltarInventory->AddItemToSlot(URuneAltarInventoryComponent::OutputSlotIndex, Recipe.InfusedRune, Recipe.InfusedRuneYield);
+
+    // The looping timer has already started the next batch
+    InfuseStartTime = GetWorld()->GetTimeSeconds();
 }
 
 void ARuneAltar::ApplyInfusingState()

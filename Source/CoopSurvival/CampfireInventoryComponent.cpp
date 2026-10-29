@@ -41,6 +41,26 @@ const FCookingRecipe* UCampfireInventoryComponent::FindRecipe(const UItemDefinit
     });
 }
 
+bool UCampfireInventoryComponent::HasRoomForOutput(const FCookingRecipe& _Recipe) const
+{
+    if (!IsValid(_Recipe.Output)) { return false; }
+
+    int32 Room = 0;
+
+    for (int32 SlotIndex = FirstOutputSlotIndex; SlotIndex <= GetLastOutputSlotIndex(); ++SlotIndex)
+    {
+        const FInventorySlot* OutputSlot = GetSlot(SlotIndex);
+        if (!OutputSlot) { continue; }
+
+        if (OutputSlot->IsEmpty())                       { Room += _Recipe.Output->MaxStackSize; }
+        else if (OutputSlot->ItemDef == _Recipe.Output)  { Room += _Recipe.Output->MaxStackSize - OutputSlot->Quantity; }
+
+        if (Room >= _Recipe.OutputQuantity) { return true; }
+    }
+
+    return false;
+}
+
 int32 UCampfireInventoryComponent::GetFuelCount() const
 {
     const FInventorySlot* FuelSlot = GetSlot(FuelSlotIndex);

@@ -65,6 +65,8 @@ protected:
 
     virtual void BuildSlotGrid(int32 NumSlots) override;
 
+    virtual float GetProcessFraction() const override;
+
     // Repaints the slot and then the button, which greys out on an empty input
     // slot or a full output one and so has to follow both
     virtual void HandleSlotChanged(int32 SlotIndex) override;

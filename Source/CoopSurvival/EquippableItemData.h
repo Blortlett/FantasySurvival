@@ -153,6 +153,9 @@ public:
 	// no list of which classes have a utility ability.
 	virtual bool HasSecondaryUse() const { return false; }
 
+	// Anything held in hand belongs on the hotbar
+	virtual bool PrefersHotbar() const override { return true; }
+
 	// Migrates assets saved under the per-perspective names into the single
 	// fields above
 	virtual void PostLoad() override;

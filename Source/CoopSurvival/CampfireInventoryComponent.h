@@ -86,6 +86,10 @@ public:
     // Null if this fire can't cook ItemDef
     const FCookingRecipe* FindRecipe(const UItemDefinition* _ItemDef) const;
 
+    // Whether the output slots between them could take one whole cook of
+    // _Recipe: empty slots, plus the space left on stacks of the same result
+    bool HasRoomForOutput(const FCookingRecipe& _Recipe) const;
+
     UFUNCTION(BlueprintPure, Category = "Campfire")
     ECampfireSlotRole GetSlotRole(int32 _SlotIndex) const;
 

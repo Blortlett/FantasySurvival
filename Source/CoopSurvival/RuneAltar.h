@@ -75,6 +75,12 @@ public:
     UFUNCTION(BlueprintPure, Category = "Rune Altar")
     URuneItemData* GetSelectedRune() const;
 
+    // How far through the current batch the altar is, 0 to 1, or -1 when it
+    // isn't working. Worked out locally from InfuseStartTime, so it's smooth on
+    // clients without the server sending progress.
+    UFUNCTION(BlueprintPure, Category = "Rune Altar")
+    float GetProcessFraction() const;
+
     // Server only. Starting fails when a tick couldn't be completed; stopping
     // always works. Clients ask for this through APlayerCharacterController.
     void SetInfusing(bool _bNewInfusing);
@@ -101,6 +107,11 @@ protected:
 
     UFUNCTION()
     void OnRep_IsInfusing();
+
+    // Server world time the current batch began, or -1 while stopped. Reset
+    // after every batch, so it changes once per InfuseIntervalSeconds at most.
+    UPROPERTY(Replicated)
+    float InfuseStartTime = -1.0f;
 
     // Index into the altar inventory's Recipes of the rune being made
     UPROPERTY(ReplicatedUsing = OnRep_SelectedRecipeIndex)

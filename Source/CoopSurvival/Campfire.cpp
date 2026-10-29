@@ -8,6 +8,7 @@
 
 #include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "NiagaraComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
@@ -51,6 +52,7 @@ void ACampfire::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetim
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(ACampfire, bIsLit);
+    DOREPLIFETIME(ACampfire, CookStartTime);
 }
 
 void ACampfire::BeginPlay()
@@ -58,6 +60,14 @@ void ACampfire::BeginPlay()
     Super::BeginPlay();
 
     FlickerTime = FMath::FRandRange(0.0f, 1000.0f);
+
+    if (HasAuthority())
+    {
+        if (UCampfireInventoryComponent* FireInventory = GetFireInventory())
+        {
+            FireInventory->OnSlotChanged.AddUniqueDynamic(this, &ACampfire::HandleInventorySlotChanged);
+        }
+    }
 
     // A fire placed lit in the editor, or one whose state arrived before this
     // actor finished starting up
@@ -111,6 +121,14 @@ TOptional<float> ACampfire::GetWarmthAt(const FVector& _Location) const
     return WarmthTemperature;
 }
 
+float ACampfire::GetProcessFraction() const
+{
+    const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    if (!bIsLit || CookStartTime < 0.0f || !IsValid(GameState)) { return -1.0f; }
+
+    return FMath::Clamp((GameState->GetServerWorldTimeSeconds() - CookStartTime) / CookIntervalSeconds, 0.0f, 1.0f);
+}
+
 void ACampfire::SetLit(bool _bNewLit)
 {
     if (!HasAuthority() || bIsLit == _bNewLit) { return; }
@@ -137,15 +155,50 @@ void ACampfire::UpdateBurnTimers()
 {
     FTimerManager& Timers = GetWorldTimerManager();
 
-    if (!bIsLit)
+    if (bIsLit)
+    {
+        Timers.SetTimer(BurnTimerHandle, this, &ACampfire::ConsumeFuelTick, BurnIntervalSeconds, /*bLoop=*/ true);
+    }
+    else
     {
         Timers.ClearTimer(BurnTimerHandle);
+    }
+
+    RefreshCooking();
+}
+
+void ACampfire::RefreshCooking()
+{
+    if (!HasAuthority()) { return; }
+
+    UCampfireInventoryComponent* FireInventory = GetFireInventory();
+    const FInventorySlot* InputSlot = IsValid(FireInventory)
+        ? FireInventory->GetSlot(UCampfireInventoryComponent::InputSlotIndex)
+        : nullptr;
+
+    UItemDefinition* Input = (InputSlot && !InputSlot->IsEmpty()) ? InputSlot->ItemDef.Get() : nullptr;
+    const FCookingRecipe* Recipe = Input ? FireInventory->FindRecipe(Input) : nullptr;
+
+    FTimerManager& Timers = GetWorldTimerManager();
+
+    if (!bIsLit || !Recipe || !FireInventory->HasRoomForOutput(*Recipe))
+    {
         Timers.ClearTimer(CookTimerHandle);
+        CookingItem = nullptr;
+        CookStartTime = -1.0f;
         return;
     }
 
-    Timers.SetTimer(BurnTimerHandle, this, &ACampfire::ConsumeFuelTick, BurnIntervalSeconds, /*bLoop=*/ true);
+    if (Input == CookingItem && Timers.IsTimerActive(CookTimerHandle)) { return; }
+
+    CookingItem = Input;
     Timers.SetTimer(CookTimerHandle, this, &ACampfire::CookTick, CookIntervalSeconds, /*bLoop=*/ true);
+    CookStartTime = GetWorld()->GetTimeSeconds();
+}
+
+void ACampfire::HandleInventorySlotChanged(int32 _SlotIndex)
+{
+    RefreshCooking();
 }
 
 void ACampfire::ConsumeFuelTick()
@@ -194,7 +247,15 @@ void ACampfire::CookTick()
 
     if (Placed <= 0) { return; }
 
+    // Both writes above have already been through RefreshCooking, which clears
+    // the timer if the input ran out or the output filled. Still running means
+    // the looping timer has started the next item.
     FireInventory->RemoveItem(UCampfireInventoryComponent::InputSlotIndex, 1);
+
+    if (GetWorldTimerManager().IsTimerActive(CookTimerHandle))
+    {
+        CookStartTime = GetWorld()->GetTimeSeconds();
+    }
 }
 
 void ACampfire::ApplyLitState()

@@ -892,11 +892,20 @@ void APlayerCharacter::Server_QuickMoveItem_Implementation(UInventoryComponent* 
 
 	if (!bFromOwn)
 	{
-		// Out of a container, into the backpack and then the hotbar
+		// Out of a container. Held items go to the first free hotbar slot and
+		// then the backpack; everything else the other way round.
 		if (!_Source->CanBeAccessedBy(this)) { return; }
 
-		Destinations.Add(InventoryComponent);
-		Destinations.Add(HotbarComponent);
+		if (_ExpectedItem->PrefersHotbar())
+		{
+			Destinations.Add(HotbarComponent);
+			Destinations.Add(InventoryComponent);
+		}
+		else
+		{
+			Destinations.Add(InventoryComponent);
+			Destinations.Add(HotbarComponent);
+		}
 	}
 	else if (IsValid(_OpenContainer))
 	{

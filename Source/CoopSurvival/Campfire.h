@@ -9,6 +9,7 @@
 
 class UAudioComponent;
 class UCampfireInventoryComponent;
+class UItemDefinition;
 class UNiagaraComponent;
 class UNiagaraSystem;
 class UPointLightComponent;
@@ -23,13 +24,14 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCampfireLitChanged, bool, bIsLit)
  * Two halves that never mix. The **server** owns everything that changes: it
  * decides whether the fire may light at all, spends one fuel every
  * BurnIntervalSeconds, and turns one input into its cooked result every
- * CookIntervalSeconds. The **client** owns nothing — it asks to light the fire
+ * CookIntervalSeconds, counted from when that item went on the fire. The **client** owns nothing — it asks to light the fire
  * through its controller and is told what happened when bIsLit replicates back.
  * No client ever writes fire state, and there is no local prediction to
  * reconcile.
  *
  * The two intervals are separate timers so the burn rate can be tuned without
- * dragging the cooking rate along with it.
+ * dragging the cooking rate along with it. The burn timer runs whenever the
+ * fire is lit; the cook timer only while there's something it can cook.
  */
 UCLASS()
 class COOPSURVIVAL_API ACampfire : public AInteractableContainer
@@ -66,6 +68,12 @@ public:
     // crouching on sloped ground.
     TOptional<float> GetWarmthAt(const FVector& _Location) const;
 
+    // How far through cooking the current item the fire is, 0 to 1, or -1 when
+    // nothing is cooking. Worked out locally from CookStartTime, so it's smooth
+    // on clients without the server sending progress.
+    UFUNCTION(BlueprintPure, Category = "Campfire")
+    float GetProcessFraction() const;
+
     UPROPERTY(BlueprintAssignable, Category = "Campfire")
     FOnCampfireLitChanged OnLitChanged;
 
@@ -93,6 +101,16 @@ protected:
 
     UFUNCTION()
     void OnRep_IsLit();
+
+    // Server world time the item in the input slot started cooking, or -1 when
+    // nothing is. Changes once per cook at most.
+    UPROPERTY(Replicated)
+    float CookStartTime = -1.0f;
+
+    // The input item the running cook timer is for. Server only. A stack
+    // topped up with more of the same keeps cooking; anything else restarts.
+    UPROPERTY(Transient)
+    TObjectPtr<UItemDefinition> CookingItem;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Campfire")
     TObjectPtr<UNiagaraComponent> FireEffect;
@@ -137,8 +155,21 @@ protected:
     // Turns one input item into its cooked result, if there's room for it
     void CookTick();
 
-    // Server side. Starts or stops both timers to match bIsLit.
+    // Server side. Starts or stops the burn timer to match bIsLit, then the
+    // cook timer through RefreshCooking.
     void UpdateBurnTimers();
+
+    // Server side. Cooking runs while the fire is lit, the input slot holds
+    // something with a recipe, and the output has room for the result. Starts
+    // the cook timer when that becomes true and clears it when it stops being
+    // true; a cook already under way for the same item is left running.
+    void RefreshCooking();
+
+    // Server side, bound to the fire's inventory. Any slot can change whether
+    // cooking may run: fuel through lighting, input through what's in it,
+    // output through room.
+    UFUNCTION()
+    void HandleInventorySlotChanged(int32 _SlotIndex);
 
     // Switches the flame and the crackle to match bIsLit, and tells anyone
     // watching. Runs on every machine — the server from SetLit, clients from

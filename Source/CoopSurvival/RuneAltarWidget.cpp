@@ -100,6 +100,11 @@ void URuneAltarWidget::BuildSlotGrid(int32 NumSlots)
     }
 }
 
+float URuneAltarWidget::GetProcessFraction() const
+{
+    return Altar.IsValid() ? Altar->GetProcessFraction() : -1.0f;
+}
+
 void URuneAltarWidget::HandleSlotChanged(int32 SlotIndex)
 {
     Super::HandleSlotChanged(SlotIndex);

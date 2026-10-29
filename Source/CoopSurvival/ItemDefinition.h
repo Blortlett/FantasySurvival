@@ -31,4 +31,8 @@ public:
     // ULootTable::RollLoot once the roll is done, so extras never take one of
     // the table's MaxStacks places.
     virtual void AppendLootExtras(TArray<FLootRollResult>& _OutResults) const {}
+
+    // Whether a quick-move out of a container tries the hotbar before the
+    // backpack. True for anything the player holds in hand.
+    virtual bool PrefersHotbar() const { return false; }
 };

@@ -57,6 +57,8 @@ protected:
 
     virtual void BuildSlotGrid(int32 NumSlots) override;
 
+    virtual float GetProcessFraction() const override;
+
     // Repaints the slot and then the switch, which greys out on an empty fuel
     // slot and so has to follow the fuel slot's contents
     virtual void HandleSlotChanged(int32 SlotIndex) override;

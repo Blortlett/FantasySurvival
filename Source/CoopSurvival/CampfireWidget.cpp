@@ -90,6 +90,11 @@ void UCampfireWidget::BuildSlotGrid(int32 NumSlots)
     }
 }
 
+float UCampfireWidget::GetProcessFraction() const
+{
+    return Campfire.IsValid() ? Campfire->GetProcessFraction() : -1.0f;
+}
+
 void UCampfireWidget::HandleSlotChanged(int32 SlotIndex)
 {
     Super::HandleSlotChanged(SlotIndex);
