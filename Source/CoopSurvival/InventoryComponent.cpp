@@ -252,7 +252,7 @@ bool UInventoryComponent::CanAcceptItemInSlot(int32 SlotIndex, const UItemDefini
     return true;
 }
 
-bool UInventoryComponent::AddItem(UItemDefinition* ItemDef, int32 Quantity, int32& OutRemainder)
+bool UInventoryComponent::AddItem(UItemDefinition* ItemDef, int32 Quantity, int32& OutRemainder, EStackFill _Fill)
 {
     if (!HasAuthorityCheck(TEXT("AddItem")) || !ItemDef) { OutRemainder = Quantity; return false; }
 
@@ -261,7 +261,7 @@ bool UInventoryComponent::AddItem(UItemDefinition* ItemDef, int32 Quantity, int3
     // Pass 1: fill existing partial stacks of the same item
     for (FInventorySlot& Slot : InventoryList.Slots)
     {
-        if (OutRemainder <= 0) break;
+        if (OutRemainder <= 0 || _Fill == EStackFill::EmptyOnly) break;
         if (!CanAcceptItemInSlot(Slot.SlotIndex, ItemDef)) continue;
         if (Slot.ItemDef == ItemDef && Slot.Quantity < ItemDef->MaxStackSize)
         {
@@ -277,7 +277,7 @@ bool UInventoryComponent::AddItem(UItemDefinition* ItemDef, int32 Quantity, int3
     // Pass 2: fill empty slots
     for (FInventorySlot& Slot : InventoryList.Slots)
     {
-        if (OutRemainder <= 0) break;
+        if (OutRemainder <= 0 || _Fill == EStackFill::TopUpOnly) break;
         if (!CanAcceptItemInSlot(Slot.SlotIndex, ItemDef)) continue;
         if (Slot.IsEmpty())
         {
@@ -347,7 +347,7 @@ bool UInventoryComponent::IsEmpty() const
     return true;
 }
 
-bool UInventoryComponent::MoveSlotInto(int32 FromSlot, UInventoryComponent& Dest)
+bool UInventoryComponent::MoveSlotInto(int32 FromSlot, UInventoryComponent& Dest, EStackFill _Fill)
 {
     if (!HasAuthorityCheck(TEXT("MoveSlotInto"))) return false;
     if (&Dest == this) return false;
@@ -362,7 +362,10 @@ bool UInventoryComponent::MoveSlotInto(int32 FromSlot, UInventoryComponent& Dest
     // Two passes over the destination: partial stacks of the same item, then
     // empty slots. ApplySlotMove only ever merges or moves here, because both
     // passes skip slots holding anything else.
-    for (int32 Pass = 0; Pass < 2 && !From->IsEmpty(); ++Pass)
+    const int32 FirstPass = _Fill == EStackFill::EmptyOnly ? 1 : 0;
+    const int32 EndPass   = _Fill == EStackFill::TopUpOnly ? 1 : 2;
+
+    for (int32 Pass = FirstPass; Pass < EndPass && !From->IsEmpty(); ++Pass)
     {
         const bool bMerging = Pass == 0;
 

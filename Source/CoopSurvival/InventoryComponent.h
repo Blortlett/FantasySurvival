@@ -16,6 +16,16 @@ class UItemDefinition;
 // to lay itself out again rather than repaint a single slot.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnInventorySlotChanged, int32, SlotIndex);
 
+// Which of AddItem's and MoveSlotInto's two passes to run. Both is the normal
+// call. The single passes let a caller filling more than one inventory top up
+// stacks in all of them before starting a new stack in any.
+enum class EStackFill : uint8
+{
+    Both,
+    TopUpOnly,
+    EmptyOnly
+};
+
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COOPSURVIVAL_API UInventoryComponent : public UActorComponent
 {
@@ -82,9 +92,12 @@ public:
     // AddItem is the mechanical "put these items in this container" — loot
     // rolls, machine output, the starting kit, every drag the UI makes. It
     // never puts a pickup notification on anyone's screen. Handing an item to a
-    // player as something they just acquired is APlayerCharacter::GrantItem,
-    // which calls this and then says so.
-    bool AddItem(UItemDefinition* ItemDef, int32 Quantity, int32& OutRemainder);
+    // player is APlayerCharacter::StowItem, which picks between the backpack
+    // and hotbar and can announce it.
+    //
+    // Tops up partial stacks of the item first, then fills empty slots; _Fill
+    // runs just one of those.
+    bool AddItem(UItemDefinition* ItemDef, int32 Quantity, int32& OutRemainder, EStackFill _Fill = EStackFill::Both);
     bool RemoveItem(int32 SlotIndex, int32 Quantity);
 
     // Server only. Spends Quantity of ItemDef from wherever it is, taking from
@@ -120,8 +133,9 @@ public:
     // goes into the first empty slots that will take it. Never swaps. Whatever
     // doesn't fit stays where it was. Returns whether anything moved.
     //
-    // Dest's CanTransferFrom is asked first, the same as for a drag.
-    bool MoveSlotInto(int32 FromSlot, UInventoryComponent& Dest);
+    // Dest's CanTransferFrom is asked first, the same as for a drag. _Fill runs
+    // just the top-up or just the empty-slot pass.
+    bool MoveSlotInto(int32 FromSlot, UInventoryComponent& Dest, EStackFill _Fill = EStackFill::Both);
 
     const FInventorySlot* GetSlot(int32 SlotIndex) const;
 

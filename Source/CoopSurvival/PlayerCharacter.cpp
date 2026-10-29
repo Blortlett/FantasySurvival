@@ -885,27 +885,17 @@ void APlayerCharacter::Server_QuickMoveItem_Implementation(UInventoryComponent* 
 
 	const bool bFromOwn = _Source == InventoryComponent || _Source == HotbarComponent;
 
-	// Where the stack goes, tried in order until it has all moved. Each
-	// destination still decides for itself whether it takes the item, through
-	// MoveSlotInto's CanTransferFrom and the slot filters.
+	// Where the stack goes, in order. Each destination still decides for itself
+	// whether it takes the item, through MoveSlotInto's CanTransferFrom and the
+	// slot filters.
 	TArray<UInventoryComponent*, TInlineAllocator<2>> Destinations;
 
 	if (!bFromOwn)
 	{
-		// Out of a container. Held items go to the first free hotbar slot and
-		// then the backpack; everything else the other way round.
+		// Out of a container, by the same order StowItem uses
 		if (!_Source->CanBeAccessedBy(this)) { return; }
 
-		if (_ExpectedItem->PrefersHotbar())
-		{
-			Destinations.Add(HotbarComponent);
-			Destinations.Add(InventoryComponent);
-		}
-		else
-		{
-			Destinations.Add(InventoryComponent);
-			Destinations.Add(HotbarComponent);
-		}
+		Destinations = GetStowOrder(_ExpectedItem);
 	}
 	else if (IsValid(_OpenContainer))
 	{
@@ -928,14 +918,19 @@ void APlayerCharacter::Server_QuickMoveItem_Implementation(UInventoryComponent* 
 		Destinations.Add(InventoryComponent);
 	}
 
-	for (UInventoryComponent* Dest : Destinations)
+	// Stacks in every destination are topped up before an empty slot is used in
+	// any of them
+	for (const EStackFill Fill : { EStackFill::TopUpOnly, EStackFill::EmptyOnly })
 	{
-		if (!IsValid(Dest)) { continue; }
+		for (UInventoryComponent* Dest : Destinations)
+		{
+			if (!IsValid(Dest)) { continue; }
 
-		_Source->MoveSlotInto(_SlotIndex, *Dest);
+			_Source->MoveSlotInto(_SlotIndex, *Dest, Fill);
 
-		const FInventorySlot* After = _Source->GetSlot(_SlotIndex);
-		if (!After || After->IsEmpty()) { break; }
+			const FInventorySlot* After = _Source->GetSlot(_SlotIndex);
+			if (!After || After->IsEmpty()) { return; }
+		}
 	}
 }
 
@@ -3296,29 +3291,59 @@ UHotbarComponent* APlayerCharacter::GetHotbarComponent()
 	return HotbarComponent;
 }
 
-int32 APlayerCharacter::GrantItem(UItemDefinition* _ItemDef, int32 _Quantity)
+TArray<UInventoryComponent*, TInlineAllocator<2>> APlayerCharacter::GetStowOrder(const UItemDefinition* _ItemDef) const
+{
+	TArray<UInventoryComponent*, TInlineAllocator<2>> Order;
+
+	UInventoryComponent* First  = InventoryComponent;
+	UInventoryComponent* Second = HotbarComponent;
+
+	if (IsValid(_ItemDef) && _ItemDef->PrefersHotbar())
+	{
+		Swap(First, Second);
+	}
+
+	for (UInventoryComponent* Inventory : { First, Second })
+	{
+		if (IsValid(Inventory)) { Order.Add(Inventory); }
+	}
+
+	return Order;
+}
+
+int32 APlayerCharacter::StowItem(UItemDefinition* _ItemDef, int32 _Quantity, bool _bAnnounce)
 {
 	// The slots replicate down from the server, so a client running this would
 	// only move its own copy of numbers the next update overwrites
-	if (!HasAuthority()) { return _Quantity; }
+	if (!HasAuthority() || !IsValid(_ItemDef) || _Quantity <= 0) { return _Quantity; }
 
-	if (!IsValid(_ItemDef) || _Quantity <= 0 || !IsValid(InventoryComponent)) { return _Quantity; }
+	const TArray<UInventoryComponent*, TInlineAllocator<2>> Order = GetStowOrder(_ItemDef);
 
 	int32 Remainder = _Quantity;
-	InventoryComponent->AddItem(_ItemDef, _Quantity, Remainder);
+
+	// Stacks on both sides are topped up before an empty slot is used on either
+	for (const EStackFill Fill : { EStackFill::TopUpOnly, EStackFill::EmptyOnly })
+	{
+		for (UInventoryComponent* Inventory : Order)
+		{
+			if (Remainder <= 0) { break; }
+
+			Inventory->AddItem(_ItemDef, Remainder, Remainder, Fill);
+		}
+	}
 
 	const int32 Granted = _Quantity - Remainder;
 
-	// A full pack doesn't get to claim a pickup it dropped on the floor
-	if (Granted <= 0) { return Remainder; }
+	// A full pack doesn't get to claim a pickup it couldn't take
+	if (!_bAnnounce || Granted <= 0) { return Remainder; }
 
 	// Backpack plus hotbar. What the player is carrying is the useful number and
 	// it is not what either component reports on its own.
-	int32 NewTotal = InventoryComponent->GetItemCount(_ItemDef);
+	int32 NewTotal = 0;
 
-	if (IsValid(HotbarComponent))
+	for (const UInventoryComponent* Inventory : Order)
 	{
-		NewTotal += HotbarComponent->GetItemCount(_ItemDef);
+		NewTotal += Inventory->GetItemCount(_ItemDef);
 	}
 
 	// Counted on the server at the moment of the grant, so what goes on screen
@@ -3326,30 +3351,6 @@ int32 APlayerCharacter::GrantItem(UItemDefinition* _ItemDef, int32 _Quantity)
 	if (APlayerCharacterController* PlayerCharacterController = Cast<APlayerCharacterController>(GetController()))
 	{
 		PlayerCharacterController->Client_ShowPickupNotification(_ItemDef, Granted, NewTotal);
-	}
-
-	return Remainder;
-}
-
-int32 APlayerCharacter::StowItem(UItemDefinition* _ItemDef, int32 _Quantity, bool _bAnnounce)
-{
-	if (!HasAuthority() || !IsValid(_ItemDef) || _Quantity <= 0) { return _Quantity; }
-
-	int32 Remainder = _Quantity;
-
-	if (_bAnnounce)
-	{
-		Remainder = GrantItem(_ItemDef, _Quantity);
-	}
-	else if (IsValid(InventoryComponent))
-	{
-		InventoryComponent->AddItem(_ItemDef, _Quantity, Remainder);
-	}
-
-	if (Remainder > 0 && IsValid(HotbarComponent))
-	{
-		const int32 BeforeHotbar = Remainder;
-		HotbarComponent->AddItem(_ItemDef, BeforeHotbar, Remainder);
 	}
 
 	return Remainder;

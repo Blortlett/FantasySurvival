@@ -469,7 +469,7 @@ public:
 	void Client_CloseContainer(AInteractableContainer* _Container);
 
 	// Puts a pickup on the stack in the corner. Sent by
-	// APlayerCharacter::GrantItem, which is the only thing that decides an item
+	// APlayerCharacter::StowItem, which is the only thing that decides an item
 	// arriving is worth announcing — nothing here can tell a harvest from a drag
 	// out of a chest, so nothing here tries.
 	//

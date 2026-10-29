@@ -256,11 +256,11 @@ void UHarvestableComponent::DrawAndGrant(int32 _Units, APlayerCharacter* _Harves
 
 		GrantedYields[Index] += Draw[Index];
 
-		// GrantItem rather than AddItem: harvesting is something the player did
-		// on purpose, so it puts a notification on their screen
-		const int32 Overflow = _Harvester->GrantItem(Yields[Index].Item, Draw[Index]);
+		// Announced: harvesting is something the player did on purpose, so it
+		// puts a notification on their screen
+		const int32 Overflow = _Harvester->StowItem(Yields[Index].Item, Draw[Index], /*_bAnnounce=*/ true);
 
-		// A full pack loses it. Dropping the overflow into the world is the
+		// A full backpack and hotbar loses it. Dropping the overflow into the world is the
 		// right answer and is waiting on item drops existing at all — today an
 		// item can only live in an inventory slot.
 		if (Overflow > 0)

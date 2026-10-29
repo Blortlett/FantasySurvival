@@ -121,7 +121,7 @@ passes the item on to the inventory.
 
 ---
 
-## Addendum: one rule for where items land (proposed)
+## Addendum: one rule for where items land
 
 ### Where things stand
 

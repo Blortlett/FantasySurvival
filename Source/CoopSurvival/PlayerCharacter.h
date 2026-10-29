@@ -1286,21 +1286,26 @@ public:
 	UInventoryComponent* GetInventoryComponent();
 	UHotbarComponent* GetHotbarComponent();
 
-	// Gives the player items and tells them so — a pickup notification goes up on
-	// their screen naming the item, what arrived and what they now hold.
+	// The one way items are handed to the player without a slot being named:
+	// harvesting, crafting output and refunds. Quick-move out of a container
+	// follows the same order through GetStowOrder.
 	//
-	// This is the acquisition path: harvesting, and picking things up off the
-	// ground once drops exist. Anything that should arrive quietly — a starting
-	// kit, a machine's output, an item the player dragged out of a chest
-	// themselves — calls AddItem on the component instead and is never announced.
+	// Stacks of the item already carried are topped up first, on the preferred
+	// side and then the other; only then are empty slots filled, in the same
+	// order. The preferred side is the hotbar for an item that PrefersHotbar
+	// (anything held in hand) and the backpack for everything else.
 	//
-	// Server only. Returns how many could not be fitted, so the caller can drop
-	// or log the overflow the way it always could.
-	int32 GrantItem(UItemDefinition* _ItemDef, int32 _Quantity);
-
-	// Server only. Puts items in the backpack, then the hotbar, and returns how
-	// many fitted in neither. Announced through GrantItem when _bAnnounce is set.
+	// With _bAnnounce a pickup notification goes up on the player's screen
+	// naming the item, what arrived and what they now hold — for things the
+	// player did on purpose, like harvesting and crafting. Refunds arrive
+	// quietly.
+	//
+	// Server only. Returns how many fitted nowhere, for the caller to drop or log.
 	int32 StowItem(UItemDefinition* _ItemDef, int32 _Quantity, bool _bAnnounce);
+
+	// The backpack and hotbar in the order _ItemDef prefers them. Null
+	// components are left out.
+	TArray<UInventoryComponent*, TInlineAllocator<2>> GetStowOrder(const UItemDefinition* _ItemDef) const;
 
 	// Server only. Drops everything in _Items in one loot bag at the player's
 	// feet. Does nothing for an empty list.
