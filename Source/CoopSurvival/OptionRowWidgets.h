@@ -53,7 +53,7 @@ class COOPSURVIVAL_API UOptionHeaderWidget : public UOptionRowWidget
 	GENERATED_BODY()
 };
 
-// ◀ value ▶. The mouse wheel over the row steps through it too.
+// ◀ value ▶. The mouse wheel is left to the scroll box.
 UCLASS()
 class COOPSURVIVAL_API UOptionChoiceRowWidget : public UOptionRowWidget
 {
@@ -64,7 +64,6 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
-	virtual FReply NativeOnMouseWheel(const FGeometry& _InGeometry, const FPointerEvent& _InMouseEvent) override;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> PrevButton;

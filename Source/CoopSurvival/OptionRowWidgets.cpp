@@ -79,15 +79,6 @@ void UOptionChoiceRowWidget::Refresh()
 	ValueText->SetText(Choices.IsValidIndex(Index) ? Choices[Index] : FText::GetEmpty());
 }
 
-FReply UOptionChoiceRowWidget::NativeOnMouseWheel(const FGeometry& _InGeometry, const FPointerEvent& _InMouseEvent)
-{
-	// Unhandled while disabled, so the list still scrolls under the cursor
-	if (!GetIsEnabled()) { return Super::NativeOnMouseWheel(_InGeometry, _InMouseEvent); }
-
-	Step(_InMouseEvent.GetWheelDelta() > 0.f ? 1 : -1);
-	return FReply::Handled();
-}
-
 void UOptionChoiceRowWidget::HandlePrevClicked()
 {
 	Step(-1);
