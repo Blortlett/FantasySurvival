@@ -2124,8 +2124,60 @@ void APlayerCharacter::Server_ToolHitFoliage_Implementation(UInstancedStaticMesh
 	ApplyToolHitToActor(Node, Tool, _ImpactPoint, /*_bSwingerSpawnedEffect=*/ false);
 }
 
+void APlayerCharacter::ApplySpellHitToFoliage(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex, FVector_NetQuantize _ImpactPoint, float _Damage)
+{
+	if (!HasAuthority() || !IsValid(_FoliageComponent) || _FoliageInstanceIndex == INDEX_NONE)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) { return; }
+
+	UResourceRespawnSubsystem* Respawns = World->GetSubsystem<UResourceRespawnSubsystem>();
+
+	if (!IsValid(Respawns)) { return; }
+
+	const TSubclassOf<AResourceNode> NodeClass = Respawns->ResolveNodeClass(_FoliageComponent);
+
+	if (NodeClass == nullptr) { return; }
+
+	FTransform InstanceTransform;
+
+	if (!_FoliageComponent->GetInstanceTransform(_FoliageInstanceIndex, InstanceTransform, true))
+	{
+		return;
+	}
+
+	AResourceNode* Node = Cast<AResourceNode>(Respawns->ReplaceFoliageInstance(_FoliageComponent, _FoliageInstanceIndex, NodeClass));
+
+	if (!IsValid(Node)) { return; }
+
+	Node->SetFoliageOrigin(_FoliageComponent, _FoliageInstanceIndex);
+
+	UHarvestableComponent* Harvestable = Node->FindComponentByClass<UHarvestableComponent>();
+
+	UHealthComponent* Health = Node->FindComponentByClass<UHealthComponent>();
+
+	if (!IsValid(Harvestable) || !IsValid(Health))
+	{
+		return;
+	}
+
+	const FGameplayTag WoodTag = FGameplayTag::RequestGameplayTag(TEXT("Harvest.Wood"));
+
+	if (Harvestable->GetResourceType() != WoodTag)
+	{
+		return;
+	}
+
+	const float SweetSpotMultiplier = Node->ProcessSweetSpot(this, _ImpactPoint);
+
+	Health->DamageActor(_Damage * SweetSpotMultiplier, this);
+}
+
 void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool, const FVector& _ImpactPoint,
-	bool _bSwingerSpawnedEffect)
+                                           bool _bSwingerSpawnedEffect)
 {
 	if (!IsValid(_Target) || !IsValid(_Tool)) { return; }
 

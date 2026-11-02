@@ -228,6 +228,9 @@ public:
 	// For setting up proximity voice making sure its replicated
 	virtual void PossessedBy(AController* _Controller) override;
 	virtual void OnRep_PlayerState() override;
+	
+	//Adding spell hit helper
+	void ApplySpellHitToFoliage(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex, FVector_NetQuantize _ImpactPoint, float _Damage);
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")
