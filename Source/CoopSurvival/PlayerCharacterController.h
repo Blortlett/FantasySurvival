@@ -96,6 +96,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> SprintAction;
 
+	// Toggles auto-run. Left unset, nothing is bound.
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> AutoRunAction;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> CrouchAction;
 
@@ -201,6 +205,23 @@ protected:
 
 	// Sprint ended
 	void SprintEnded(const FInputActionValue& _Value);
+
+	// Z. Toggles auto-run, which drives the pawn as if forward and sprint were
+	// both held. Forward or back input cancels it, as does a new pawn.
+	void ToggleAutoRun(const FInputActionValue& _Value);
+	void StartAutoRun();
+	void StopAutoRun();
+
+	// Feeds the forward input and sprint intent each frame while auto-running.
+	// Both go through the same path a held key does, so the moves the client
+	// sends carry them and nothing extra crosses the network.
+	void UpdateAutoRun();
+
+	bool bAutoRunning = false;
+
+	// Whether toggle sprint was already on when auto-run began, so stopping
+	// auto-run can leave it on
+	bool bSprintWantedBeforeAutoRun = false;
 
 	// Crouch started
 	void CrouchStarted(const FInputActionValue& _Value);

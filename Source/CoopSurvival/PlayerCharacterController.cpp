@@ -438,6 +438,12 @@ void APlayerCharacterController::SetupInputComponent()
         // End sprint
         EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &APlayerCharacterController::SprintEnded);
 
+        // Auto-run
+        if (IsValid(AutoRunAction))
+        {
+            EnhancedInputComponent->BindAction(AutoRunAction, ETriggerEvent::Started, this, &APlayerCharacterController::ToggleAutoRun);
+        }
+
         // Start crouch
         EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Started, this, &APlayerCharacterController::CrouchStarted);
 
@@ -516,6 +522,12 @@ void APlayerCharacterController::Move(const FInputActionValue& _Value)
     if (OpenPanel == EUIPanel::PauseMenu) { return; }
 
     FVector2D AxisValue = _Value.Get<FVector2D>();
+
+    // Forward or back takes over from auto-run. Strafing steers alongside it.
+    if (bAutoRunning && !FMath::IsNearlyZero(AxisValue.X))
+    {
+        StopAutoRun();
+    }
 
     FVector X = PlayerCharacter->GetRootComponent()->GetForwardVector();
     FVector Y = PlayerCharacter->GetRootComponent()->GetRightVector();
@@ -708,6 +720,81 @@ void APlayerCharacterController::SprintEnded(const FInputActionValue & _Value)
     {
         PlayerCharacter->StopSprinting();
     }
+}
+
+void APlayerCharacterController::ToggleAutoRun(const FInputActionValue& _Value)
+{
+    if (bAutoRunning)
+    {
+        StopAutoRun();
+        return;
+    }
+
+    if (IsTypingInPanel() || OpenPanel == EUIPanel::PauseMenu) { return; }
+
+    StartAutoRun();
+}
+
+void APlayerCharacterController::StartAutoRun()
+{
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    bAutoRunning = true;
+    bSprintWantedBeforeAutoRun = PlayerCharacter->GetWantsToSprint();
+}
+
+void APlayerCharacterController::StopAutoRun()
+{
+    if (!bAutoRunning) { return; }
+    bAutoRunning = false;
+
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    // Sprint drops back to whatever the sprint key itself says: held, in hold
+    // mode, or toggled on before auto-run began, in toggle mode
+    const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
+    bool bKeepSprint = false;
+
+    if (Settings != nullptr && Settings->Accessibility.bToggleSprint)
+    {
+        bKeepSprint = bSprintWantedBeforeAutoRun;
+    }
+    else if (const UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(InputComponent))
+    {
+        bKeepSprint = IsValid(SprintAction) && EnhancedInputComponent->GetBoundActionValue(SprintAction).Get<bool>();
+    }
+
+    if (!bKeepSprint)
+    {
+        PlayerCharacter->StopSprinting();
+    }
+}
+
+void APlayerCharacterController::UpdateAutoRun()
+{
+    if (!bAutoRunning) { return; }
+
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter))
+    {
+        bAutoRunning = false;
+        return;
+    }
+
+    // Held still while the pause menu or a text box has the keys, the same as
+    // a held W would be, and picked up again once they let go
+    if (IsTypingInPanel() || OpenPanel == EUIPanel::PauseMenu) { return; }
+
+    // Reasserted every frame because the sprint key's own release, or a toggle
+    // press, would otherwise clear it under the run
+    if (!PlayerCharacter->GetWantsToSprint())
+    {
+        PlayerCharacter->StartSprinting();
+    }
+
+    PlayerCharacter->AddMovementInput(PlayerCharacter->GetRootComponent()->GetForwardVector(), 1.0f);
 }
 
 void APlayerCharacterController::CrouchStarted(const FInputActionValue& _Value)
@@ -1366,6 +1453,9 @@ void APlayerCharacterController::AcknowledgePossession(APawn* _Pawn)
 {
     Super::AcknowledgePossession(_Pawn);
 
+    // A respawn starts standing still
+    bAutoRunning = false;
+
     // New pawn means new inventory and hotbar components, so the widgets have
     // to be pointed at them again. Harmless if the widgets don't exist yet —
     // BeginPlay binds them once they do.
@@ -1653,6 +1743,7 @@ void APlayerCharacterController::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
 
+    UpdateAutoRun();
     UpdateInteractablePrompt();
 }
 
