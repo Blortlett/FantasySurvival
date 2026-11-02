@@ -8,6 +8,7 @@
 #include "ResourceRespawnSubsystem.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/DecalComponent.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
@@ -29,10 +30,9 @@ AResourceNode::AResourceNode()
 
 	HarvestableComponent = CreateDefaultSubobject<UHarvestableComponent>(TEXT("HarvestableComponent"));
 	
-	SweetSpotMarker = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SweetSpotMarker"));
+	SweetSpotMarker = CreateDefaultSubobject<UDecalComponent>(TEXT("SweetSpotMarker"));
 	
 	SweetSpotMarker->SetupAttachment(RootComponent);
-	SweetSpotMarker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SweetSpotMarker->SetVisibility(false);
 }
 
@@ -163,12 +163,12 @@ void AResourceNode::OnRep_SweetSpotChanged()
 	const FVector Loc = FVector(SweetSpotLoc);
 	const FVector Norm = FVector(SweetSpotNorm).GetSafeNormal();
 	
-	SweetSpotMarker->SetWorldLocation(Loc + Norm);
-	
-	//Align with surface normal
-	const FRotator MarkerRot = FRotationMatrix::MakeFromZ(Norm).Rotator();
+	SweetSpotMarker->SetWorldLocation(Loc + Norm * 2.f);
+	const FRotator MarkerRot = FRotationMatrix::MakeFromX(-Norm).Rotator();
 	SweetSpotMarker->SetWorldRotation(MarkerRot);
 	SweetSpotMarker->SetVisibility(true);
+	
+	//Align with surface normal
 }
 
 bool AResourceNode::TryChooseSweetSpot(APlayerCharacter* _Player, const FVector& _InitHitLoc, FVector& _SweetSpotLoc,

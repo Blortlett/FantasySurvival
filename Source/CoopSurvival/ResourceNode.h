@@ -11,6 +11,7 @@ class APlayerCharacter;
 class UHarvestableComponent;
 class UHealthComponent;
 class UInstancedStaticMeshComponent;
+class UDecalComponent;
 
 /**
  * Something in the world that is worked down with a tool for what it is made
@@ -147,7 +148,7 @@ protected:
 	float SweetSpotRadius = 25.f;
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Sweet Spot")
-	TObjectPtr<UStaticMeshComponent> SweetSpotMarker;
+	TObjectPtr<UDecalComponent> SweetSpotMarker;
 	
 	void RefreshSweetSpotForLastHit();
 	
