@@ -689,7 +689,7 @@ void APlayerCharacterController::SprintStarted(const FInputActionValue& _Value)
     if (!IsValid(PlayerCharacter)) { return; }
 
     const UCoopGameUserSettings* Settings = UCoopGameUserSettings::Get();
-    if (Settings != nullptr && Settings->Accessibility.bToggleSprint && PlayerCharacter->GetIsSprinting())
+    if (Settings != nullptr && Settings->Accessibility.bToggleSprint && PlayerCharacter->GetWantsToSprint())
     {
         PlayerCharacter->StopSprinting();
         return;

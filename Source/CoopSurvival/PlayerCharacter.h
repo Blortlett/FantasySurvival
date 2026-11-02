@@ -1213,7 +1213,11 @@ public:
 	// BeginPlay and whenever the options are applied.
 	void ApplyCameraOptions();
 
+	// Running at sprint speed right now, which needs the input to point forward
 	bool GetIsSprinting() const;
+
+	// The sprint key's state, held or toggled on, whatever direction is pressed
+	bool GetWantsToSprint() const;
 
 	//
 	// Getters — read by UPlayerCharacterAnimInstance every frame

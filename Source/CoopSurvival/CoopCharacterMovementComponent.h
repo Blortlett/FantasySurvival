@@ -33,9 +33,20 @@ public:
 
 	bool GetWantsToSprint() const { return bWantsToSprint; }
 
+	// Whether this move runs at sprint speed: the flag is set, the character is
+	// on the ground, upright, not winding up, and its input points straight ahead.
+	bool IsSprinting() const;
+
 	// Ground speed the sprint flag selects. Walking keeps MaxWalkSpeed.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character Movement: Walking")
 	float MaxSprintSpeed = 600.0f;
+
+	// How far, in degrees, the input direction may turn from the character's
+	// facing and still sprint. Keyboard forward-plus-strafe is 45 degrees, so
+	// anything below that limits sprint to forward alone; the slack is for an
+	// analogue stick that is never pushed perfectly straight.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Character Movement: Walking", meta = (ClampMin = "0.0", ClampMax = "90.0"))
+	float MaxSprintInputAngle = 10.0f;
 
 	// A wind-up in progress, carried in the move on FLAG_Custom_1 the same way
 	// sprint rides FLAG_Custom_0. Set on the owning client from its own cast

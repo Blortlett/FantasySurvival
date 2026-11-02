@@ -35,6 +35,11 @@ ACorpse::ACorpse()
 	// mesh has no collision bodies, cannot be hit and cannot ragdoll.
 	CorpseMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
 	CorpseMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+
+	// Pawns walk through the body rather than onto it. Each machine settles its
+	// own copy, so a capsule standing on one is standing on something the server
+	// and the owning client disagree about, and the two fight over the movement.
+	CorpseMesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	CorpseMesh->SetSimulatePhysics(true);
 
 	// What is left of the animal, and what that is worth. The pair a tree

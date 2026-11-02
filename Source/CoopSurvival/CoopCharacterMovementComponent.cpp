@@ -79,12 +79,32 @@ float UCoopCharacterMovementComponent::GetMaxSpeed() const
 
 	// Sprint raises the walking cap alone. Falling keeps its own air speed, and a
 	// crouch keeps MaxWalkSpeedCrouched, both of which the base class handles.
-	if (bWantsToSprint && IsMovingOnGround() && !IsCrouching())
+	if (IsSprinting())
 	{
 		return MaxSprintSpeed;
 	}
 
 	return Super::GetMaxSpeed();
+}
+
+bool UCoopCharacterMovementComponent::IsSprinting() const
+{
+	if (!bWantsToSprint || bWantsToCharge || !IsMovingOnGround() || IsCrouching() || UpdatedComponent == nullptr)
+	{
+		return false;
+	}
+
+	// Input acceleration is part of every saved move and the capsule's facing is
+	// set from the move's control rotation, so the server and a replay reach the
+	// same answer the owning client did.
+	const FVector InputDirection = FVector(Acceleration.X, Acceleration.Y, 0.0f).GetSafeNormal();
+	const FVector Facing = FVector(UpdatedComponent->GetForwardVector().X, UpdatedComponent->GetForwardVector().Y, 0.0f).GetSafeNormal();
+	if (InputDirection.IsZero() || Facing.IsZero())
+	{
+		return false;
+	}
+
+	return FVector::DotProduct(InputDirection, Facing) >= FMath::Cos(FMath::DegreesToRadians(MaxSprintInputAngle));
 }
 
 void UCoopCharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
