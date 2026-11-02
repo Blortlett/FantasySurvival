@@ -1165,7 +1165,13 @@ bool APlayerCharacter::GetIsSprinting() const
 		return GroundVelocity.Size() > (WalkSpeed + SprintSpeed) * 0.5f;
 	}
 
-	return Movement->GetWantsToSprint();
+	return Movement->IsSprinting();
+}
+
+bool APlayerCharacter::GetWantsToSprint() const
+{
+	const UCoopCharacterMovementComponent* Movement = Cast<UCoopCharacterMovementComponent>(GetCharacterMovement());
+	return Movement != nullptr && Movement->GetWantsToSprint();
 }
 
 void APlayerCharacter::MulticastPlayMontage_Implementation(UAnimMontage* _Montage, float _PlayRate, float _StartTime)
