@@ -77,6 +77,9 @@ float AResourceNode::ProcessSweetSpot(APlayerCharacter* _Player, const FVector& 
 {
 	if (!HasAuthority() || bDepleted || !_Player) return 1.f;
 	
+	LastSweetSpotPlayer = _Player;
+	LastSweetSpotHitLoc = _HitLoc;
+	
 	FVector NewLoc;
 	FVector NewNorm;
 	
@@ -123,6 +126,28 @@ float AResourceNode::ProcessSweetSpot(APlayerCharacter* _Player, const FVector& 
 	}
 	
 	return Multi;
+}
+
+void AResourceNode::RefreshSweetSpotForLastHit()
+{
+	if (!HasAuthority()) { return; }
+	
+	APlayerCharacter* Player = LastSweetSpotPlayer.Get();
+	FVector NewLoc;
+	FVector NewNorm;
+	
+	if (Player && TryChooseSweetSpot(Player, LastSweetSpotHitLoc, NewLoc, NewNorm))
+	{
+		SweetSpotLoc = NewLoc;
+		SweetSpotNorm = NewNorm;
+		hasSweetSpot = true;
+	}
+	else
+	{
+		hasSweetSpot = false;
+	}
+	
+	OnRep_SweetSpotChanged();
 }
 
 void AResourceNode::OnRep_SweetSpotChanged()

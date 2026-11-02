@@ -78,6 +78,7 @@ void ARockNode::UpdateStage()
 
 	// No OnRep reaches the machine that wrote the value
 	ApplyStageMesh();
+	RefreshSweetSpotForLastHit();
 }
 
 void ARockNode::OnRep_StageIndex()

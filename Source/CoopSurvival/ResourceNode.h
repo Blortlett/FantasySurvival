@@ -149,6 +149,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Sweet Spot")
 	TObjectPtr<UStaticMeshComponent> SweetSpotMarker;
 	
+	void RefreshSweetSpotForLastHit();
+	
 private:
 	//Sweet spot stuff
 	UPROPERTY(ReplicatedUsing = OnRep_SweetSpotChanged)
@@ -169,4 +171,7 @@ private:
 	void OnRep_SweetSpotChanged();
 	
 	bool TryChooseSweetSpot(APlayerCharacter* _Player, const FVector& _InitHitLoc, FVector& _SweetSpotLoc, FVector& _SweetSpotNorm);
+	
+	TWeakObjectPtr<APlayerCharacter> LastSweetSpotPlayer;
+	FVector LastSweetSpotHitLoc = FVector::ZeroVector;
 };
