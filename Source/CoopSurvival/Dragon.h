@@ -7,13 +7,22 @@
 
 #include "Dragon.generated.h"
 
+class APlayerCharacter;
+class UAnimSequence;
+class UHealthComponent;
+class UProjectileAttackData;
 class USkeletalMeshComponent;
 class USphereComponent;
 
-// The stretch of patrol a client needs to fly on its own. Points[1] to Points[2]
-// is the current leg; Points[0] and Points[3] give its end velocities, and the
-// points past that let a client run on into the next legs before the server's
-// next update lands.
+// The stretch of flight a client needs to fly on its own.
+//
+// Points[1] is where the current leg starts and Points[2] where it ends.
+// Points[0] only shapes the velocity at Points[1], and is ignored when
+// StartVelocity is given. An open path is a patrol the server keeps appending
+// to, so a client can run on into the legs past the current one but never
+// onto the last, whose far velocity is not known yet. A closed path ends at
+// its last point: at rest if bArriveAtRest, otherwise carrying on in a
+// straight line until the server replaces it.
 USTRUCT()
 struct FDragonFlightPath
 {
@@ -25,22 +34,46 @@ struct FDragonFlightPath
 	// Server world time at which the leg from Points[1] to Points[2] began
 	UPROPERTY()
 	double LegStartTime = 0.0;
+
+	// Velocity at Points[1] when bHasStartVelocity is set
+	UPROPERTY()
+	FVector_NetQuantize10 StartVelocity = FVector::ZeroVector;
+
+	UPROPERTY()
+	bool bHasStartVelocity = false;
+
+	UPROPERTY()
+	bool bClosed = false;
+
+	UPROPERTY()
+	bool bArriveAtRest = false;
 };
 
 /**
- * A dragon that patrols the sky.
+ * A dragon that patrols the sky and hunts armed players.
  *
- * It flies a smooth chain of random waypoints around a centre point, inside a
- * flat radius and between two heights. The path between waypoints is a cubic
- * Hermite curve whose velocity at each waypoint points from the one before it
- * to the one after, so heading and speed carry straight through.
+ * Flight. The dragon flies a chain of waypoints joined by cubic Hermite legs.
+ * Only the server plans: it replicates a short window of waypoints and the
+ * time the current leg began, and every machine evaluates the same curve
+ * against the server clock each frame. A plan can start from wherever the
+ * dragon is at whatever velocity, so a new plan never kinks the flight. A plan
+ * that ends at rest is a hover, held with a slight bob and turned towards
+ * FocusTarget on every machine.
  *
- * Only the server picks waypoints. It replicates a short window of them and the
- * time the current leg began, once per leg. Every machine evaluates the same
- * curve against the server clock each frame, so movement itself is never
- * replicated and clients fly it smoothly at any frame rate.
+ * Combat. Twice a second the server looks for the nearest living player within
+ * AggroRadius, measured flat, who carries a wand or staff in their hotbar.
+ * Anyone who damages the dragon is a target too. A target is kept until it
+ * dies or leaves, or until another player damages the dragon after the
+ * current target has been held for MinTargetTime. While it has a target the
+ * dragon alternates hover attacks with strafing runs, and never does the same
+ * one three times running.
  *
- * No controller possesses it.
+ * Death. The mesh ragdolls on every machine, hides after CorpseTime, and the
+ * dragon comes back to patrol at full health after RespawnTime.
+ *
+ * Animation is picked on each machine by UDragonAnimInstance from the flight
+ * itself and from AttackCounter, so nothing about it is replicated beyond
+ * that counter.
  */
 UCLASS()
 class COOPSURVIVAL_API ADragon : public APawn
@@ -61,12 +94,50 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dragon")
 	FVector GetFlightVelocity() const { return CurrentVelocity; }
 
+	// Slow enough to be holding position rather than flying
+	UFUNCTION(BlueprintPure, Category = "Dragon")
+	bool IsHovering() const;
+
+	UFUNCTION(BlueprintPure, Category = "Dragon")
+	bool IsDead() const { return bIsDead; }
+
+	// Goes up by one each time the dragon attacks. Read by the anim instance,
+	// which plays an attack whenever the value it last saw changes.
+	uint8 GetAttackCounter() const { return AttackCounter; }
+
+	//
+	// Animation, read by UDragonAnimInstance
+	//
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation")
+	TObjectPtr<UAnimSequence> FlyLoopAnim;
+
+	// Played once on slowing into a hover, ending in the hover pose
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation")
+	TObjectPtr<UAnimSequence> FlyToHoverAnim;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation")
+	TObjectPtr<UAnimSequence> HoverLoopAnim;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation")
+	TObjectPtr<UAnimSequence> FlyAttackAnim;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation")
+	TObjectPtr<UAnimSequence> HoverAttackAnim;
+
+	// Crossfade between any two animations
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation", meta = (ClampMin = "0.0", Units = "s"))
+	float AnimBlendTime = 0.4f;
+
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
 	TObjectPtr<USphereComponent> Body;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
 	TObjectPtr<USkeletalMeshComponent> Mesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
+	TObjectPtr<UHealthComponent> Health;
 
 	//
 	// Patrol
@@ -116,42 +187,255 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Flight", meta = (ClampMin = "0.0", ClampMax = "89.0", Units = "deg"))
 	float MaxPitchAngle = 20.0f;
 
+	// How quickly the body turns to face where it is going, or its target
+	// while hovering
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Flight", meta = (ClampMin = "0.0"))
+	float TurnInterpSpeed = 3.0f;
+
+	// Below this fraction of FlightSpeed the dragon counts as hovering
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Flight", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HoverSpeedFraction = 0.3f;
+
+	// Rise and fall while hovering
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Flight", meta = (ClampMin = "0.0", Units = "cm"))
+	float HoverBobHeight = 150.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Flight", meta = (ClampMin = "0.1", Units = "s"))
+	float HoverBobPeriod = 3.0f;
+
+	//
+	// Targeting
+	//
+
+	// Armed players inside this flat distance are noticed
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Targeting", meta = (ClampMin = "0.0", Units = "cm"))
+	float AggroRadius = 8000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Targeting", meta = (ClampMin = "0.05", Units = "s"))
+	float ScanInterval = 0.5f;
+
+	// How long a target is held before damage from another player can pull the
+	// dragon off it
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Targeting", meta = (ClampMin = "0.0", Units = "s"))
+	float MinTargetTime = 10.0f;
+
+	//
+	// Hover attack
+	//
+
+	// Flat distance from the target the dragon hovers at
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Hover Attack", meta = (ClampMin = "0.0", Units = "cm"))
+	float HoverDistance = 4000.0f;
+
+	// Height above the target the dragon hovers at
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Hover Attack", meta = (Units = "cm"))
+	float HoverHeight = 2500.0f;
+
+	// How long the dragon hovers once it arrives
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Hover Attack", meta = (ClampMin = "0.0", Units = "s"))
+	float HoverDuration = 10.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Hover Attack", meta = (ClampMin = "0.1", Units = "s"))
+	float HoverFireInterval = 2.5f;
+
+	// Time from the attack animation starting to the projectile leaving
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Hover Attack", meta = (ClampMin = "0.0", Units = "s"))
+	float HoverFireDelay = 0.8f;
+
+	// How far the target may move from where the hover was planned before the
+	// dragon moves to a new hover point
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Hover Attack", meta = (ClampMin = "0.0", Units = "cm"))
+	float HoverRepositionDistance = 2500.0f;
+
+	//
+	// Strafing run
+	//
+
+	// Flat distance before and after the target that the run covers
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "cm"))
+	float RunLength = 12000.0f;
+
+	// Height above the target the run passes over it at
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (Units = "cm"))
+	float RunHeight = 3000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0"))
+	int32 RunShots = 3;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.1", Units = "s"))
+	float RunShotInterval = 0.6f;
+
+	// Shots are only fired at a target ahead of the dragon and within this
+	// distance of it
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "cm"))
+	float RunFireMaxDistance = 9000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "cm"))
+	float RunFireMinDistance = 1500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "s"))
+	float RunFireDelay = 0.3f;
+
+	//
+	// Projectile
+	//
+
+	// Projectile class and damage. Only those are read; the aim is the
+	// dragon's own.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Projectile")
+	TObjectPtr<UProjectileAttackData> ProjectileAttack;
+
+	// Where projectiles leave from. A bone name works too.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Projectile")
+	FName MouthSocketName = TEXT("Mouth");
+
+	//
+	// Death
+	//
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Death", meta = (ClampMin = "1.0"))
+	float MaxHealth = 1500.0f;
+
+	// How long the body lies before it hides
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Death", meta = (ClampMin = "0.0", Units = "s"))
+	float CorpseTime = 30.0f;
+
+	// How long after death the dragon comes back
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Death", meta = (ClampMin = "0.0", Units = "s"))
+	float RespawnTime = 300.0f;
+
 private:
-	// How many waypoints the replicated window holds. Four cover the current
-	// leg; each one past that is a further leg a client can fly unaided.
-	static constexpr int32 PathWindowSize = 6;
+	enum class EDragonState : uint8
+	{
+		Patrol,
+		Hover,
+		Run,
+		Dead,
+	};
+
+	// How many waypoints a patrol window holds. Four cover the current leg;
+	// each one past that is a further leg a client can fly unaided.
+	static constexpr int32 PatrolWindowSize = 6;
+
+	//
+	// Replicated
+	//
 
 	UPROPERTY(Replicated)
 	FDragonFlightPath FlightPath;
 
-	FVector PatrolOrigin = FVector::ZeroVector;
-	FTimerHandle LegTimerHandle;
+	// What a hovering dragon turns to face
+	UPROPERTY(Replicated)
+	TObjectPtr<AActor> FocusTarget;
+
+	UPROPERTY(ReplicatedUsing = OnRep_IsDead)
+	bool bIsDead = false;
+
+	UPROPERTY(Replicated)
+	uint8 AttackCounter = 0;
+
+	UFUNCTION()
+	void OnRep_IsDead();
+
+	//
+	// Every machine
+	//
 
 	float CurrentBankAngle = 0.0f;
 	FVector CurrentVelocity = FVector::ZeroVector;
+	FRotator CurrentRotation = FRotator::ZeroRotator;
+	bool bHasFlown = false;
 
-	// Server: fills the window from the current location and starts the first leg
-	void StartPatrol();
-
-	// Server: drops the oldest waypoint, appends a new one, and starts the next leg
-	void AdvanceLeg();
-
-	// Server: picks the waypoint to follow the last one in the window
-	FVector PickNextWaypoint() const;
-
-	void ScheduleLegEnd();
+	FTransform MeshRelativeTransform;
 
 	double GetServerTime() const;
 
 	float GetLegDuration(int32 _StartIndex) const;
 
-	// Velocity the curve passes through the given waypoint with. Needs a
-	// neighbour on both sides.
+	// Velocity the curve passes through the given waypoint with
 	FVector GetWaypointVelocity(int32 _Index) const;
 
-	// Position and velocity on the path at the given server time. False when the
-	// window is too short to evaluate.
+	// Index of the last leg a machine may fly on its own
+	int32 GetLastFlyableLeg() const;
+
+	// When a closed path reaches its last point
+	double GetPathEndTime() const;
+
+	// Position, velocity and acceleration on the path at the given server time.
+	// False when the window is too short to evaluate.
 	bool EvaluatePath(double _Time, FVector& _OutPosition, FVector& _OutVelocity, FVector& _OutAcceleration) const;
 
 	void ApplyFlight(float _DeltaSeconds);
+
+	void SetAliveCollision();
+
+	// Ragdolls or restores the mesh to match bIsDead
+	void OnDeathStateChanged(bool _bDead);
+
+	//
+	// Server only
+	//
+
+	EDragonState State = EDragonState::Patrol;
+
+	TWeakObjectPtr<APlayerCharacter> Target;
+	double TargetAcquiredTime = 0.0;
+
+	FVector PatrolOrigin = FVector::ZeroVector;
+
+	// Where the target stood when the current hover was planned
+	FVector HoverAnchor = FVector::ZeroVector;
+	double LastHoverPlanTime = -1000.0;
+
+	EDragonState LastAttack = EDragonState::Patrol;
+	int32 AttackStreak = 0;
+	int32 RunShotsLeft = 0;
+
+	FTimerHandle LegTimerHandle;
+	FTimerHandle ScanTimerHandle;
+	FTimerHandle StateTimerHandle;
+	FTimerHandle FireTimerHandle;
+	FTimerHandle ShotTimerHandle;
+	FTimerHandle DeathTimerHandle;
+
+	// Starts the plan's window at the dragon's current position and velocity
+	void BeginPlanFromCurrent();
+
+	// Sets the timer that runs a state's next step at the given server time
+	void SetTimerAt(FTimerHandle& _Handle, double _Time, void (ADragon::*_Function)());
+
+	void StartPatrol();
+	void AdvancePatrolLeg();
+	FVector PickNextWaypoint() const;
+
+	void ScanTargets();
+	bool IsValidTarget(const APlayerCharacter* _Player) const;
+	bool IsArmed(const APlayerCharacter* _Player) const;
+	APlayerCharacter* FindArmedPlayerInRange() const;
+	void SetTarget(APlayerCharacter* _Player);
+
+	// Picks and starts the next attack on the current target
+	void Engage();
+
+	void StartHover();
+	void PlanHover();
+	void HoverFire();
+
+	void StartRun();
+	void RunFire();
+
+	// Starts the attack animation everywhere, and the projectile after _Delay
+	void Attack(float _Delay);
+	void FireProjectile();
+
+	void ClearCombatTimers();
+
+	UFUNCTION()
+	void OnHealthHit(AActor* _Attacker);
+
+	UFUNCTION()
+	void OnHealthDeath(AActor* _Attacker);
+
+	void HideCorpse();
+	void Respawn();
 };

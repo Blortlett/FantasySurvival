@@ -8,7 +8,7 @@
 #include "SpellProjectile.generated.h"
 
 class AShieldBarrier;
-class APlayerCharacter;
+class APawn;
 class UAudioComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
@@ -55,7 +55,11 @@ public:
 	// _DamageMultiplier scales the spell's Damage once, here, for a delivery
 	// that was charged. It is applied at spawn and never replicated, so the
 	// bolt carries a single damage figure however it was paid for.
-	void InitialiseFromCast(APlayerCharacter* _Caster, const UProjectileAttackData* _Spell, float _DamageMultiplier = 1.0f);
+	void InitialiseFromCast(APawn* _Caster, const UProjectileAttackData* _Spell, float _DamageMultiplier = 1.0f);
+
+	// Flight speed in cm/s, read off the class default by anything that has to
+	// lead a moving target
+	float GetSpeed() const { return Speed; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -219,5 +223,5 @@ protected:
 	// client that does not know to ignore its own pawn watches its own spell
 	// stop dead in front of its face.
 	UPROPERTY()
-	TObjectPtr<APlayerCharacter> Caster;
+	TObjectPtr<APawn> Caster;
 };

@@ -1,0 +1,207 @@
+# Dragon — combat
+
+Written 2026-11-07. Builds on `DragonPatrolPlan.md`. Agreed with John and
+built the same day.
+
+The dragon picks a fight with armed players, holds that fight until someone
+dies, and attacks with two moves: a **hover attack** that spits projectiles,
+and a **strafing run** (a bombing run, flown straight over the target). Both
+fire the same projectile for now. Later, the strafing run gets a held fire
+breath, like a flamethrower, once there is a VFX for it.
+
+---
+
+## Where things stand
+
+Taken from the code and the editor on 2026-11-07.
+
+- **The dragon patrols.** `ADragon` flies a replicated chain of Hermite legs
+  (see the patrol plan). It has no health, no collision and one animation. At
+  scale 1 it is about 61 m long, which John is happy with.
+- **Wands and staffs are one class.** Both are `UWandItemData`. Tools are
+  `UToolItemData`. "Has a weapon in the hotbar" is "some hotbar slot holds a
+  `UWandItemData`".
+- **Projectiles can be reused, but only players can fire them.**
+  `ASpellProjectile` already does flight, hits, splash, shields, impact
+  effects and replication. Its caster is typed `APlayerCharacter`, used only
+  as an actor (ignore on move, credit for damage, skip in splash).
+  `UProjectileAttackData::Execute` aims along a player's view, so the dragon
+  needs its own way to launch one.
+- **The VFX is already on a projectile.** `NS_Free_Magic_Projectile1_Base` is
+  used by `BP_ChargedProjectile`.
+- **Damage goes through `UHealthComponent`.** Spells call `DamageActor(Damage,
+  Caster)` on whatever they hit, and `OnDeath` / `OnHit` broadcast the
+  attacker. A player's `UVitalsComponent` derives from it, and
+  `APlayerCharacter::IsDead()` says whether they are down.
+- **There are animations for everything in this pass.** `Flying_to_hover`,
+  `Hover_Idol`, `hover_attack` and `flying_attack` all play on the dragon's
+  skeleton (Compatible Skeletons). The mouth is around `AllosaurHead` /
+  `AllosaurHeadBone0`. The physics asset `flying_idol_0-30_PhysicsAsset` can
+  give per-bone hit boxes.
+
+---
+
+## Behaviour
+
+### Who it picks
+
+- Every half second the server looks for players within **80 m measured
+  flat** of the dragon, at any height, who are alive and carry a wand or
+  staff anywhere in their hotbar. The nearest one becomes the target.
+- **Any player who damages the dragon** becomes a target, armed or not and at
+  any distance.
+
+### How long it stays on them
+
+Once the dragon has a target, it keeps it until:
+
+| Event | Result |
+| --- | --- |
+| Target dies | Looks for the next armed player in range at once; patrols if there is none |
+| Target disconnects | Same as above |
+| Dragon dies | Fight over |
+| Another player damages the dragon | Switches to them, but only once it has held the current target for at least `MinTargetTime` (10 s), so two players can't make it flip every hit |
+
+There is no leash. It chases the target anywhere, off the map included. A
+target who puts their wand away stays the target.
+
+### What it does in a fight
+
+It alternates between the two attacks. It picks at random, but never the same
+one three times running.
+
+**Hover attack**
+1. Flies to a point `HoverDistance` (40 m, flat) from the target and
+   `HoverHeight` (25 m) above them, slowing to a stop as it arrives.
+2. Hovers there facing the target. Every `HoverFireInterval` (2.5 s) it plays
+   `hover_attack` and spits a projectile from its mouth, aimed where the
+   target will be when the projectile gets there.
+3. If the target moves more than `HoverRepositionDistance` (25 m) away from
+   where the dragon expected them to be, it drifts to a new hover point.
+4. After `HoverDuration` (10 s) it takes off into the next attack.
+
+**Strafing run** (projectile for now, fire breath later)
+1. Swings out to a start point `RunLength` (120 m) back from the target,
+   lined up with the target.
+2. Flies straight over the target at `RunHeight` (30 m above them), playing
+   `flying_attack`, and fires `RunShots` (3) projectiles at the target as it
+   closes.
+3. Carries on `RunLength` past the target, then turns for the next attack.
+   The run commits to where the target was when it started.
+
+### Health and death
+
+- `UHealthComponent`, `MaxHealth` 1500. Player spells hit the mesh's physics
+  bodies.
+- On death the dragon goes limp and falls on every machine (ragdoll). After
+  `CorpseTime` (30 s) it hides. After `RespawnTime` (5 min) it reappears at
+  its patrol height with full health and resumes patrolling. Loot comes later.
+
+---
+
+## Design
+
+### Flight
+
+The fight keeps the patrol's model: the server sends a short flight plan, and
+every machine computes the motion from it against the server clock.
+`FDragonFlightPath` gains:
+
+- **`Mode`**: `Path` (Hermite legs, as now) or `Hover`.
+- **`StartVelocity`**: the velocity at the start of the first leg, given
+  explicitly rather than derived from the point before it. A plan can then
+  be replaced from wherever the dragon is, at whatever speed, without a kink.
+  This is how chasing, lining up a run and taking off from a hover start.
+- **`bArriveAtRest`**: the last leg ends at zero velocity, so the dragon slows
+  into a hover instead of stopping dead.
+- **`HoverLocation`** and **`FocusActor`**: in `Hover`, every machine holds
+  the dragon there with a slight bob and turns it towards `FocusActor` (the
+  target pawn, which every client already has). The facing is never sent.
+
+A plan changes a few times per attack, so the cost stays a few small updates
+every few seconds per dragon, whether one player is watching or 64.
+
+### The brain
+
+Server only, in `ADragon`, on timers rather than Tick:
+
+- A 2 Hz target scan. It loops over the game state's player array, does a flat
+  distance check, and scans the hotbar only for players in range. That's 64
+  distance checks per dragon every half second.
+- A state machine: `Patrol → Engage → (HoverAttack | StrafingRun) → …`, with
+  `Dead` reachable from anywhere. Each state sets a new flight plan when it
+  starts and schedules its own next step.
+- `OnHit` from the health component handles a damaged dragon picking up a new
+  target.
+
+### Projectile
+
+- Widen `ASpellProjectile`'s caster from `APlayerCharacter` to `APawn`.
+  Nothing on it uses the player type. The players' cast path is unchanged.
+- The dragon spawns `ProjectileAttack->ProjectileClass` itself, from a mouth
+  socket, aimed with lead. It uses `UProjectileAttackData` only for the class
+  and damage numbers.
+- New assets: `BP_DragonProjectile` (an `ASpellProjectile` with
+  `NS_Free_Magic_Projectile1_Base` as its trail, a bit larger and faster than
+  the player version) and `DA_DragonProjectile` (25 damage, 300 cm splash).
+
+### Animation
+
+There is no Anim Blueprint and there are no montages. The editor MCP can't
+author anim graphs, and five clips don't need a state machine.
+
+- `UDragonAnimInstance` is a native anim instance with its own
+  `FAnimInstanceProxy`. Its `Evaluate` samples the current clip and, during a
+  crossfade, the previous one, and blends them over `AnimBlendTime`.
+- Each machine works out the pose itself. "Hovering" means the evaluated
+  flight speed is below `HoverSpeedFraction` × `FlightSpeed`, which every
+  machine computes the same way from the same flight plan.
+- The only animation state replicated is a `uint8 AttackCounter`. When it
+  changes, the anim instance plays `HoverAttackAnim` or `FlyAttackAnim` once,
+  depending on the pose. The projectile arrives as a normal replicated actor.
+- Slowing from the fly loop into a hover plays `FlyToHoverAnim` first.
+  Speeding up crossfades straight back to the fly loop.
+- The clips are set on `BP_Dragon` (`Dragon|Animation`), and the mesh's anim
+  class is `DragonAnimInstance`.
+- The dedicated server still doesn't animate. It finds the mouth from the
+  `Mouth` socket (on `AllosaurHead`) in the reference pose, which is the
+  flying pose.
+
+---
+
+## Build steps
+
+1. `ASpellProjectile`: widen the caster to `APawn`. **Done.**
+2. `FDragonFlightPath`: add `StartVelocity`, `bClosed` and `bArriveAtRest`.
+   A hover is a closed path that arrives at rest; no separate mode was
+   needed. **Done.**
+3. `ADragon`: health, collision on the mesh, death, ragdoll, respawn. **Done.**
+4. `ADragon`: target scan, aggro rules, and the state machine with hover and
+   strafing-run flight plans. **Done.** State changes log to `LogDragon`.
+5. `ADragon`: firing projectiles with lead from a mouth socket, and the attack
+   counter. **Done.**
+6. `UDragonAnimInstance`. Build and fix every error. **Done.**
+7. Editor: `Mouth` socket, `BP_DragonProjectile` (child of
+   `BP_ChargedProjectile`, 6000 cm/s, 6 s, trail at 3×, 40 cm sphere),
+   `DA_DragonProjectile`, and the clips, anim class and projectile on
+   `BP_Dragon`. **Done.**
+8. Test as listen server with two players. **Partly done.**
+   - Tested and working:
+     - Unarmed players are ignored, even with the aggro radius raised to 1 km.
+     - An armed player is picked up, and the dragon hovers about 33 m from
+       them and 22 m up.
+     - Projectiles hit for 25 damage plus splash.
+     - Hover and strafing runs both happen and alternate.
+     - When the target dies the dragon switches at once to the other armed
+       player.
+     - Host and client agree on the dragon's position.
+   - Not tested yet:
+     - Damage pulling the dragon onto another player after 10 s.
+     - The dragon dying, ragdolling and respawning.
+     - A late joiner mid-fight.
+     - How the animations look.
+     - Dedicated server.
+
+   Watch out when testing: a player's hotbar may come from their save rather
+   than from the debug grants, so which test player counts as armed can vary
+   between runs.

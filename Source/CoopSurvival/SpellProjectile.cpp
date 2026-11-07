@@ -78,7 +78,7 @@ ASpellProjectile::ASpellProjectile()
 	ProjectileMovement->ProjectileGravityScale = 0.0f;
 }
 
-void ASpellProjectile::InitialiseFromCast(APlayerCharacter* _Caster, const UProjectileAttackData* _Spell, float _DamageMultiplier)
+void ASpellProjectile::InitialiseFromCast(APawn* _Caster, const UProjectileAttackData* _Spell, float _DamageMultiplier)
 {
 	Caster = _Caster;
 
@@ -113,7 +113,7 @@ void ASpellProjectile::BeginPlay()
 	// it is read back out of the Instigator that is.
 	if (!IsValid(Caster))
 	{
-		Caster = Cast<APlayerCharacter>(GetInstigator());
+		Caster = GetInstigator();
 	}
 
 	if (IsValid(Caster))
