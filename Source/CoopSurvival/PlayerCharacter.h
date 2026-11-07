@@ -31,6 +31,9 @@
 #include "PlayerCharacter.generated.h"
 
 class ACorpse;
+class AResourceNode;
+class UHarvestableComponent;
+class UInstancedStaticMeshComponent;
 class UCraftingComponent;
 class ALootBag;
 class AItemPickup;
@@ -229,8 +232,25 @@ public:
 	virtual void PossessedBy(AController* _Controller) override;
 	virtual void OnRep_PlayerState() override;
 	
-	//Adding spell hit helper
-	void ApplySpellHitToFoliage(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex, FVector_NetQuantize _ImpactPoint, float _Damage);
+	//
+	// Harvesting, shared by tools and harvesting spells
+	//
+
+	// Swaps a painted foliage instance for the resource node it stands for and
+	// returns the node. Null for scenery that is not named in the harvest
+	// settings, and for an instance further than _Reach from this player. A
+	// negative _Reach skips that check. Server only.
+	AResourceNode* StandUpFoliageNode(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex,
+		float _Reach);
+
+	// Works _Target for what it is made of: applies the sweet spot, damages it
+	// through _Harvestable so this player is paid, and throws the material's
+	// chips. _Damage already has the caller's gather rate in it. Server only.
+	//
+	// _bSwingerSpawnedEffect says whether this player's machine already threw
+	// the chips for the hit itself.
+	void HarvestNode(AActor* _Target, UHarvestableComponent* _Harvestable, float _Damage,
+		const FVector& _ImpactPoint, bool _bSwingerSpawnedEffect);
 
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Inventory")

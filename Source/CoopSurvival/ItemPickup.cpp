@@ -108,8 +108,8 @@ void AItemPickup::Tick(float _DeltaSeconds)
     // moves, so the actor the server measures reach against stays where it
     // landed.
     const float T = static_cast<float>(GetServerTime() - ThrowStartTime);
-    const FVector Gravity(0.0f, 0.0f, GetWorld()->GetGravityZ());
-    const FVector Position = FVector(ThrowOrigin) + FVector(ThrowVelocity) * T + 0.5f * Gravity * T * T;
+    const FVector GravityAccel(0.0f, 0.0f, GetWorld()->GetGravityZ());
+    const FVector Position = FVector(ThrowOrigin) + FVector(ThrowVelocity) * T + 0.5f * GravityAccel * T * T;
 
     // A tumble on the way down, so it reads as thrown rather than sliding
     const FRotator Spin(0.0f, T * 540.0f, T * 360.0f);

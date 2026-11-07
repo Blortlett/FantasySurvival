@@ -7,9 +7,21 @@
 #include "Engine/World.h"
 
 
+float UHarvestingAttackData::GetGatherRate(FGameplayTag _ResourceType) const
+{
+	if (_ResourceType.IsValid())
+	{
+		if (const float* Rate = GatherRates.Find(_ResourceType))
+		{
+			return FMath::Max(0.0f, *Rate);
+		}
+	}
+
+	return DefaultGatherRate;
+}
+
 void UHarvestingAttackData::Execute(APlayerCharacter* _Caster, float _ChargeSeconds)
 {
-
 	if (!IsValid(_Caster))
 	{
 		return;
@@ -25,22 +37,26 @@ void UHarvestingAttackData::Execute(APlayerCharacter* _Caster, float _ChargeSeco
 		return;
 	}
 
+	UWorld* World = _Caster->GetWorld();
+	if (!IsValid(World)) { return; }
+
 	const FVector SpawnLocation =
 		_Caster->GetActorLocation() +
 		(_Caster->GetActorForwardVector() * SpawnDistance) +
 		FVector(0.f, 0.f, SpawnHeightOffset);
 
-	const FRotator SpawnRotation = _Caster->GetActorRotation();
+	const FTransform SpawnTransform(_Caster->GetActorRotation(), SpawnLocation);
 
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.Owner = _Caster;
-	SpawnParams.Instigator = _Caster;
+	// Deferred so the swing has its tuning before BeginPlay and its first tick
+	ASpellHarvestST* HarvestSpell = World->SpawnActorDeferred<ASpellHarvestST>(
+		HarvestingActorClass,
+		SpawnTransform,
+		/*Owner=*/ _Caster,
+		/*Instigator=*/ _Caster,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 
-	ASpellHarvestST* HarvestSpell =
-		_Caster->GetWorld()->SpawnActor<ASpellHarvestST>(
-			HarvestingActorClass,
-			SpawnLocation,
-			SpawnRotation,
-			SpawnParams
-		);
+	if (!IsValid(HarvestSpell)) { return; }
+
+	HarvestSpell->InitialiseHarvest(this);
+	HarvestSpell->FinishSpawning(SpawnTransform);
 }

@@ -6,73 +6,78 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/BoxComponent.h"
-#include "Components/PrimitiveComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 
+#include "HarvestableComponent.h"
+#include "HarvestingAttackData.h"
 #include "PlayerCharacter.h"
 #include "ResourceNode.h"
-#include "HarvestableComponent.h"
-#include "HealthComponent.h"
-#include "GameplayTagContainer.h"
 
 
-// Sets default values
 ASpellHarvestST::ASpellHarvestST()
 {
- 	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
+	// The sweep is animated per frame on every machine, for the half second
+	// the actor exists
 	PrimaryActorTick.bCanEverTick = true;
-	
+
+	// Replicated so clients get the spawn and the destroy. Movement is not:
+	// the root never moves, and the pivot that does is a child component that
+	// movement replication does not carry.
 	bReplicates = true;
-	SetReplicateMovement(true);
-	
+	SetReplicateMovement(false);
+
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
-	
+
 	SwingPivot = CreateDefaultSubobject<USceneComponent>(TEXT("SwingPivot"));
 	SwingPivot->SetupAttachment(SceneRoot);
-	
+
 	SpellMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SpellMesh"));
 	SpellMesh->SetupAttachment(SwingPivot);
-	
+	SpellMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
 	SpellHitbox = CreateDefaultSubobject<UBoxComponent>(TEXT("SpellHitbox"));
 	SpellHitbox->SetupAttachment(SceneRoot);
-	
-	SpellHitbox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-	SpellHitbox->SetCollisionResponseToAllChannels(ECR_Ignore);
-	//SpellHitbox->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
-	SpellHitbox->SetGenerateOverlapEvents(true);
 
+	// Only marks where the trace starts and which way it points. Hits come
+	// from the trace, so the box needs no collision of its own.
+	SpellHitbox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SpellHitbox->SetCollisionResponseToAllChannels(ECR_Ignore);
+	SpellHitbox->SetGenerateOverlapEvents(false);
 }
 
-// Called when the game starts or when spawned
+void ASpellHarvestST::InitialiseHarvest(const UHarvestingAttackData* _HarvestData)
+{
+	HarvestData = _HarvestData;
+}
+
 void ASpellHarvestST::BeginPlay()
 {
 	Super::BeginPlay();
-	
-	UE_LOG(LogTemp, Warning, TEXT("SpellHarvestST BeginPlay"));
-	
+
 	StartingRotation = SwingPivot->GetRelativeRotation();
 }
 
-// Called every frame
 void ASpellHarvestST::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-	
-	if (!HasAuthority())
-	{
-		return;
-	}
 
-	UE_LOG(LogTemp, Warning, TEXT("SpellHarvestST Tick"));
-	
 	ElapsedTime += DeltaTime;
-	
+
 	const float Alpha = FMath::Clamp(ElapsedTime / SwingDuration, 0.f, 1.f);
-	const float CurrentAngle = FMath::Lerp(115.f + SwingAngle * 0.5f, 115.f - SwingAngle * 0.5f, Alpha) - StartingRotation.Yaw;
+	const float CurrentAngle = FMath::Lerp(
+		SwingCentreYaw + SwingAngle * 0.5f,
+		SwingCentreYaw - SwingAngle * 0.5f,
+		Alpha) - StartingRotation.Yaw;
+
 	SwingPivot->SetRelativeRotation(StartingRotation + FRotator(0.f, CurrentAngle, 0.f));
-	
+
+	// A client's copy is only the picture. It stays at the end of the sweep
+	// until the server's destroy reaches it.
+	if (!HasAuthority()) { return; }
+
 	PerformHitDetection();
-	
+
 	if (ElapsedTime >= SwingDuration)
 	{
 		Destroy();
@@ -81,112 +86,55 @@ void ASpellHarvestST::Tick(float DeltaTime)
 
 void ASpellHarvestST::PerformHitDetection()
 {
-    if (!HasAuthority())
-    {
-        return;
-    }
+	if (!IsValid(SpellHitbox) || !IsValid(HarvestData)) { return; }
 
-    if (!IsValid(SpellHitbox))
-    {
-        return;
-    }
+	APlayerCharacter* Caster = Cast<APlayerCharacter>(GetOwner());
+	if (!IsValid(Caster)) { return; }
 
-    APlayerCharacter* Caster = Cast<APlayerCharacter>(GetOwner());
+	const FVector StartPosition = SpellHitbox->GetComponentLocation();
+	const FVector EndPosition = StartPosition + SpellHitbox->GetForwardVector() * TraceLength;
 
-    if (!IsValid(Caster))
-    {
-        UE_LOG(LogTemp, Warning, TEXT("Harvest: Caster invalid"));
-        return;
-    }
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(SpellHarvestSwing), false, this);
+	QueryParams.AddIgnoredActor(Caster);
 
-    const FVector StartPosition = SpellHitbox->GetComponentLocation();
-    const FVector EndPosition = StartPosition +
-        SpellHitbox->GetForwardVector() * 150.f;
+	FHitResult HitResult;
+	if (!GetWorld()->LineTraceSingleByChannel(HitResult, StartPosition, EndPosition, ECC_Visibility, QueryParams))
+	{
+		return;
+	}
 
-    FHitResult HitResult;
-    FCollisionQueryParams QueryParams;
-    QueryParams.AddIgnoredActor(this);
-    QueryParams.AddIgnoredActor(Caster);
+	AActor* Target = HitResult.GetActor();
+	if (!IsValid(Target)) { return; }
 
-    const bool bHit = GetWorld()->LineTraceSingleByChannel(
-        HitResult,
-        StartPosition,
-        EndPosition,
-        ECC_Visibility,
-        QueryParams
-    );
+	UHarvestableComponent* Harvestable = Target->FindComponentByClass<UHarvestableComponent>();
 
-    if (!bHit || !HitResult.bBlockingHit)
-    {
-        return;
-    }
+	// A painted instance has no actor to harvest yet. It is stood up as its
+	// node first, as a tool's first swing does, and this hit goes into the node.
+	if (!IsValid(Harvestable))
+	{
+		UInstancedStaticMeshComponent* Foliage = Cast<UInstancedStaticMeshComponent>(HitResult.GetComponent());
+		if (!IsValid(Foliage) || HitResult.Item == INDEX_NONE) { return; }
 
-    AActor* HitActor = HitResult.GetActor();
+		// Negative reach: the swing's own range already limits where it lands
+		AResourceNode* Node = Caster->StandUpFoliageNode(Foliage, HitResult.Item, /*_Reach=*/ -1.0f);
+		if (!IsValid(Node)) { return; }
 
-    UE_LOG(LogTemp, Warning,
-        TEXT("Harvest: Hit %s | Component: %s | Instance: %d"),
-        *GetNameSafe(HitActor),
-        *GetNameSafe(HitResult.GetComponent()),
-        HitResult.Item);
+		Target = Node;
+		Harvestable = Node->FindComponentByClass<UHarvestableComponent>();
+		if (!IsValid(Harvestable)) { return; }
+	}
 
-    // Case 1: The trace hit an existing resource node.
-    if (AResourceNode* ResourceNode = Cast<AResourceNode>(HitActor))
-    {
-        if (HitActors.Contains(HitActor) || ResourceNode->IsDepleted())
-        {
-            return;
-        }
+	if (HitActors.Contains(Target)) { return; }
 
-        UHarvestableComponent* Harvestable =
-            HitActor->FindComponentByClass<UHarvestableComponent>();
+	const AResourceNode* ResourceNode = Cast<AResourceNode>(Target);
+	if (ResourceNode != nullptr && ResourceNode->IsDepleted()) { return; }
 
-        UHealthComponent* Health =
-            HitActor->FindComponentByClass<UHealthComponent>();
+	HitActors.Add(Target);
 
-        if (!IsValid(Harvestable) || !IsValid(Health))
-        {
-            return;
-        }
+	const float GatherRate = HarvestData->GetGatherRate(Harvestable->GetResourceType());
+	if (GatherRate <= 0.0f) { return; }
 
-        const FGameplayTag WoodTag =
-            FGameplayTag::RequestGameplayTag(TEXT("Harvest.Wood"));
-
-        if (Harvestable->GetResourceType() != WoodTag)
-        {
-            return;
-        }
-
-        HitActors.Add(HitActor);
-
-        const float SweetSpotMultiplier =
-            ResourceNode->ProcessSweetSpot(Caster, HitResult.ImpactPoint);
-
-        Health->DamageActor(
-            HarvestDamage * SweetSpotMultiplier,
-            Caster
-        );
-
-        UE_LOG(LogTemp, Warning,
-            TEXT("Harvest: Damaged resource node %s"),
-            *HitActor->GetName());
-
-        return;
-    }
-
-    // Case 2: The trace hit a painted foliage instance.
-    UInstancedStaticMeshComponent* FoliageComponent =
-        Cast<UInstancedStaticMeshComponent>(HitResult.GetComponent());
-
-    if (IsValid(FoliageComponent) && HitResult.Item != INDEX_NONE)
-    {
-        Caster->ApplySpellHitToFoliage(
-            FoliageComponent,
-            HitResult.Item,
-            HitResult.ImpactPoint,
-            HarvestDamage
-        );
-
-        return;
-    }
+	// The caster's machine threw no chips for this, so it takes the server's
+	Caster->HarvestNode(Target, Harvestable, HarvestData->HarvestDamage * GatherRate, HitResult.ImpactPoint,
+		/*_bSwingerSpawnedEffect=*/ false);
 }
-

@@ -23,7 +23,7 @@ void UHarvestableComponent::BeginPlay()
 
 	// One slot per entry, so a payout can add to a running total without
 	// checking whether it has one yet
-	GrantedYields.SetNumZeroed(Yields.Num());
+	TakenYields.SetNumZeroed(Yields.Num());
 
 	TotalUnits = 0;
 	for (const FHarvestYield& Yield : Yields)
@@ -90,12 +90,12 @@ void UHarvestableComponent::BeginPlay()
 
 int32 UHarvestableComponent::GetRemainingFor(int32 _Index) const
 {
-	if (!Yields.IsValidIndex(_Index) || !GrantedYields.IsValidIndex(_Index)) { return 0; }
+	if (!Yields.IsValidIndex(_Index) || !TakenYields.IsValidIndex(_Index)) { return 0; }
 
 	const FHarvestYield& Yield = Yields[_Index];
 	if (!IsValid(Yield.Item)) { return 0; }
 
-	return FMath::Max(0, Yield.Quantity - GrantedYields[_Index]);
+	return FMath::Max(0, Yield.Quantity - TakenYields[_Index]);
 }
 
 int32 UHarvestableComponent::GetRemainingYield() const
@@ -110,12 +110,29 @@ int32 UHarvestableComponent::GetRemainingYield() const
 	return Remaining;
 }
 
-void UHarvestableComponent::HandleDamaged(AActor* _Attacker)
+void UHarvestableComponent::ApplyHarvestHit(float _Damage, APlayerCharacter* _Harvester)
 {
-	PayOut(_Attacker);
+	const AActor* Owner = GetOwner();
+	if (!IsValid(Owner) || !Owner->HasAuthority()) { return; }
+
+	if (!IsValid(HealthComponent)) { return; }
+
+	// Restored on the way out, so damage arriving any other way afterwards is
+	// not mistaken for this harvester's
+	TGuardValue<APlayerCharacter*> HarvesterScope(PendingHarvester, _Harvester);
+
+	HealthComponent->DamageActor(_Damage, _Harvester);
 }
 
-void UHarvestableComponent::PayOut(AActor* _Attacker)
+void UHarvestableComponent::HandleDamaged(AActor* _Attacker)
+{
+	// The attacker is not who gets paid. A player's fireball names the player
+	// as the attacker just as their axe does; only a hit that came through
+	// ApplyHarvestHit has a harvester.
+	Settle(PendingHarvester);
+}
+
+void UHarvestableComponent::Settle(APlayerCharacter* _Harvester)
 {
 	// The yield is the server's to hand out. A client running this would only
 	// move its own copy of numbers nobody replicates.
@@ -124,12 +141,6 @@ void UHarvestableComponent::PayOut(AActor* _Attacker)
 
 	if (!IsValid(HealthComponent) || TotalUnits <= 0) { return; }
 
-	// Only a player collects. Anything else — an animal shouldering a tree, a
-	// falling trunk — still damages it, and still consumes the yield it worked
-	// off, because progress is read from the pool rather than accumulated here.
-	APlayerCharacter* Harvester = Cast<APlayerCharacter>(_Attacker);
-	if (!IsValid(Harvester)) { return; }
-
 	const float MaxHealth = HealthComponent->GetMaxHealth();
 	if (MaxHealth <= 0.0f) { return; }
 
@@ -137,29 +148,44 @@ void UHarvestableComponent::PayOut(AActor* _Attacker)
 	const int32 TargetUnits = FMath::FloorToInt(TotalUnits * FMath::Clamp(Progress, 0.0f, 1.0f));
 
 	int32 UnitsTaken = 0;
-	for (const int32 Granted : GrantedYields)
+	for (const int32 Taken : TakenYields)
 	{
-		UnitsTaken += Granted;
+		UnitsTaken += Taken;
 	}
 
 	const int32 UnitsOwed = TargetUnits - UnitsTaken;
 	if (UnitsOwed <= 0) { return; }
 
-	DrawAndGrant(UnitsOwed, Harvester);
+	// Drawn whether or not anyone is paid, so damage that is not harvesting
+	// uses up its share of the node rather than leaving it for the next swing.
+	// Drawing rather than subtracting a flat count keeps the mix of what is
+	// left in proportion.
+	const TArray<int32> Shares = Draw(UnitsOwed);
+
+	// Only a player collects. An animal or a falling trunk never comes through
+	// ApplyHarvestHit, so it arrives here with no harvester.
+	if (IsValid(_Harvester))
+	{
+		Grant(Shares, _Harvester);
+	}
 }
 
-void UHarvestableComponent::DrawAndGrant(int32 _Units, APlayerCharacter* _Harvester)
+TArray<int32> UHarvestableComponent::Draw(int32 _Units)
 {
 	const int32 EntryCount = Yields.Num();
-	if (EntryCount == 0) { return; }
+
+	TArray<int32> Shares;
+	Shares.SetNumZeroed(EntryCount);
+
+	if (EntryCount == 0) { return Shares; }
 
 	const int32 RemainingTotal = GetRemainingYield();
-	if (RemainingTotal <= 0) { return; }
+	if (RemainingTotal <= 0) { return Shares; }
 
 	// Never more than is in there. The blow that empties the node asks for
 	// exactly this much anyway; anything above it would be a rounding artefact.
 	_Units = FMath::Min(_Units, RemainingTotal);
-	if (_Units <= 0) { return; }
+	if (_Units <= 0) { return Shares; }
 
 	// Each resource's pull on the draw: how much of it is left, nudged by
 	// chance. Weighting by what remains is what makes the mix correct itself —
@@ -179,15 +205,12 @@ void UHarvestableComponent::DrawAndGrant(int32 _Units, APlayerCharacter* _Harves
 		WeightTotal += Weights[Index];
 	}
 
-	if (WeightTotal <= 0.0f) { return; }
+	if (WeightTotal <= 0.0f) { return Shares; }
 
 	// Shares are taken against the whole blow and the whole weight, not against
 	// what is left of either as the walk proceeds. Letting them shrink underpays
 	// every entry after the first and leaves a shortfall big enough to swamp the
 	// mix when it is handed out below.
-	TArray<int32> Draw;
-	Draw.SetNumZeroed(EntryCount);
-
 	int32 Drawn = 0;
 
 	// Walked from a moving start, so that the clamp below — and the top-up after
@@ -211,7 +234,7 @@ void UHarvestableComponent::DrawAndGrant(int32 _Units, APlayerCharacter* _Harves
 
 		Take = FMath::Clamp(Take, 0, FMath::Min(GetRemainingFor(Index), _Units - Drawn));
 
-		Draw[Index] = Take;
+		Shares[Index] = Take;
 		Drawn += Take;
 	}
 
@@ -224,7 +247,7 @@ void UHarvestableComponent::DrawAndGrant(int32 _Units, APlayerCharacter* _Harves
 		int32 EntriesWithRoom = 0;
 		for (int32 Index = 0; Index < EntryCount; ++Index)
 		{
-			if (Draw[Index] < GetRemainingFor(Index)) { ++EntriesWithRoom; }
+			if (Shares[Index] < GetRemainingFor(Index)) { ++EntriesWithRoom; }
 		}
 
 		if (EntriesWithRoom == 0) { break; }
@@ -236,29 +259,33 @@ void UHarvestableComponent::DrawAndGrant(int32 _Units, APlayerCharacter* _Harves
 		{
 			const int32 Index = (StartOffset + Step) % EntryCount;
 
-			const int32 Room = GetRemainingFor(Index) - Draw[Index];
+			const int32 Room = GetRemainingFor(Index) - Shares[Index];
 			if (Room <= 0) { continue; }
 
 			const int32 TopUp = FMath::Min3(PerEntry, Room, _Units - Drawn);
 
-			Draw[Index] += TopUp;
+			Shares[Index] += TopUp;
 			Drawn += TopUp;
 		}
 	}
 
-	//
-	// Hand it over
-	//
-
 	for (int32 Index = 0; Index < EntryCount; ++Index)
 	{
-		if (Draw[Index] <= 0) { continue; }
+		TakenYields[Index] += Shares[Index];
+	}
 
-		GrantedYields[Index] += Draw[Index];
+	return Shares;
+}
+
+void UHarvestableComponent::Grant(const TArray<int32>& _Shares, APlayerCharacter* _Harvester)
+{
+	for (int32 Index = 0; Index < _Shares.Num() && Index < Yields.Num(); ++Index)
+	{
+		if (_Shares[Index] <= 0) { continue; }
 
 		// Announced: harvesting is something the player did on purpose, so it
 		// puts a notification on their screen
-		const int32 Overflow = _Harvester->StowItem(Yields[Index].Item, Draw[Index], /*_bAnnounce=*/ true);
+		const int32 Overflow = _Harvester->StowItem(Yields[Index].Item, _Shares[Index], /*_bAnnounce=*/ true);
 
 		// A full backpack and hotbar loses it. Dropping the overflow into the world is the
 		// right answer and is waiting on item drops existing at all — today an

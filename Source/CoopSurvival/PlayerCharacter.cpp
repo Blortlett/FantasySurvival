@@ -2108,45 +2108,8 @@ void APlayerCharacter::Server_ToolHitFoliage_Implementation(UInstancedStaticMesh
 
 	if (!Tool) { return; }
 
-	UWorld* World = GetWorld();
-	if (!IsValid(World)) { return; }
-
-	UResourceRespawnSubsystem* Respawns = World->GetSubsystem<UResourceRespawnSubsystem>();
-	if (!IsValid(Respawns)) { return; }
-
-	// Anything painted and not named in the harvest settings is scenery. Grass
-	// and rubble take the swing and give nothing back.
-	const TSubclassOf<AResourceNode> NodeClass = Respawns->ResolveNodeClass(_FoliageComponent);
-	if (NodeClass == nullptr) { return; }
-
-	// The reach is checked against the instance, because the node it becomes
-	// does not exist yet. Measured to the instance's bounds rather than its
-	// origin, on the same terms as ApplyToolHitToActor: a painted tree's origin
-	// is at its base and the player's is at their waist, so origin to origin
-	// spends most of the allowance on the height difference alone.
-	FTransform InstanceTransform;
-	if (!_FoliageComponent->GetInstanceTransform(_FoliageInstanceIndex, InstanceTransform,
-		/*bWorldSpace=*/ true))
-	{
-		return;
-	}
-
-	const UStaticMesh* InstancedMesh = _FoliageComponent->GetStaticMesh();
-	if (InstancedMesh == nullptr) { return; }
-
-	const float ReachSquared = FMath::Square(Tool->Reach + InteractionRangeTolerance);
-	const FBox InstanceBounds = InstancedMesh->GetBounds().GetBox().TransformBy(InstanceTransform);
-
-	if (InstanceBounds.ComputeSquaredDistanceToPoint(GetActorLocation()) > ReachSquared) { return; }
-
-	AActor* SpawnedNode = Respawns->ReplaceFoliageInstance(_FoliageComponent, _FoliageInstanceIndex, NodeClass);
-
-	AResourceNode* Node = Cast<AResourceNode>(SpawnedNode);
+	AResourceNode* Node = StandUpFoliageNode(_FoliageComponent, _FoliageInstanceIndex, Tool->Reach);
 	if (!IsValid(Node)) { return; }
-
-	// So the node can hand the instance back when it goes, rather than leaving
-	// a hole in the foliage where it stood
-	Node->SetFoliageOrigin(_FoliageComponent, _FoliageInstanceIndex);
 
 	// The swing that stood it up counts. Without this the first blow on every
 	// painted tree does nothing but spawn it, and the player pays a swing for
@@ -2157,56 +2120,76 @@ void APlayerCharacter::Server_ToolHitFoliage_Implementation(UInstancedStaticMesh
 	ApplyToolHitToActor(Node, Tool, _ImpactPoint, /*_bSwingerSpawnedEffect=*/ false);
 }
 
-void APlayerCharacter::ApplySpellHitToFoliage(UInstancedStaticMeshComponent* _FoliageComponent, int32 _FoliageInstanceIndex, FVector_NetQuantize _ImpactPoint, float _Damage)
+AResourceNode* APlayerCharacter::StandUpFoliageNode(UInstancedStaticMeshComponent* _FoliageComponent,
+	int32 _FoliageInstanceIndex, float _Reach)
 {
-	if (!HasAuthority() || !IsValid(_FoliageComponent) || _FoliageInstanceIndex == INDEX_NONE)
-	{
-		return;
-	}
+	if (!HasAuthority() || !IsValid(_FoliageComponent) || _FoliageInstanceIndex == INDEX_NONE) { return nullptr; }
 
 	UWorld* World = GetWorld();
-	if (!IsValid(World)) { return; }
+	if (!IsValid(World)) { return nullptr; }
 
 	UResourceRespawnSubsystem* Respawns = World->GetSubsystem<UResourceRespawnSubsystem>();
+	if (!IsValid(Respawns)) { return nullptr; }
 
-	if (!IsValid(Respawns)) { return; }
-
+	// Anything painted and not named in the harvest settings is scenery. Grass
+	// and rubble take the swing and give nothing back.
 	const TSubclassOf<AResourceNode> NodeClass = Respawns->ResolveNodeClass(_FoliageComponent);
+	if (NodeClass == nullptr) { return nullptr; }
 
-	if (NodeClass == nullptr) { return; }
-
-	FTransform InstanceTransform;
-
-	if (!_FoliageComponent->GetInstanceTransform(_FoliageInstanceIndex, InstanceTransform, true))
+	if (_Reach >= 0.0f)
 	{
-		return;
+		// The reach is checked against the instance, because the node it becomes
+		// does not exist yet. Measured to the instance's bounds rather than its
+		// origin, on the same terms as ApplyToolHitToActor: a painted tree's origin
+		// is at its base and the player's is at their waist, so origin to origin
+		// spends most of the allowance on the height difference alone.
+		FTransform InstanceTransform;
+		if (!_FoliageComponent->GetInstanceTransform(_FoliageInstanceIndex, InstanceTransform,
+			/*bWorldSpace=*/ true))
+		{
+			return nullptr;
+		}
+
+		const UStaticMesh* InstancedMesh = _FoliageComponent->GetStaticMesh();
+		if (InstancedMesh == nullptr) { return nullptr; }
+
+		const float ReachSquared = FMath::Square(_Reach + InteractionRangeTolerance);
+		const FBox InstanceBounds = InstancedMesh->GetBounds().GetBox().TransformBy(InstanceTransform);
+
+		if (InstanceBounds.ComputeSquaredDistanceToPoint(GetActorLocation()) > ReachSquared) { return nullptr; }
 	}
 
-	AResourceNode* Node = Cast<AResourceNode>(Respawns->ReplaceFoliageInstance(_FoliageComponent, _FoliageInstanceIndex, NodeClass));
+	AActor* SpawnedNode = Respawns->ReplaceFoliageInstance(_FoliageComponent, _FoliageInstanceIndex, NodeClass);
 
-	if (!IsValid(Node)) { return; }
+	AResourceNode* Node = Cast<AResourceNode>(SpawnedNode);
+	if (!IsValid(Node)) { return nullptr; }
 
+	// So the node can hand the instance back when it goes, rather than leaving
+	// a hole in the foliage where it stood
 	Node->SetFoliageOrigin(_FoliageComponent, _FoliageInstanceIndex);
 
-	UHarvestableComponent* Harvestable = Node->FindComponentByClass<UHarvestableComponent>();
+	return Node;
+}
 
-	UHealthComponent* Health = Node->FindComponentByClass<UHealthComponent>();
+void APlayerCharacter::HarvestNode(AActor* _Target, UHarvestableComponent* _Harvestable, float _Damage,
+	const FVector& _ImpactPoint, bool _bSwingerSpawnedEffect)
+{
+	if (!HasAuthority() || !IsValid(_Target) || !IsValid(_Harvestable) || _Damage <= 0.0f) { return; }
 
-	if (!IsValid(Harvestable) || !IsValid(Health))
+	float SweetSpotMulti = 1.f;
+	if (AResourceNode* ResourceNode = Cast<AResourceNode>(_Target))
 	{
-		return;
+		SweetSpotMulti = ResourceNode->ProcessSweetSpot(this, _ImpactPoint);
 	}
 
-	const FGameplayTag WoodTag = FGameplayTag::RequestGameplayTag(TEXT("Harvest.Wood"));
+	_Harvestable->ApplyHarvestHit(_Damage * SweetSpotMulti, this);
 
-	if (Harvestable->GetResourceType() != WoodTag)
+	// Asked here so a material with no effect costs no message at all
+	const FGameplayTag ResourceType = _Harvestable->GetResourceType();
+	if (UHarvestSettings::Get().ImpactEffects.Contains(ResourceType))
 	{
-		return;
+		Multicast_ToolImpactEffect(_ImpactPoint, ResourceType, _bSwingerSpawnedEffect);
 	}
-
-	const float SweetSpotMultiplier = Node->ProcessSweetSpot(this, _ImpactPoint);
-
-	Health->DamageActor(_Damage * SweetSpotMultiplier, this);
 }
 
 void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool, const FVector& _ImpactPoint,
@@ -2236,7 +2219,7 @@ void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool
 	// worked for what it is made of; anything else with a pool is fought. This
 	// is the whole of what the three separate chop, butcher and hit RPCs used to
 	// disagree about, and it is why a rock needed no code here to be minable.
-	if (const UHarvestableComponent* Harvestable = _Target->FindComponentByClass<UHarvestableComponent>())
+	if (UHarvestableComponent* Harvestable = _Target->FindComponentByClass<UHarvestableComponent>())
 	{
 		// A tool is deliberately good at one material and poor at the rest. The
 		// rate only changes how many swings this takes: the yield is paid out
@@ -2244,22 +2227,8 @@ void APlayerCharacter::ApplyToolHitToActor(AActor* _Target, UToolItemData* _Tool
 		// seven times the swings and collects exactly the same wood.
 		const float GatherRate = _Tool->GetGatherRate(Harvestable->GetResourceType());
 		if (GatherRate <= 0.0f) { return; }
-		
-		float SweetSpotMulti = 1.f;
-		if (AResourceNode* ResourceNode = Cast<AResourceNode>(_Target))
-		{
-			SweetSpotMulti = ResourceNode->ProcessSweetSpot(this, _ImpactPoint);
-		}
-		
-		TargetHealth->DamageActor(_Tool->Damage * GatherRate * SweetSpotMulti, this);
 
-		// Asked here so a material with no effect costs no message at all
-		const FGameplayTag ResourceType = Harvestable->GetResourceType();
-		if (UHarvestSettings::Get().ImpactEffects.Contains(ResourceType))
-		{
-			Multicast_ToolImpactEffect(_ImpactPoint, ResourceType, _bSwingerSpawnedEffect);
-		}
-
+		HarvestNode(_Target, Harvestable, _Tool->Damage * GatherRate, _ImpactPoint, _bSwingerSpawnedEffect);
 		return;
 	}
 

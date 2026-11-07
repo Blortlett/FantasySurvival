@@ -111,8 +111,24 @@ protected:
 	UFUNCTION()
 	void HandleDamaged(AActor* _Attacker);
 
+public:
+	// Works the node: takes _Damage off the sibling health pool and pays
+	// _Harvester for what came off. Server only.
+	//
+	// The only call that pays out. Damage that arrives any other way — a spell
+	// bolt, its splash, a bullet, an animal — still wears the node down and can
+	// still deplete it, but the share of the yield it wore off is drawn and
+	// thrown away. The next harvester collects what is left, not what the
+	// fireball knocked loose.
+	//
+	// Whoever does the harvesting calls this rather than DamageActor: a tool on
+	// a node, a harvesting spell. The caller applies its own gather rate and
+	// sweet spot to _Damage first.
+	void ApplyHarvestHit(float _Damage, APlayerCharacter* _Harvester);
+
 private:
-	// Works out how much the harvester is owed and hands it over.
+	// Draws the units the pool's fall has used up since the last settle. Paid
+	// to _Harvester when there is one; otherwise discarded.
 	//
 	// Paid against cumulative progress rather than per blow. Rounding a share of
 	// the yield each swing loses material every time — a deer worth 10 hands
@@ -126,21 +142,30 @@ private:
 	//
 	// It never needs the damage number, only where the pool ended up. That is
 	// what lets one component serve anything with a health pool on it.
-	void PayOut(AActor* _Attacker);
+	void Settle(APlayerCharacter* _Harvester);
 
-	// Splits _Units between whatever is still in the node and hands each share
-	// over. Random in the mix, exact in the totals.
-	void DrawAndGrant(int32 _Units, APlayerCharacter* _Harvester);
+	// Splits _Units between whatever is still in the node and marks each share
+	// as taken. Random in the mix, exact in the totals. Returns the share of
+	// each entry, one for one with Yields.
+	TArray<int32> Draw(int32 _Units);
 
-	// How much of entry _Index has not been handed over yet
+	// Hands a drawn share to the harvester
+	void Grant(const TArray<int32>& _Shares, APlayerCharacter* _Harvester);
+
+	// How much of entry _Index has not been taken yet
 	int32 GetRemainingFor(int32 _Index) const;
 
 	UPROPERTY()
 	TObjectPtr<UHealthComponent> HealthComponent;
 
-	// How much of each entry has already been handed over, one for one with
-	// Yields
-	TArray<int32> GrantedYields;
+	// How much of each entry has already left the node, paid or discarded,
+	// one for one with Yields
+	TArray<int32> TakenYields;
+
+	// The harvester for the duration of an ApplyHarvestHit, null at every
+	// other time. HandleDamaged runs inside that call's DamageActor, so this is
+	// what tells it the damage was a harvest hit.
+	APlayerCharacter* PendingHarvester = nullptr;
 
 	// Everything the node holds, summed once at BeginPlay because it is read on
 	// every blow and never changes
