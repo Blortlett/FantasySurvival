@@ -161,6 +161,41 @@ protected:
 
 	// Re-reads every option this controller and its widgets use
 	void HandleSettingsApplied();
+
+	//
+	// Dev mode (Docs/DevModePlan.md)
+	//
+	// The client side is a convenience only: the flag and the Numpad 1 binding
+	// decide whether a request is sent. Whether anything is granted is decided
+	// by the server in Server_DevGiveLoadout. In Shipping the bodies compile to
+	// nothing.
+	//
+
+	bool bDevMode = false;
+
+	// Built in code on first use rather than authored, so the key is not part
+	// of the main mapping context and never shows in the rebinding menu. The
+	// context is only on the input stack while dev mode is on.
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> DevLoadoutAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> DevMappingContext;
+
+	void SetDevMode(bool _bEnabled);
+	void DevLoadoutPressed();
+
+	// Replaces this player's hotbar and backpack with the pawn's debug loadout,
+	// if the game mode allows cheats for this player
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_DevGiveLoadout();
+
+public:
+	// Console: "DevMode on", "DevMode off", or "DevMode" to toggle
+	UFUNCTION(Exec)
+	void DevMode(const FString& _State);
+
+protected:
 	FDelegateHandle SettingsAppliedHandle;
 
 	// Open mic talks from the start, push to talk only while the key is held

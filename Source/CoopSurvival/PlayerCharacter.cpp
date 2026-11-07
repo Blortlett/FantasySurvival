@@ -415,6 +415,33 @@ void APlayerCharacter::GiveDebugItems()
 	ApplyDebugGrants(InventoryComponent, InventoryTestItemGrants);
 }
 
+// Removes every stack in the container. Each slot goes through RemoveItem so
+// the usual slot-changed broadcast runs, which is what puts away a held item
+// whose hotbar slot has just emptied.
+static void EmptyInventory(UInventoryComponent* _Target)
+{
+	if (!IsValid(_Target)) { return; }
+
+	for (int32 SlotIndex = 0; SlotIndex < _Target->GetNumSlots(); ++SlotIndex)
+	{
+		const FInventorySlot* Slot = _Target->GetSlot(SlotIndex);
+		if (Slot == nullptr || Slot->IsEmpty()) { continue; }
+
+		_Target->RemoveItem(SlotIndex, Slot->Quantity);
+	}
+}
+
+void APlayerCharacter::ReplaceWithDebugLoadout()
+{
+	if (!HasAuthority()) { return; }
+
+	EmptyInventory(HotbarComponent);
+	EmptyInventory(InventoryComponent);
+
+	ApplyDebugGrants(HotbarComponent, HotbarTestItemGrants);
+	ApplyDebugGrants(InventoryComponent, InventoryTestItemGrants);
+}
+
 // Called every frame
 void APlayerCharacter::Tick(float DeltaTime)
 {

@@ -29,6 +29,9 @@
 #include "CoopGameUserSettings.h"
 #include "KeyBindings.h"
 #include "InputMappingContext.h"
+#include "InputAction.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/CheatManagerDefines.h"
 #include "Blueprint/UserWidget.h"
 
 #include "CoopPlayerState.h"
@@ -1785,4 +1788,108 @@ void APlayerCharacterController::CloseInventory()
     SetSlotPanelsActive(false);
 
     OpenPanel = EUIPanel::None;
+}
+
+//
+// Dev mode (Docs/DevModePlan.md)
+//
+
+void APlayerCharacterController::DevMode(const FString& _State)
+{
+#if UE_WITH_CHEAT_MANAGER
+    const FString State = _State.TrimStartAndEnd();
+
+    if (State.IsEmpty())
+    {
+        SetDevMode(!bDevMode);
+    }
+    else if (State.Equals(TEXT("on"), ESearchCase::IgnoreCase) || State == TEXT("1"))
+    {
+        SetDevMode(true);
+    }
+    else if (State.Equals(TEXT("off"), ESearchCase::IgnoreCase) || State == TEXT("0"))
+    {
+        SetDevMode(false);
+    }
+    else
+    {
+        ClientMessage(TEXT("Usage: DevMode [on|off]"));
+    }
+#endif
+}
+
+void APlayerCharacterController::SetDevMode(bool _bEnabled)
+{
+#if UE_WITH_CHEAT_MANAGER
+    if (!IsLocalController()) { return; }
+
+    UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer());
+    if (Subsystem == nullptr) { return; }
+
+    // The action, its one mapping and the binding are made once and kept;
+    // turning dev mode off only takes the context off the input stack
+    if (!IsValid(DevLoadoutAction))
+    {
+        DevLoadoutAction = NewObject<UInputAction>(this, TEXT("IA_DevLoadout"));
+        DevLoadoutAction->ValueType = EInputActionValueType::Boolean;
+
+        DevMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_DevMode"));
+        DevMappingContext->MapKey(DevLoadoutAction, EKeys::NumPadOne);
+
+        if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(InputComponent))
+        {
+            EnhancedInputComponent->BindAction(DevLoadoutAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevLoadoutPressed);
+        }
+    }
+
+    bDevMode = _bEnabled;
+
+    if (bDevMode)
+    {
+        // Above the main context so a key the player has rebound onto the
+        // numpad doesn't swallow it
+        Subsystem->AddMappingContext(DevMappingContext, 100);
+    }
+    else
+    {
+        Subsystem->RemoveMappingContext(DevMappingContext);
+    }
+
+    ClientMessage(bDevMode
+        ? TEXT("Dev mode ON. Numpad 1: replace inventory with the debug loadout.")
+        : TEXT("Dev mode OFF."));
+#endif
+}
+
+void APlayerCharacterController::DevLoadoutPressed()
+{
+#if UE_WITH_CHEAT_MANAGER
+    if (!bDevMode || IsTypingInPanel()) { return; }
+
+    Server_DevGiveLoadout();
+#endif
+}
+
+bool APlayerCharacterController::Server_DevGiveLoadout_Validate()
+{
+    return true;
+}
+
+void APlayerCharacterController::Server_DevGiveLoadout_Implementation()
+{
+#if UE_WITH_CHEAT_MANAGER
+    // The only permission check. Nothing the client sent takes part in it.
+    AGameModeBase* GameMode = GetWorld()->GetAuthGameMode();
+    if (GameMode == nullptr || !GameMode->AllowCheats(this))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("DevMode: refused loadout request from %s (cheats not allowed on this server)"),
+            IsValid(PlayerState) ? *PlayerState->GetUniqueId().ToString() : TEXT("unknown"));
+        return;
+    }
+
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    PlayerCharacter->ReplaceWithDebugLoadout();
+#endif
 }

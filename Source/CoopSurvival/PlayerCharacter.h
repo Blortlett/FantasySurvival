@@ -582,6 +582,14 @@ protected:
 	// set. Server only, since the slots replicate down from there.
 	void GiveDebugItems();
 
+public:
+	// Server only. Empties the hotbar and backpack, then fills them from the two
+	// debug lists. Ignores bGiveDebugItems, which governs the spawn grant only.
+	// Dev mode's Numpad 1 lands here once the server has allowed it.
+	void ReplaceWithDebugLoadout();
+
+protected:
+
 	//
 	// Interaction
 	//
