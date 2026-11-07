@@ -205,3 +205,61 @@ author anim graphs, and five clips don't need a state machine.
    Watch out when testing: a player's hotbar may come from their save rather
    than from the debug grants, so which test player counts as armed can vary
    between runs.
+
+---
+
+## Combat flight: diving and banked line-ups
+
+Added 2026-11-07, after the first playtest of the fight. Two problems:
+the dragon flew a fight at the same lazy speed it patrols at, and a strafing
+run could swing it round on the spot, worst when one run followed another
+(the next run started right where the last one ended, facing the other way).
+
+### Speed
+
+- `FDragonFlightPath` gains **`bCombat`**. Every plan made while the dragon
+  has a target sets it; patrol plans clear it. It is the only new replicated
+  state.
+- A combat plan cruises at `CombatFlightSpeed` (35 m/s against the patrol's
+  25 m/s).
+- Speed through each waypoint follows from the one before, like a glider:
+  height lost turns into speed (`DiveSpeedGain` × g) and height gained takes
+  it back, never below cruise and never above `MaxDiveSpeed` (60 m/s). Level
+  flight eases any excess back to cruise over `DiveSpeedFalloff`. Diving from
+  a patrol at 150 m onto a run at 30 m reaches about the top speed.
+- Every machine works the speeds out itself from the waypoints, once per plan
+  change (`RebuildFlightCache`, called on the server after each plan and in
+  `OnRep_FlightPath` on clients), along with each leg's duration.
+- A hover from far off gets an extra waypoint `HoverBrakeDistance` short of the
+  hover point, so the dragon dives in at speed and only slows over the last
+  stretch.
+- In a fight the bank and pitch limits rise to `CombatMaxBankAngle` (60°) and
+  `CombatMaxPitchAngle` (35°), so the turns and dives show.
+
+### Lining up a run
+
+- The run still comes in from the dragon's side of the target, but its
+  straight line-up shrinks from `RunLength` towards `MinRunLeadIn` when the
+  dragon starts close, so it doesn't fly away just to make room.
+- Getting onto the line is a Dubins path: an arc tangent to the current
+  heading, a straight, and an arc onto the line, the shortest of the four
+  ways of turning. The end arc has radius `RunTurnRadius` (60 m). The start
+  arc scales with the square of the current speed, so a dragon leaving a
+  hover wheels round tightly and a fast one swings wide. Arcs are laid as
+  waypoints at most 45° apart, and height changes evenly along the whole
+  path, so a dragon above the run height dives through the turn.
+- The banking needs no new code: the existing physical bank,
+  `atan(speed × yawRate / g)`, comes out near the limit on these turns.
+- The run ends `RunExitClimb` above the run height, so the next line-up dives
+  back down and gains speed.
+- Shots only start once the dragon reaches the start of the straight.
+
+### Build steps
+
+1. `bCombat`, the speed cache, combat cruise and dive speeds, combat bank and
+   pitch limits. **Done.**
+2. Dubins line-up for strafing runs, brake point for hovers. **Done.**
+3. Build. **Done.**
+4. Test as listen server: run after run, hover after run, first aggro from a
+   high patrol, and that host and client still agree on the dragon's
+   position. **Not done.**

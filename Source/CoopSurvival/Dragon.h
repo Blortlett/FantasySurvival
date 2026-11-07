@@ -47,6 +47,11 @@ struct FDragonFlightPath
 
 	UPROPERTY()
 	bool bArriveAtRest = false;
+
+	// Flown at combat speed, gaining speed when descending and losing it when
+	// climbing
+	UPROPERTY()
+	bool bCombat = false;
 };
 
 /**
@@ -204,6 +209,34 @@ protected:
 	float HoverBobPeriod = 3.0f;
 
 	//
+	// Combat flight
+	//
+
+	// Level speed while the dragon has a target
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Combat Flight", meta = (ClampMin = "1.0", Units = "cm/s"))
+	float CombatFlightSpeed = 3500.0f;
+
+	// Fastest the dragon gets by diving
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Combat Flight", meta = (ClampMin = "1.0", Units = "cm/s"))
+	float MaxDiveSpeed = 6000.0f;
+
+	// Fraction of gravity turned into speed while descending, and taken back
+	// while climbing. Climbing never slows the dragon below CombatFlightSpeed.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Combat Flight", meta = (ClampMin = "0.0"))
+	float DiveSpeedGain = 1.0f;
+
+	// Distance over which speed gained in a dive bleeds back towards
+	// CombatFlightSpeed in level flight, to 1/e of the excess
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Combat Flight", meta = (ClampMin = "0.0", Units = "cm"))
+	float DiveSpeedFalloff = 40000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Combat Flight", meta = (ClampMin = "0.0", ClampMax = "80.0", Units = "deg"))
+	float CombatMaxBankAngle = 60.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Combat Flight", meta = (ClampMin = "0.0", ClampMax = "89.0", Units = "deg"))
+	float CombatMaxPitchAngle = 35.0f;
+
+	//
 	// Targeting
 	//
 
@@ -247,17 +280,38 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Hover Attack", meta = (ClampMin = "0.0", Units = "cm"))
 	float HoverRepositionDistance = 2500.0f;
 
+	// Length of the final, slowing leg into a hover when coming from far off.
+	// The legs before it can dive and pick up speed.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Hover Attack", meta = (ClampMin = "0.0", Units = "cm"))
+	float HoverBrakeDistance = 8000.0f;
+
 	//
 	// Strafing run
 	//
 
-	// Flat distance before and after the target that the run covers
+	// Flat distance after the target that the run carries on for, and the
+	// longest straight line-up before it
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "cm"))
 	float RunLength = 12000.0f;
+
+	// Shortest straight line-up before the target. The line-up shrinks from
+	// RunLength towards this when the dragon starts close to the target.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "cm"))
+	float MinRunLeadIn = 6000.0f;
+
+	// Radius of the turns that line a run up, at CombatFlightSpeed. It grows
+	// with the square of the speed, so a faster dragon swings wider.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "100.0", Units = "cm"))
+	float RunTurnRadius = 6000.0f;
 
 	// Height above the target the run passes over it at
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (Units = "cm"))
 	float RunHeight = 3000.0f;
+
+	// How much higher than RunHeight the run ends. The next line-up dives back
+	// down from there.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (Units = "cm"))
+	float RunExitClimb = 3000.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0"))
 	int32 RunShots = 3;
@@ -321,7 +375,7 @@ private:
 	// Replicated
 	//
 
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_FlightPath)
 	FDragonFlightPath FlightPath;
 
 	// What a hovering dragon turns to face
@@ -337,6 +391,9 @@ private:
 	UFUNCTION()
 	void OnRep_IsDead();
 
+	UFUNCTION()
+	void OnRep_FlightPath();
+
 	//
 	// Every machine
 	//
@@ -348,9 +405,24 @@ private:
 
 	FTransform MeshRelativeTransform;
 
+	// Speed through each waypoint and duration of each leg, indexed by the
+	// leg's first waypoint. Worked out once per flight path change.
+	TArray<float> WaypointSpeeds;
+	TArray<float> LegDurations;
+
+	// Refills WaypointSpeeds and LegDurations. Called on every change to
+	// FlightPath.
+	void RebuildFlightCache();
+
+	float GetCruiseSpeed() const;
+
 	double GetServerTime() const;
 
 	float GetLegDuration(int32 _StartIndex) const;
+	float ComputeLegDuration(int32 _StartIndex) const;
+
+	// Server time at which the path passes the given waypoint
+	double GetWaypointTime(int32 _Index) const;
 
 	// Velocity the curve passes through the given waypoint with
 	FVector GetWaypointVelocity(int32 _Index) const;
@@ -423,6 +495,12 @@ private:
 
 	void StartRun();
 	void RunFire();
+
+	// Appends waypoints that turn from the end of the plan, flying at its
+	// start velocity, onto _End heading along _EndHeading: an arc, a straight
+	// and an arc, the shortest such path. Height changes evenly along it.
+	// False when no such path exists, with nothing appended.
+	bool AppendTurningPath(const FVector& _End, const FVector& _EndHeading);
 
 	// Starts the attack animation everywhere, and the projectile after _Delay
 	void Attack(float _Delay);

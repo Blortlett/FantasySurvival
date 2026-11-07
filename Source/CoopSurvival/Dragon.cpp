@@ -23,8 +23,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogDragon, Log, All);
 
 namespace
 {
-	// Gravity used for the bank angle, in cm/s²
-	constexpr float BankGravity = 980.0f;
+	// Gravity used for the bank angle and for diving, in cm/s²
+	constexpr float Gravity = 980.0f;
 
 	// Server tick rate when nobody is watching from the server itself
 	constexpr float DedicatedServerTickInterval = 0.1f;
@@ -44,6 +44,17 @@ namespace
 	// Where a projectile leaves from when the mesh has no mouth socket, ahead of
 	// the actor's origin
 	constexpr float FallbackMuzzleDistance = 1000.0f;
+
+	// Turn radius limits at very low and very high speed, as fractions of
+	// RunTurnRadius
+	constexpr float MinTurnRadiusFraction = 0.2f;
+	constexpr float MaxTurnRadiusFraction = 3.0f;
+
+	// Largest angle of arc between two waypoints of a turn
+	constexpr float MaxArcStep = UE_PI / 4.0f;
+
+	// Waypoints closer than this to the one before are dropped
+	constexpr float MinWaypointSpacing = 100.0f;
 }
 
 ADragon::ADragon()
@@ -80,6 +91,11 @@ void ADragon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 	DOREPLIFETIME(ADragon, FocusTarget);
 	DOREPLIFETIME(ADragon, bIsDead);
 	DOREPLIFETIME(ADragon, AttackCounter);
+}
+
+void ADragon::OnRep_FlightPath()
+{
+	RebuildFlightCache();
 }
 
 void ADragon::BeginPlay()
@@ -153,25 +169,91 @@ FVector ADragon::GetWaypointVelocity(int32 _Index) const
 		return FlightPath.StartVelocity;
 	}
 
+	const float Speed = WaypointSpeeds.IsValidIndex(_Index) ? WaypointSpeeds[_Index] : GetCruiseSpeed();
+
 	if (_Index == Points.Num() - 1)
 	{
 		if (FlightPath.bArriveAtRest)
 		{
 			return FVector::ZeroVector;
 		}
-		return (Points[_Index] - Points[_Index - 1]).GetSafeNormal() * FlightSpeed;
+		return (Points[_Index] - Points[_Index - 1]).GetSafeNormal() * Speed;
 	}
 
-	return (Points[_Index + 1] - Points[_Index - 1]).GetSafeNormal() * FlightSpeed;
+	return (Points[_Index + 1] - Points[_Index - 1]).GetSafeNormal() * Speed;
 }
 
-float ADragon::GetLegDuration(int32 _StartIndex) const
+float ADragon::GetCruiseSpeed() const
+{
+	return FlightPath.bCombat ? CombatFlightSpeed : FlightSpeed;
+}
+
+void ADragon::RebuildFlightCache()
+{
+	const TArray<FVector_NetQuantize10>& Points = FlightPath.Points;
+	const int32 Count = Points.Num();
+	const float Cruise = GetCruiseSpeed();
+	const float TopSpeed = FMath::Max(MaxDiveSpeed, Cruise);
+
+	// Each waypoint's speed follows from the one before. Height lost turns
+	// into speed and height gained takes it back, as for a glider; level flight
+	// eases any excess back towards cruise.
+	WaypointSpeeds.SetNumUninitialized(Count);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		if (Index <= 1)
+		{
+			WaypointSpeeds[Index] = (Index == 1 && FlightPath.bHasStartVelocity) ? FlightPath.StartVelocity.Size() : Cruise;
+			continue;
+		}
+
+		if (!FlightPath.bCombat)
+		{
+			WaypointSpeeds[Index] = Cruise;
+			continue;
+		}
+
+		const float Previous = WaypointSpeeds[Index - 1];
+		const float Drop = Points[Index - 1].Z - Points[Index].Z;
+		const float Length = FVector::Dist(Points[Index - 1], Points[Index]);
+
+		float Speed = FMath::Sqrt(FMath::Max(Previous * Previous + 2.0f * Gravity * DiveSpeedGain * Drop, 0.0f));
+		if (Speed > Cruise && DiveSpeedFalloff > KINDA_SMALL_NUMBER)
+		{
+			Speed = Cruise + (Speed - Cruise) * FMath::Exp(-Length / DiveSpeedFalloff);
+		}
+		WaypointSpeeds[Index] = FMath::Clamp(Speed, Cruise, TopSpeed);
+	}
+
+	LegDurations.SetNumZeroed(FMath::Max(Count - 1, 0));
+	for (int32 Index = 1; Index < Count - 1; ++Index)
+	{
+		LegDurations[Index] = ComputeLegDuration(Index);
+	}
+}
+
+float ADragon::ComputeLegDuration(int32 _StartIndex) const
 {
 	const float Length = FVector::Dist(FlightPath.Points[_StartIndex], FlightPath.Points[_StartIndex + 1]);
 	const float StartSpeed = GetWaypointVelocity(_StartIndex).Size();
 	const float EndSpeed = GetWaypointVelocity(_StartIndex + 1).Size();
 	const float AverageSpeed = FMath::Max((StartSpeed + EndSpeed) * 0.5f, FlightSpeed * MinLegSpeedFraction);
 	return FMath::Max(Length / AverageSpeed, KINDA_SMALL_NUMBER);
+}
+
+float ADragon::GetLegDuration(int32 _StartIndex) const
+{
+	return (_StartIndex >= 1 && LegDurations.IsValidIndex(_StartIndex)) ? LegDurations[_StartIndex] : ComputeLegDuration(_StartIndex);
+}
+
+double ADragon::GetWaypointTime(int32 _Index) const
+{
+	double Time = FlightPath.LegStartTime;
+	for (int32 Index = 1; Index < _Index; ++Index)
+	{
+		Time += GetLegDuration(Index);
+	}
+	return Time;
 }
 
 int32 ADragon::GetLastFlyableLeg() const
@@ -294,13 +376,15 @@ void ADragon::ApplyFlight(float _DeltaSeconds)
 	if (FlatSpeed > KINDA_SMALL_NUMBER)
 	{
 		const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(Velocity.Z, FlatSpeed));
-		TargetRotation.Pitch = FMath::Clamp(Pitch, -MaxPitchAngle, MaxPitchAngle) * (1.0f - HoverWeight);
+		const float PitchLimit = FlightPath.bCombat ? CombatMaxPitchAngle : MaxPitchAngle;
+		TargetRotation.Pitch = FMath::Clamp(Pitch, -PitchLimit, PitchLimit) * (1.0f - HoverWeight);
 
 		// Rate of change of heading, positive turning right. The bank a flyer
 		// needs for that turn satisfies tan(roll) = speed * yawRate / g.
 		const float YawRate = (Velocity.X * Acceleration.Y - Velocity.Y * Acceleration.X) / FlatSpeedSquared;
-		const float PhysicalBank = FMath::RadiansToDegrees(FMath::Atan(FlatSpeed * YawRate / BankGravity));
-		TargetBank = FMath::Clamp(PhysicalBank, -MaxBankAngle, MaxBankAngle) * (1.0f - HoverWeight);
+		const float PhysicalBank = FMath::RadiansToDegrees(FMath::Atan(FlatSpeed * YawRate / Gravity));
+		const float BankLimit = FlightPath.bCombat ? CombatMaxBankAngle : MaxBankAngle;
+		TargetBank = FMath::Clamp(PhysicalBank, -BankLimit, BankLimit) * (1.0f - HoverWeight);
 	}
 
 	CurrentBankAngle = FMath::FInterpTo(CurrentBankAngle, TargetBank, _DeltaSeconds, BankInterpSpeed);
@@ -396,6 +480,7 @@ void ADragon::BeginPlanFromCurrent()
 	FlightPath.bHasStartVelocity = true;
 	FlightPath.bClosed = false;
 	FlightPath.bArriveAtRest = false;
+	FlightPath.bCombat = false;
 	FlightPath.LegStartTime = Now;
 }
 
@@ -422,6 +507,7 @@ void ADragon::StartPatrol()
 		FlightPath.bHasStartVelocity = false;
 		FlightPath.bClosed = false;
 		FlightPath.bArriveAtRest = false;
+		FlightPath.bCombat = false;
 		FlightPath.LegStartTime = GetServerTime();
 	}
 	else
@@ -433,6 +519,7 @@ void ADragon::StartPatrol()
 	{
 		FlightPath.Points.Add(PickNextWaypoint());
 	}
+	RebuildFlightCache();
 
 	SetTimerAt(LegTimerHandle, FlightPath.LegStartTime + GetLegDuration(1), &ADragon::AdvancePatrolLeg);
 }
@@ -448,6 +535,7 @@ void ADragon::AdvancePatrolLeg()
 	FlightPath.Points.RemoveAt(0);
 	FlightPath.bHasStartVelocity = false;
 	FlightPath.Points.Add(PickNextWaypoint());
+	RebuildFlightCache();
 
 	SetTimerAt(LegTimerHandle, FlightPath.LegStartTime + GetLegDuration(1), &ADragon::AdvancePatrolLeg);
 }
@@ -702,9 +790,22 @@ void ADragon::PlanHover()
 	HoverPoint.Z = TargetLocation.Z + HoverHeight;
 
 	BeginPlanFromCurrent();
+	FlightPath.bCombat = true;
+
+	// From far off, fly in at speed (diving if above) and only slow down over
+	// the last stretch
+	const FVector Here = FlightPath.Points[1];
+	if (FVector::Dist2D(Here, HoverPoint) > HoverBrakeDistance * 1.5f)
+	{
+		FVector BrakePoint = HoverPoint - (HoverPoint - Here).GetSafeNormal2D() * HoverBrakeDistance;
+		BrakePoint.Z = HoverPoint.Z;
+		FlightPath.Points.Add(BrakePoint);
+	}
+
 	FlightPath.Points.Add(HoverPoint);
 	FlightPath.bClosed = true;
 	FlightPath.bArriveAtRest = true;
+	RebuildFlightCache();
 
 	HoverAnchor = TargetLocation;
 	LastHoverPlanTime = GetServerTime();
@@ -725,34 +826,202 @@ void ADragon::StartRun()
 
 	const FVector TargetLocation = Target->GetActorLocation();
 
-	FVector Away = (GetActorLocation() - TargetLocation).GetSafeNormal2D();
-	if (Away.IsNearlyZero())
+	BeginPlanFromCurrent();
+	FlightPath.bCombat = true;
+
+	// The run comes in from the dragon's own side of the target
+	const FVector Here = FlightPath.Points[1];
+	const FVector ToTarget = (TargetLocation - Here) * FVector(1.0f, 1.0f, 0.0f);
+	const float FlatDistance = ToTarget.Size();
+	FVector RunDirection = FlatDistance > KINDA_SMALL_NUMBER ? ToTarget / FlatDistance : GetActorForwardVector().GetSafeNormal2D();
+	if (RunDirection.IsNearlyZero())
 	{
-		Away = -GetActorForwardVector().GetSafeNormal2D();
+		RunDirection = FVector::ForwardVector;
 	}
 
-	// Out to the start of the run on the dragon's own side, straight over the
-	// target, and out the far side climbing
-	FVector RunStart = TargetLocation + Away * RunLength;
+	// A dragon already close to the target lines up on a shorter straight
+	// rather than flying away to make room for a full one
+	const float LeadIn = FMath::Clamp(FlatDistance - RunTurnRadius, MinRunLeadIn, FMath::Max(RunLength, MinRunLeadIn));
+
+	// Turn onto the line, straight over the target, and out the far side
+	// climbing
+	FVector RunStart = TargetLocation - RunDirection * LeadIn;
 	RunStart.Z = TargetLocation.Z + RunHeight;
 
 	FVector OverTarget = TargetLocation;
 	OverTarget.Z = TargetLocation.Z + RunHeight;
 
-	FVector RunEnd = TargetLocation - Away * RunLength;
-	RunEnd.Z = TargetLocation.Z + RunHeight * 2.0f;
+	FVector RunEnd = TargetLocation + RunDirection * RunLength;
+	RunEnd.Z = TargetLocation.Z + RunHeight + RunExitClimb;
 
-	BeginPlanFromCurrent();
-	FlightPath.Points.Add(RunStart);
+	if (!AppendTurningPath(RunStart, RunDirection))
+	{
+		FlightPath.Points.Add(RunStart);
+	}
+	const int32 RunStartIndex = FlightPath.Points.Num() - 1;
+
 	FlightPath.Points.Add(OverTarget);
 	FlightPath.Points.Add(RunEnd);
 	FlightPath.bClosed = true;
 	FlightPath.bArriveAtRest = false;
+	RebuildFlightCache();
 
 	RunShotsLeft = RunShots;
 
 	SetTimerAt(StateTimerHandle, GetPathEndTime(), &ADragon::Engage);
-	GetWorldTimerManager().SetTimer(FireTimerHandle, this, &ADragon::RunFire, RunShotInterval, true);
+
+	// Shots only once lined up, not while still turning
+	const float FirstShotDelay = FMath::Max(static_cast<float>(GetWaypointTime(RunStartIndex) - GetServerTime()), KINDA_SMALL_NUMBER);
+	GetWorldTimerManager().SetTimer(FireTimerHandle, this, &ADragon::RunFire, RunShotInterval, true, FirstShotDelay);
+}
+
+bool ADragon::AppendTurningPath(const FVector& _End, const FVector& _EndHeading)
+{
+	// A Dubins path in the flat: leave along a circle tangent to the start
+	// heading, fly the straight tangent line to a circle tangent to the end
+	// heading, and follow that onto the end. Each circle can turn either way,
+	// so there are four candidates and the shortest wins. Sign +1 turns
+	// counterclockwise in the XY plane.
+	const FVector Start = FlightPath.Points.Last();
+	const FVector2D P(Start.X, Start.Y);
+	const FVector2D E(_End.X, _End.Y);
+
+	FVector2D H0 = FVector2D(FlightPath.StartVelocity.X, FlightPath.StartVelocity.Y).GetSafeNormal();
+	if (H0.IsNearlyZero())
+	{
+		const FVector Forward = GetActorForwardVector();
+		H0 = FVector2D(Forward.X, Forward.Y).GetSafeNormal();
+	}
+	const FVector2D H1 = FVector2D(_EndHeading.X, _EndHeading.Y).GetSafeNormal();
+	if (H0.IsNearlyZero() || H1.IsNearlyZero())
+	{
+		return false;
+	}
+
+	// Turn radius goes with speed squared at a fixed bank, so a slow dragon
+	// leaving a hover wheels round tightly and a fast one swings wide
+	const float SpeedRatio = FlightPath.StartVelocity.Size() / FMath::Max(GetCruiseSpeed(), 1.0f);
+	const float R0 = RunTurnRadius * FMath::Clamp(SpeedRatio * SpeedRatio, MinTurnRadiusFraction, MaxTurnRadiusFraction);
+	const float R1 = RunTurnRadius;
+
+	auto Perp = [](const FVector2D& _V) { return FVector2D(-_V.Y, _V.X); };
+	auto AngleOf = [](const FVector2D& _V) { return FMath::Atan2(_V.Y, _V.X); };
+	auto Sweep = [](float _From, float _To, float _Sign)
+	{
+		float Angle = FMath::Fmod(_Sign * (_To - _From), UE_TWO_PI);
+		if (Angle < 0.0f)
+		{
+			Angle += UE_TWO_PI;
+		}
+		// A full circle from rounding is no turn at all
+		return Angle > UE_TWO_PI - 0.01f ? 0.0f : Angle;
+	};
+
+	struct FCandidate
+	{
+		FVector2D C0 = FVector2D::ZeroVector;
+		FVector2D C1 = FVector2D::ZeroVector;
+		float Sign0 = 1.0f;
+		float Sign1 = 1.0f;
+		float Start0 = 0.0f;
+		float Sweep0 = 0.0f;
+		float Start1 = 0.0f;
+		float Sweep1 = 0.0f;
+		float Straight = 0.0f;
+		float Length = TNumericLimits<float>::Max();
+	};
+	FCandidate Best;
+
+	for (const float Sign0 : { 1.0f, -1.0f })
+	{
+		for (const float Sign1 : { 1.0f, -1.0f })
+		{
+			// On a circle turning Sign the heading is Sign * Perp(N), N being
+			// the outward normal, so N = -Sign * Perp(Heading)
+			const FVector2D StartNormal = -Sign0 * Perp(H0);
+			const FVector2D EndNormal = -Sign1 * Perp(H1);
+			const FVector2D C0 = P - StartNormal * R0;
+			const FVector2D C1 = E - EndNormal * R1;
+
+			// The tangent line runs along U from C0 + R0 * N0 to C1 + R1 * N1,
+			// which gives C1 - C0 = Straight * U - K * Perp(U)
+			const FVector2D D = C1 - C0;
+			const float K = R0 * Sign0 - R1 * Sign1;
+			const float DistanceSquared = D.SizeSquared();
+			if (DistanceSquared < K * K)
+			{
+				continue;
+			}
+
+			const float Straight = FMath::Sqrt(DistanceSquared - K * K);
+			const float Theta = AngleOf(D) + FMath::Atan2(K, Straight);
+			const FVector2D U(FMath::Cos(Theta), FMath::Sin(Theta));
+
+			FCandidate Candidate;
+			Candidate.C0 = C0;
+			Candidate.C1 = C1;
+			Candidate.Sign0 = Sign0;
+			Candidate.Sign1 = Sign1;
+			Candidate.Start0 = AngleOf(StartNormal);
+			Candidate.Sweep0 = Sweep(Candidate.Start0, AngleOf(-Sign0 * Perp(U)), Sign0);
+			Candidate.Start1 = AngleOf(-Sign1 * Perp(U));
+			Candidate.Sweep1 = Sweep(Candidate.Start1, AngleOf(EndNormal), Sign1);
+			Candidate.Straight = Straight;
+			Candidate.Length = R0 * Candidate.Sweep0 + Straight + R1 * Candidate.Sweep1;
+
+			if (Candidate.Length < Best.Length)
+			{
+				Best = Candidate;
+			}
+		}
+	}
+
+	if (Best.Length == TNumericLimits<float>::Max())
+	{
+		return false;
+	}
+
+	const float TotalLength = FMath::Max(Best.Length, KINDA_SMALL_NUMBER);
+	float Travelled = 0.0f;
+
+	auto AddPoint = [&](const FVector2D& _Flat)
+	{
+		const float Alpha = FMath::Clamp(Travelled / TotalLength, 0.0f, 1.0f);
+		const FVector Point(_Flat.X, _Flat.Y, FMath::Lerp(Start.Z, _End.Z, Alpha));
+		if (FVector::Dist(Point, FlightPath.Points.Last()) >= MinWaypointSpacing)
+		{
+			FlightPath.Points.Add(Point);
+		}
+	};
+
+	// Evenly spaced points on an arc, so the velocity each one gets (along the
+	// chord between its neighbours) is the arc's own tangent
+	auto AddArc = [&](const FVector2D& _Centre, float _Radius, float _StartAngle, float _Sweep, float _Sign)
+	{
+		const int32 Steps = FMath::CeilToInt(_Sweep / MaxArcStep);
+		for (int32 Step = 1; Step <= Steps; ++Step)
+		{
+			const float Angle = _StartAngle + _Sign * _Sweep * Step / Steps;
+			Travelled += _Radius * _Sweep / Steps;
+			AddPoint(_Centre + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * _Radius);
+		}
+	};
+
+	AddArc(Best.C0, R0, Best.Start0, Best.Sweep0, Best.Sign0);
+	Travelled += Best.Straight;
+	AddPoint(Best.C1 + FVector2D(FMath::Cos(Best.Start1), FMath::Sin(Best.Start1)) * R1);
+	AddArc(Best.C1, R1, Best.Start1, Best.Sweep1, Best.Sign1);
+
+	// The last arc point lands on the end in theory; pin it there exactly
+	if (FlightPath.Points.Num() > 2 && FVector::Dist(FlightPath.Points.Last(), _End) < MinWaypointSpacing)
+	{
+		FlightPath.Points.Last() = _End;
+	}
+	else
+	{
+		FlightPath.Points.Add(_End);
+	}
+	return true;
 }
 
 void ADragon::RunFire()
