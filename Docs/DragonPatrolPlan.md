@@ -22,12 +22,17 @@ Taken from `Content/Georgias_Work/Animals/dragon/` through the editor on
   meshes share the same 119-bone hierarchy (`AllosaurPelvis` at the root,
   `Allosaur*` bones throughout), 17.7k vertices and two material slots
   (`blinn3`, `blinn4`).
-- **Animations share one skeleton through Compatible Skeletons.**
-  `flying_idol_0-30_Skeleton` lists the other four skeletons in its
-  `CompatibleSkeletons`, so anything bound to it can play all five animations.
-  The source FBX files are not available for a clean re-import. The four extra
-  meshes, skeletons and physics assets stay, since their animations still
-  reference them.
+- **All five animations are bound to `flying_idol_0-30_Skeleton`.** They
+  were moved onto it with the editor's **Replace Skeleton** action, which
+  keeps the keyed local bone transforms as they are. The source FBX files are
+  not available for a clean re-import.
+- **Compatible Skeletons does not work for these clips.** It was tried
+  first. It corrects every bone's rotation by the difference between the two
+  skeletons' rest poses (`FSkeletonRemapping`). Each import took its rest pose
+  from its own clip, and the hover meshes' rest pose is far from the flying
+  one, so the hover wings came out bent. The list is now empty.
+- **Four spare imports remain.** The other meshes, skeletons and physics
+  assets are referenced only by each other and can be deleted.
 - **It is big.** At import scale the flying pose is about 61 m by 31 m by 16 m.
   Scale is set on `BP_Dragon` once it can be seen flying.
 - **No animal code applies.** `AAnimalCharacter` and `AAnimalAIController`
@@ -90,8 +95,9 @@ blending.
 
 ## Build steps
 
-1. Fix the skeletons: put the other four skeletons in the
-   `CompatibleSkeletons` list on `flying_idol_0-30_Skeleton`. **Done.**
+1. Fix the skeletons: Replace Skeleton on the four other `_Anim` assets,
+   onto `flying_idol_0-30_Skeleton`. **Done** (first tried with Compatible
+   Skeletons, which bent the hover clips; see above).
 2. C++: `ADragon` with `FDragonFlightPath`, waypoint generation on the server,
    Hermite evaluation and banking on every machine. **Done.**
 3. Build and fix every error. **Done.**

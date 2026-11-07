@@ -35,7 +35,7 @@ Taken from the code and the editor on 2026-11-07.
   `APlayerCharacter::IsDead()` says whether they are down.
 - **There are animations for everything in this pass.** `Flying_to_hover`,
   `Hover_Idol`, `hover_attack` and `flying_attack` all play on the dragon's
-  skeleton (Compatible Skeletons). The mouth is around `AllosaurHead` /
+  skeleton (bound to it with Replace Skeleton). The mouth is around `AllosaurHead` /
   `AllosaurHeadBone0`. The physics asset `flying_idol_0-30_PhysicsAsset` can
   give per-bone hit boxes.
 
