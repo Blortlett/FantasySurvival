@@ -7,9 +7,11 @@
 #include "ArmourItemData.h"
 #include "ArmourComponent.generated.h"
 
-class UHotbarComponent;
 class USkeletalMeshComponent;
 class UStaticMeshComponent;
+class UInventoryComponent;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnArmourChanged);
 
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
 class COOPSURVIVAL_API UArmourComponent : public UActorComponent
@@ -21,10 +23,16 @@ public:
 	UArmourComponent();
 	
 	UFUNCTION(Server, Reliable)
-	void Server_EquipArmour(int32 _SlotIndex);
+	void Server_EquipArmour(UInventoryComponent* _SourceInventory, int32 _SourceSlotIndex);
+	
+	UFUNCTION(Server, Reliable)
+	void Server_UnequipArmour(EArmourEquipmentSlot _ArmourSlot, UInventoryComponent* _DestinationInventory, int32 _DestinationSlotIndex);
 	
 	UFUNCTION(BlueprintPure, Category = "Armour")
 	UArmourItemData* GetEquippedArmour(EArmourEquipmentSlot _Slot) const;
+	
+	UPROPERTY(BlueprintAssignable, Category = "Armour")
+	FOnArmourChanged OnArmourChanged;
 
 protected:
 	// Called when the game starts
@@ -39,10 +47,6 @@ protected:
 	void OnRep_EquippedArmour();
 	
 private:
-	
-	UPROPERTY()
-	TObjectPtr<UHotbarComponent> Hotbar;
-	
 	UPROPERTY()
 	TObjectPtr<USkeletalMeshComponent> CharMesh;
 	

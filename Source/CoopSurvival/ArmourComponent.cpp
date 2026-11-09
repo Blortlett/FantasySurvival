@@ -26,45 +26,105 @@ UArmourComponent::UArmourComponent()
 	
 }
 
-void UArmourComponent::Server_EquipArmour_Implementation(int32 _SlotIndex)
+void UArmourComponent::Server_EquipArmour_Implementation(UInventoryComponent* _SourceInventory, int32 _SourceSlotIndex)
 {
-	UE_LOG(
-		LogTemp,
-		Warning,
-		TEXT("[ArmourDebug] Server_EquipArmour called. Authority: %d, Slot: %d"),
-		GetOwner() ? GetOwner()->HasAuthority() : false,
-		_SlotIndex
-	);
-
+	APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner());
 	
-	if (!IsValid(Hotbar) || !GetOwner() || !GetOwner()->HasAuthority())
+	if (!Character || !Character->HasAuthority() || !IsValid(_SourceInventory))
+	{
+		return;
+	}
+	//Only accept the players backpack or hotbar
+	if (_SourceInventory != Character->GetInventoryComponent() && _SourceInventory != Character->GetHotbarComponent())
 	{
 		return;
 	}
 	
-	if (_SlotIndex != Hotbar->GetActiveSlotIndex())
+	if (_SourceSlotIndex < 0 || _SourceSlotIndex >= _SourceInventory->GetNumSlots())
 	{
 		return;
 	}
 	
-	UArmourItemData* Armour = Cast<UArmourItemData>(Hotbar->GetActiveItem());
+	const FInventorySlot* SourceSlot = _SourceInventory->GetSlot(_SourceSlotIndex);
 	
-	if (!IsValid(Armour))
+	if (!SourceSlot || SourceSlot->IsEmpty())
 	{
 		return;
 	}
 	
-	const int32 Index = GetSlotIndex(Armour->EquipmentSlot);
+	UArmourItemData* NewArmour = Cast<UArmourItemData>(SourceSlot->ItemDef);
 	
-	if (!EquippedArmour.IsValidIndex(Index))
+	if (!IsValid(NewArmour))
 	{
 		return;
 	}
 	
-	//TODO: Replace armour currently occupying the slot (this needs to be reworked later)
-	EquippedArmour[Index] = Armour;
+	const int32 ArmourIndex = GetSlotIndex(NewArmour->EquipmentSlot);
 	
+	if (!EquippedArmour.IsValidIndex(ArmourIndex))
+	{
+		return;
+	}
+	
+	UArmourItemData* PreviousArmour = EquippedArmour[ArmourIndex];
+	
+	if (!_SourceInventory->RemoveItem(_SourceSlotIndex, 1))
+	{
+		return;
+	}
+	
+	if (IsValid(PreviousArmour) && Character->StowItem(PreviousArmour, 1, false) > 0)
+	{
+		_SourceInventory->AddItemToSlot(_SourceSlotIndex, NewArmour, 1);
+		return;
+	}
+	
+	EquippedArmour[ArmourIndex] = NewArmour;
 	RefreshArmourMeshes();
+	OnArmourChanged.Broadcast();
+}
+
+void UArmourComponent::Server_UnequipArmour_Implementation(EArmourEquipmentSlot _ArmourSlot,
+	UInventoryComponent* _DestinationInventory, int32 _DestinationSlotIndex)
+{
+	APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner());
+	
+	if (!Character || !IsValid(_DestinationInventory))
+	{
+		return;
+	}
+	
+	if (_DestinationInventory != Character->GetInventoryComponent() && _DestinationInventory != Character->GetHotbarComponent())
+	{
+		return;
+	}
+	
+	if (_DestinationSlotIndex < 0 || _DestinationSlotIndex >= _DestinationInventory->GetNumSlots())
+	{
+		return;
+	}
+	
+	const int32 ArmourIndex = GetSlotIndex(_ArmourSlot);
+	if (!EquippedArmour.IsValidIndex(ArmourIndex))
+	{
+		return;
+	}
+	
+	UArmourItemData* Item = EquippedArmour[ArmourIndex];
+	if (!IsValid(Item))
+	{
+		return;
+	}
+	
+	//Clear EquippedArmour after confirming the item has moved
+	if (_DestinationInventory->AddItemToSlot(_DestinationSlotIndex, Item, 1) != 1)
+	{
+		return;
+	}
+	
+	EquippedArmour[ArmourIndex] = nullptr;
+	RefreshArmourMeshes();
+	OnArmourChanged.Broadcast();
 }
 
 UArmourItemData* UArmourComponent::GetEquippedArmour(EArmourEquipmentSlot _Slot) const
@@ -85,6 +145,7 @@ void UArmourComponent::GetLifetimeReplicatedProps(TArray<class FLifetimeProperty
 void UArmourComponent::OnRep_EquippedArmour()
 {
 	RefreshArmourMeshes();
+	OnArmourChanged.Broadcast();
 }
 
 void UArmourComponent::RefreshArmourMeshes()
@@ -187,7 +248,6 @@ void UArmourComponent::BeginPlay()
 	}
 	
 	CharMesh = Character->GetMesh();
-	Hotbar = Character->FindComponentByClass<UHotbarComponent>();
 	
 	if (!IsValid(CharMesh))
 	{

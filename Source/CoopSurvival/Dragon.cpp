@@ -24,7 +24,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogDragon, Log, All);
 namespace
 {
 	// Gravity used for the bank angle and for diving, in cm/s²
-	constexpr float Gravity = 980.0f;
+	constexpr float DragonGravity = 980.0f;
 
 	// Server tick rate when nobody is watching from the server itself
 	constexpr float DedicatedServerTickInterval = 0.1f;
@@ -217,7 +217,7 @@ void ADragon::RebuildFlightCache()
 		const float Drop = Points[Index - 1].Z - Points[Index].Z;
 		const float Length = FVector::Dist(Points[Index - 1], Points[Index]);
 
-		float Speed = FMath::Sqrt(FMath::Max(Previous * Previous + 2.0f * Gravity * DiveSpeedGain * Drop, 0.0f));
+		float Speed = FMath::Sqrt(FMath::Max(Previous * Previous + 2.0f * DragonGravity * DiveSpeedGain * Drop, 0.0f));
 		if (Speed > Cruise && DiveSpeedFalloff > KINDA_SMALL_NUMBER)
 		{
 			Speed = Cruise + (Speed - Cruise) * FMath::Exp(-Length / DiveSpeedFalloff);
@@ -382,7 +382,7 @@ void ADragon::ApplyFlight(float _DeltaSeconds)
 		// Rate of change of heading, positive turning right. The bank a flyer
 		// needs for that turn satisfies tan(roll) = speed * yawRate / g.
 		const float YawRate = (Velocity.X * Acceleration.Y - Velocity.Y * Acceleration.X) / FlatSpeedSquared;
-		const float PhysicalBank = FMath::RadiansToDegrees(FMath::Atan(FlatSpeed * YawRate / Gravity));
+		const float PhysicalBank = FMath::RadiansToDegrees(FMath::Atan(FlatSpeed * YawRate / DragonGravity));
 		const float BankLimit = FlightPath.bCombat ? CombatMaxBankAngle : MaxBankAngle;
 		TargetBank = FMath::Clamp(PhysicalBank, -BankLimit, BankLimit) * (1.0f - HoverWeight);
 	}

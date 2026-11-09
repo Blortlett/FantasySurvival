@@ -1233,7 +1233,7 @@ void APlayerCharacter::UsePrimary()
 		{
 			UE_LOG(LogTemp, Warning, TEXT("[ArmourDebug] Armour detected; requesting equip"));
 			
-			ArmourComponent->Server_EquipArmour(HotbarComponent->GetActiveSlotIndex());
+			ArmourComponent->Server_EquipArmour(HotbarComponent, HotbarComponent->GetActiveSlotIndex());
 			
 			return;
 		}

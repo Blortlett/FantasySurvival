@@ -10,6 +10,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Components/TextBlock.h"
+#include "ArmourComponent.h"
+#include "GameFramework/Pawn.h"
 
 void USlotWidget::NativeOnInitialized()
 {
@@ -232,10 +234,39 @@ bool USlotWidget::NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent
     SetDropHighlightVisible(false);
 
     const UItemDragDropOperation* DragOp = Cast<UItemDragDropOperation>(InOperation);
+    if (!DragOp)
+    {
+        return false;
+    }
+    //Armour checks
+    if (DragOp->bIsEquippedArmour)
+    {
+        UInventoryComponent* DestinationInventory = GetOwningInventory();
+        const int32 DestinationSlotIndex = GetSlotIndex();
+        
+        if (!IsValid(DestinationInventory) || DestinationSlotIndex < 0)
+        {
+            return false;
+        }
+        
+        APawn* Pawn = GetOwningPlayerPawn();
+        UArmourComponent* ArmourComponent = Pawn ? Pawn->FindComponentByClass<UArmourComponent>() : nullptr;
+        
+        if (!IsValid(ArmourComponent))
+        {
+            return false;
+        }
+        
+        ArmourComponent->Server_UnequipArmour(DragOp->ArmourSlot, DestinationInventory, DestinationSlotIndex);
+        return true;
+    }
+    
     if (!DragOp || DragOp->SourceSlotIndex < 0 || SlotIndex < 0)
     {
         return false;
     }
+    
+    
 
     // Dropped back where it came from. Handled, so the operation completes
     // normally instead of being reported as cancelled. The inventories have to

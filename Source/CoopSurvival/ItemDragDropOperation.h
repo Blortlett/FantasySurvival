@@ -4,11 +4,13 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/DragDropOperation.h"
+#include "ArmourItemData.h"
 #include "ItemDragDropOperation.generated.h"
 
 class UInventoryComponent;
 class UItemDefinition;
 class USlotWidget;
+enum class EArmourEquipmentSlot :uint8;
 
 /**
  * Payload carried while an item is being dragged between inventory slots.
@@ -43,4 +45,12 @@ public:
     // for the duration of the drag.
     UPROPERTY(BlueprintReadOnly, Category = "Inventory")
     TObjectPtr<USlotWidget> SourceSlot = nullptr;
+    
+    //Equippable armours
+    //This helps return the armour items to the player inventory when dragging out
+    UPROPERTY(BlueprintReadOnly, Category = "Armour")
+    bool bIsEquippedArmour = false;
+    
+    UPROPERTY(BlueprintReadOnly, Category = "Armour")
+    EArmourEquipmentSlot ArmourSlot = EArmourEquipmentSlot::Head;
 };
