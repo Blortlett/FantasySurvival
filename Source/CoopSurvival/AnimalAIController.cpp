@@ -7,6 +7,7 @@
 
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISense_Sight.h"
 
 #include "NavigationSystem.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -55,16 +56,41 @@ void AAnimalAIController::OnPossess(APawn* _Pawn)
 		StateEnteredSeconds = World->GetTimeSeconds();
 	}
 
-	GetWorldTimerManager().SetTimer(DecisionTimerHandle, this, &AAnimalAIController::RunDecision, DecisionInterval, true);
+	// A dormant animal costs nothing until it is hit. The pawn announces WAKING,
+	// which starts everything below.
+	if (ThisAnimal->GetCurrentState() == EAnimalState::DORMANT)
+	{
+		SetSightEnabled(false);
+		SetActorTickEnabled(false);
+		return;
+	}
+
+	StartThinking();
 
 	// The pawn already reads IDLE, and EnterState ignores a transition into the
 	// state it is already in, so the enter handler is run directly
 	EnterIdle();
 }
 
+void AAnimalAIController::StartThinking()
+{
+	SetSightEnabled(true);
+	SetActorTickEnabled(true);
+
+	GetWorldTimerManager().SetTimer(DecisionTimerHandle, this, &AAnimalAIController::RunDecision, DecisionInterval, true);
+}
+
+void AAnimalAIController::SetSightEnabled(bool _bEnabled)
+{
+	if (!IsValid(AnimalPerception)) { return; }
+
+	AnimalPerception->SetSenseEnabled(UAISense_Sight::StaticClass(), _bEnabled);
+}
+
 void AAnimalAIController::OnUnPossess()
 {
 	GetWorldTimerManager().ClearTimer(DecisionTimerHandle);
+	GetWorldTimerManager().ClearTimer(WakeTimerHandle);
 
 	if (IsValid(ThisAnimal))
 	{
@@ -751,17 +777,70 @@ void AAnimalAIController::EnterDead()
 	StopMovement();
 
 	GetWorldTimerManager().ClearTimer(DecisionTimerHandle);
+	GetWorldTimerManager().ClearTimer(WakeTimerHandle);
 
 	// Collision, ragdoll and the corpse itself are phase 6
 }
 
+void AAnimalAIController::EnterWaking()
+{
+	StopMovement();
+
+	if (const UWorld* World = GetWorld())
+	{
+		StateEnteredSeconds = World->GetTimeSeconds();
+	}
+
+	GetWorldTimerManager().SetTimer(WakeTimerHandle, this, &AAnimalAIController::FinishWaking,
+		FMath::Max(ThisAnimal->WakeDuration, KINDA_SMALL_NUMBER), false);
+}
+
+void AAnimalAIController::FinishWaking()
+{
+	if (!IsValid(ThisAnimal) || ThisAnimal->GetCurrentState() != EAnimalState::WAKING) { return; }
+
+	StartThinking();
+
+	// Whatever woke it is the target, as if just seen. The attacker can be
+	// standing behind it, outside the vision cone, and would otherwise be
+	// ignored. A projectile's damage is credited to whoever fired it.
+	AActor* Attacker = ThisAnimal->GetLastAttacker();
+	APawn* AttackerPawn = Cast<APawn>(Attacker);
+
+	if (!IsValid(AttackerPawn) && IsValid(Attacker))
+	{
+		AttackerPawn = Attacker->GetInstigator();
+	}
+
+	if (!IsValid(AttackerPawn))
+	{
+		EnterState(EAnimalState::IDLE);
+		return;
+	}
+
+	CurrentTarget = AttackerPawn;
+	LastKnownTargetLocation = AttackerPawn->GetActorLocation();
+
+	if (const UWorld* World = GetWorld())
+	{
+		LastSeenSeconds = World->GetTimeSeconds();
+	}
+
+	// The wake stands in for ALERT's pause, so the behaviour type decides at once
+	ResolveAlert();
+}
+
 void AAnimalAIController::HandleAnimalStateChanged(EAnimalState _PreviousState, EAnimalState _NewState)
 {
-	// Death is decided by the health component on the pawn, so it arrives here
-	// as an announcement rather than through EnterState
+	// Death and waking are both decided by the health component on the pawn, so
+	// they arrive here as announcements rather than through EnterState
 	if (_NewState == EAnimalState::DEAD)
 	{
 		EnterDead();
+	}
+	else if (_NewState == EAnimalState::WAKING)
+	{
+		EnterWaking();
 	}
 }
 

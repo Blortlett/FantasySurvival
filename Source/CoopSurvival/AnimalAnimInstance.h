@@ -9,6 +9,7 @@
 
 class AAnimalCharacter;
 class UAnimMontage;
+class UAnimSequenceBase;
 
 /**
  * Anim data for every animal rig.
@@ -75,10 +76,42 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Combat")
 	TObjectPtr<UAnimMontage> AttackMontage;
 
+	// Played through MontageSlot as a montage built on the fly, when no
+	// AttackMontage is set. Saves authoring a montage asset for a plain swing.
+	UPROPERTY(EditDefaultsOnly, Category = "Combat")
+	TObjectPtr<UAnimSequenceBase> AttackAnimation;
+
 	UFUNCTION()
 	void HandleAnimalAttack();
 
+	//
+	// Dormancy
+	//
+
+	// The clip that takes a dormant animal from its disguise to its full form.
+	// Held on its first frame through DORMANT and played out through WAKING, so
+	// the disguise is the first frame of the wake.
+	UPROPERTY(EditDefaultsOnly, Category = "Dormancy")
+	TObjectPtr<UAnimSequenceBase> WakeAnimation;
+
+	// The slot node the AnimGraph plays montages through. The wake and the
+	// attack both use it.
+	UPROPERTY(EditDefaultsOnly, Category = "Montage")
+	FName MontageSlot = TEXT("DefaultSlot");
+
+	// How long the wake takes to hand back to the graph once it has played out
+	UPROPERTY(EditDefaultsOnly, Category = "Dormancy", meta = (ClampMin = "0.0"))
+	float WakeBlendOutTime = 0.25f;
+
 private:
+	// Holds, plays or drops the wake to match CurrentState
+	void UpdateWakeAnimation();
+
+	// The montage WakeAnimation was wrapped in, kept so it can be paused,
+	// resumed and stopped
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> WakeMontage;
+
 	// Picks up the pawn and moves the attack binding onto it. Safe to call
 	// repeatedly: the owner isn't always there on the first update, and this
 	// instance can outlive the pawn it was built against.

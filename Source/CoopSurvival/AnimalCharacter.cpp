@@ -56,10 +56,34 @@ void AAnimalCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(AAnimalCharacter, AttackCounter);
 }
 
+void AAnimalCharacter::PostInitializeComponents()
+{
+	// Set directly on every machine rather than through SetState: nothing has
+	// replicated yet, and a client that waited for it would draw the default
+	// pose first. A late joiner whose copy is already awake gets the real state
+	// through OnRep straight after. Before Super, because that is where the
+	// pawn spawns its controller, which reads the state on possession.
+	if (bStartsDormant)
+	{
+		CurrentState = EAnimalState::DORMANT;
+	}
+
+	Super::PostInitializeComponents();
+}
+
 // Called when the game starts or when spawned
 void AAnimalCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	UpdateMovementForState();
+
+	// Nothing about a dormant animal changes until it is hit, so it has nothing
+	// to send. A connection that becomes relevant still gets one initial update.
+	if (HasAuthority() && CurrentState == EAnimalState::DORMANT)
+	{
+		SetNetDormancy(DORM_DormantAll);
+	}
 
 	// Bind AnimalDeath() function to the HealthComponent's OnDeath event
 	if (HealthComponent)
@@ -82,6 +106,13 @@ void AAnimalCharacter::SetState(EAnimalState _NewState)
 	if (!HasAuthority()) { return; }
 
 	if (CurrentState == _NewState) { return; }
+
+	// Only a dormant animal is net dormant, and any change ends that: woken
+	// before the write, so the new state is sent rather than held back
+	if (NetDormancy != DORM_Awake)
+	{
+		SetNetDormancy(DORM_Awake);
+	}
 
 	const EAnimalState PreviousState = CurrentState;
 	CurrentState = _NewState;
@@ -106,10 +137,22 @@ void AAnimalCharacter::ApplyStateChange(EAnimalState _PreviousState)
 {
 	OnAnimalStateChanged.Broadcast(_PreviousState, CurrentState);
 
+	UpdateMovementForState();
+
 	if (CurrentState == EAnimalState::DEAD)
 	{
 		StartDeathPresentation();
 	}
+}
+
+void AAnimalCharacter::UpdateMovementForState()
+{
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	if (!IsValid(Movement)) { return; }
+
+	// A dormant animal stands where it was placed, so its movement has nothing
+	// to simulate
+	Movement->SetComponentTickEnabled(CurrentState != EAnimalState::DORMANT);
 }
 
 void AAnimalCharacter::TriggerAttack()
@@ -136,6 +179,13 @@ void AAnimalCharacter::AnimalHit(AActor* _Attacker)
 	// Remembered whatever the disposition is: a fleeing deer runs from the
 	// thing that shot it, not from whoever happens to be nearest.
 	LastAttacker = _Attacker;
+
+	// The first hit wakes a dormant animal. The controller sees WAKING go past
+	// and takes it from there.
+	if (CurrentState == EAnimalState::DORMANT)
+	{
+		SetState(EAnimalState::WAKING);
+	}
 
 	if (BehaviourType == EAnimalBehaviourType::PROVOCABLE)
 	{
