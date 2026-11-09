@@ -17,7 +17,9 @@ enum class EAnimalState : uint8
     RUN_AWAY,
     ROAR,
     DEAD,
-    ALERT // Stopped and facing a stimulus, working out what to do about it
+    ALERT, // Stopped and facing a stimulus, working out what to do about it
+    DORMANT, // Disguised as part of the world. Senses nothing until it is hit.
+    WAKING // Coming out of DORMANT. Decides nothing until it has finished.
 };
 
 UENUM(BlueprintType)

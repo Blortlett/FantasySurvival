@@ -30,6 +30,70 @@ void UAnimalAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 	IsMoving = GroundSpeed > MovingSpeedThreshold;
 
 	CurrentState = OwningAnimal->GetCurrentState();
+
+	UpdateWakeAnimation();
+}
+
+void UAnimalAnimInstance::UpdateWakeAnimation()
+{
+	if (!IsValid(WakeAnimation)) { return; }
+
+	FAnimMontageInstance* WakeInstance = IsValid(WakeMontage) ? GetActiveInstanceForMontage(WakeMontage) : nullptr;
+
+	// A wake that is stopping is as good as gone
+	if (WakeInstance != nullptr && !WakeInstance->IsActive())
+	{
+		WakeInstance = nullptr;
+	}
+
+	switch (CurrentState)
+	{
+		case EAnimalState::DORMANT:
+		{
+			if (WakeInstance != nullptr) { return; }
+
+			// No blend in, so the graph's own pose is never drawn for a frame
+			WakeMontage = PlaySlotAnimationAsDynamicMontage(WakeAnimation, MontageSlot, 0.0f, WakeBlendOutTime);
+
+			if (IsValid(WakeMontage))
+			{
+				Montage_Pause(WakeMontage);
+			}
+			return;
+		}
+
+		case EAnimalState::WAKING:
+		{
+			if (WakeInstance == nullptr)
+			{
+				// Joined mid-wake, never having held the disguise: plays the
+				// whole wake from the start. A copy that did hold it has already
+				// played it out — the clip and the server's wake timer end
+				// together, so WAKING can still be current here while the wake
+				// blends out.
+				if (!IsValid(WakeMontage))
+				{
+					WakeMontage = PlaySlotAnimationAsDynamicMontage(WakeAnimation, MontageSlot, 0.0f, WakeBlendOutTime);
+				}
+			}
+			else if (!WakeInstance->IsPlaying())
+			{
+				Montage_Resume(WakeMontage);
+			}
+			return;
+		}
+
+		default:
+		{
+			// A wake still held on its first frame means this copy never saw
+			// WAKING: a late joiner whose animal was already awake
+			if (WakeInstance != nullptr && !WakeInstance->IsPlaying())
+			{
+				Montage_Stop(WakeBlendOutTime, WakeMontage);
+			}
+			return;
+		}
+	}
 }
 
 void UAnimalAnimInstance::NativeUninitializeAnimation()
@@ -66,10 +130,15 @@ void UAnimalAnimInstance::ResolveOwner()
 
 void UAnimalAnimInstance::HandleAnimalAttack()
 {
-	if (!IsValid(AttackMontage)) { return; }
-
 	// Whether the swing lands was settled on the server, on its own windup
 	// timer — this is only the picture of it, so restarting the montage on a
 	// second swing costs nothing and never drops a hit.
-	Montage_Play(AttackMontage);
+	if (IsValid(AttackMontage))
+	{
+		Montage_Play(AttackMontage);
+	}
+	else if (IsValid(AttackAnimation))
+	{
+		PlaySlotAnimationAsDynamicMontage(AttackAnimation, MontageSlot, 0.15f, 0.25f);
+	}
 }

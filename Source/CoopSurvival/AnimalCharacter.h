@@ -160,6 +160,20 @@ public:
 	float SafeDistance = 2500.0f;
 
 	//
+	// Dormancy. An ambusher that sits disguised until something hits it.
+	//
+
+	// Starts in DORMANT: no perception, no decisions, no movement, and the actor
+	// net dormant. The first hit moves it to WAKING.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Dormancy")
+	bool bStartsDormant = false;
+
+	// How long WAKING lasts before the animal goes after whoever hit it. Matches
+	// the length of the wake animation.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Dormancy", meta = (ClampMin = "0.0", EditCondition = "bStartsDormant"))
+	float WakeDuration = 1.0f;
+
+	//
 	// Death
 	//
 
@@ -208,8 +222,15 @@ public:
 	UHealthComponent* HealthComponent;
 
 protected:
+	// Puts a dormant animal into DORMANT on every machine before anything
+	// replicates, so no client draws a frame of the waking pose.
+	virtual void PostInitializeComponents() override;
+
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
+
+	// Movement only ticks while the animal is awake. Runs on every machine.
+	void UpdateMovementForState();
 
 	UFUNCTION()
 	void AnimalDeath(AActor* _Attacker);

@@ -201,6 +201,21 @@ protected:
 
 	void EnterDead();
 
+	// Dormancy. A dormant animal's controller does nothing at all: no decision
+	// timer, no tick, no sight. All three start when it wakes.
+	void EnterWaking();
+
+	// WAKING is over. Goes after whoever hit it, or back to wandering if they
+	// are gone.
+	void FinishWaking();
+
+	// Starts the decision timer, the tick and sight
+	void StartThinking();
+
+	void SetSightEnabled(bool _bEnabled);
+
+	FTimerHandle WakeTimerHandle;
+
 	// The one place a behaviour type decides anything
 	void ResolveAlert();
 
