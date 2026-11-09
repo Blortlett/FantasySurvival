@@ -955,6 +955,16 @@ void APlayerCharacter::Server_QuickMoveItem_Implementation(UInventoryComponent* 
 	if (!Slot || Slot->IsEmpty() || Slot->ItemDef != _ExpectedItem) { return; }
 
 	const bool bFromOwn = _Source == InventoryComponent || _Source == HotbarComponent;
+	
+	if (bFromOwn && Cast<UArmourItemData>(_ExpectedItem))
+	{
+		if (IsValid(ArmourComponent))
+		{
+			ArmourComponent->Server_EquipArmour(_Source, _SlotIndex);
+		}
+		
+		return;
+	}
 
 	// Where the stack goes, in order. Each destination still decides for itself
 	// whether it takes the item, through MoveSlotInto's CanTransferFrom and the

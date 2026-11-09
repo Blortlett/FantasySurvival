@@ -26,6 +26,7 @@ public:
 protected:
 	virtual bool NativeOnDrop(const FGeometry& _Geometry, const FDragDropEvent& _Event, UDragDropOperation* _Operation) override;
 	virtual void NativeOnDragDetected(const FGeometry& _InGeometry, const FPointerEvent& _InMouseEvent, UDragDropOperation*& _OutOperation) override;
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& _InGeometry, const FPointerEvent& _InMouseEvent) override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	

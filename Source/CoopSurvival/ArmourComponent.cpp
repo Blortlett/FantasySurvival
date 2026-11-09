@@ -89,17 +89,7 @@ void UArmourComponent::Server_UnequipArmour_Implementation(EArmourEquipmentSlot 
 {
 	APlayerCharacter* Character = Cast<APlayerCharacter>(GetOwner());
 	
-	if (!Character || !IsValid(_DestinationInventory))
-	{
-		return;
-	}
-	
-	if (_DestinationInventory != Character->GetInventoryComponent() && _DestinationInventory != Character->GetHotbarComponent())
-	{
-		return;
-	}
-	
-	if (_DestinationSlotIndex < 0 || _DestinationSlotIndex >= _DestinationInventory->GetNumSlots())
+	if (!Character)
 	{
 		return;
 	}
@@ -116,10 +106,27 @@ void UArmourComponent::Server_UnequipArmour_Implementation(EArmourEquipmentSlot 
 		return;
 	}
 	
-	//Clear EquippedArmour after confirming the item has moved
-	if (_DestinationInventory->AddItemToSlot(_DestinationSlotIndex, Item, 1) != 1)
+	if (_DestinationSlotIndex == INDEX_NONE)
 	{
-		return;
+		if (_DestinationInventory != nullptr || Character->StowItem(Item, 1, false) > 0)
+		{
+			return;
+		}
+	}
+	else
+	{
+		if (!IsValid(_DestinationInventory) 
+			|| (_DestinationInventory != Character->GetInventoryComponent() && _DestinationInventory != Character->GetHotbarComponent()) 
+			|| _DestinationSlotIndex < 0 
+			|| _DestinationSlotIndex >= _DestinationInventory->GetNumSlots())
+		{
+			return;
+		}
+		//Clear EquippedArmour after confirming the item has moved
+		if (_DestinationInventory->AddItemToSlot(_DestinationSlotIndex, Item, 1) != 1)
+		{
+			return;
+		}
 	}
 	
 	EquippedArmour[ArmourIndex] = nullptr;
@@ -262,12 +269,17 @@ void UArmourComponent::BeginPlay()
 		//Static mesh assignment
 		UStaticMeshComponent* StaticComponent = NewObject<UStaticMeshComponent>(GetOwner(), *FString::Printf(TEXT("ArmourStatic_%d"), i));
 		
+		//Helmet mesh check so we can hide the helmet
+		const bool bIsHelmetSlot = i == GetSlotIndex(EArmourEquipmentSlot::Head);
+		
 		StaticComponent->SetupAttachment(CharMesh);
 		StaticComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		StaticComponent->SetGenerateOverlapEvents(false);
 		StaticComponent->SetVisibility(false);
 		StaticComponent->SetOwnerNoSee(false);
+		StaticComponent->SetOwnerNoSee(bIsHelmetSlot);
 		StaticComponent->SetOnlyOwnerSee(false);
+		
 		
 		StaticComponent->RegisterComponent();
 		
@@ -281,6 +293,7 @@ void UArmourComponent::BeginPlay()
 		SkeletalComponent->SetGenerateOverlapEvents(false);
 		SkeletalComponent->SetVisibility(false);
 		SkeletalComponent->SetOwnerNoSee(false);
+		StaticComponent->SetOwnerNoSee(bIsHelmetSlot);
 		SkeletalComponent->SetOnlyOwnerSee(false);
 		
 		SkeletalComponent->SetLeaderPoseComponent(CharMesh);

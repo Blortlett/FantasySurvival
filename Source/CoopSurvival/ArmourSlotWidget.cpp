@@ -44,6 +44,21 @@ void UArmourSlotWidget::NativeOnDragDetected(const FGeometry& _InGeometry, const
 	Drag->ArmourSlot = EquipmentType;
 }
 
+FReply UArmourSlotWidget::NativeOnMouseButtonDown(const FGeometry& _InGeometry, const FPointerEvent& _InMouseEvent)
+{
+	if (_InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
+	{
+		if (!IsSlotEmpty() && IsValid(ArmourComponent))
+		{
+			ArmourComponent->Server_UnequipArmour(EquipmentType, nullptr, INDEX_NONE);
+		}
+		
+		return FReply::Handled();
+	}
+	
+	return Super::NativeOnMouseButtonDown(_InGeometry, _InMouseEvent);
+}
+
 void UArmourSlotWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
