@@ -46,14 +46,25 @@ Taken from the code and the editor on 2026-11-10.
       such as random picks or pitch variation.
   - Everything above is in sound class `Effects`, so the options volume
     slider covers it.
-  - Two attenuations, both a **capsule**: half height 900 m, radius 15 m,
-    Natural Sound falloff over 105 m, then silent. Full volume within 15 m of
-    the vertical line through the dragon, fading out by 120 m, at any height
-    up to 900 m. A sphere can't do this: with the dragon high up, the
-    straight-line distance barely changes as you walk around under it.
-    - `A_DragonAttenuation` (roar, breath, fireball): -30 dB at the edge.
+  - Two short-range attenuations, both a **capsule**: half height 900 m,
+    radius 15 m, Natural Sound falloff over 105 m, then silent. Full volume
+    within 15 m of the vertical line through the dragon, fading out by 120 m,
+    at any height up to 900 m. A sphere can't do this: with the dragon high
+    up, the straight-line distance barely changes as you walk around under
+    it.
+    - `A_DragonAttenuation` (breath, fireball): -30 dB at the edge.
     - `A_DragonFlapAttenuation` (flaps only): -18 dB at the edge, so the
-      flaps carry further than the rest.
+      flaps carry further than the breath and fireball.
+  - `A_DragonRoarAttenuation` (roar only) is meant to be heard across the
+    map. It's a **sphere**: full volume within 50 m, then Natural Sound
+    falloff to -30 dB at 2 km, then silent. At that range the dragon's height
+    makes little difference, so a capsule isn't needed. Air absorption is on:
+    the low-pass filter closes from 20 kHz at 100 m to 1.5 kHz at 2 km, so a
+    distant roar sounds distant and muffled rather than just quieter. The
+    2 km edge matches the dragon's net cull distance (`SetNetCullDistanceSquared`,
+    2000 m). A client further away than that doesn't have the dragon actor,
+    so it can't hear the roar. If the 2 km production map needs the roar
+    everywhere, that becomes a separate replication question.
   - The flap cues have `VolumeMultiplier` 4, the most a sound can be boosted
     (a source's volume is capped at 4×). Play-testing found the flaps barely
     audible next to the roar and breath: they're short, low whooshes, which
@@ -283,9 +294,9 @@ range, dB Attenuation At Max for how quiet it gets near the edge.
 - **Fast flaps sound samey.** The fast source is one flap repeated. If the
   modulator isn't enough, a few more fast flaps can be pitched or EQ'd in
   Blender and added to the cue's Random node, with no code change.
-- **The roar may be too short-ranged.** A roar is the one sound people expect
-  to carry. It shares the 120 m attenuation for now. A second, wider
-  attenuation is an editor change only.
+- **The roar's range is capped by relevancy.** It carries to 2 km, the
+  dragon's net cull distance. Past that, a client doesn't have the dragon to
+  play it from.
 - **The fireball recording is 8 s long.** If most of that is tail, it will
   pile up at one shot every 2.5 s. Trimming it, or a cue with a shorter
   fade, is an editor change.

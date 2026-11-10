@@ -2,10 +2,8 @@
 
 #include "Dragon.h"
 
-#include "Camera/PlayerCameraManager.h" // TEMP DEBUG: dragon audio
 #include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
-#include "Kismet/GameplayStatics.h" // TEMP DEBUG: dragon audio
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "DragonAnimInstance.h"
@@ -314,19 +312,6 @@ namespace
 {
 	void PlayOn(UAudioComponent* _Audio, USoundBase* _Sound)
 	{
-		// TEMP DEBUG: dragon audio
-		{
-			FVector Cam = FVector::ZeroVector;
-			if (APlayerCameraManager* CameraManager = UGameplayStatics::GetPlayerCameraManager(_Audio, 0))
-			{
-				Cam = CameraManager->GetCameraLocation();
-			}
-			const FVector Offset = _Audio->GetComponentLocation() - Cam;
-			UE_LOG(LogDragon, Warning, TEXT("AUDIODBG %s sound=%s comp=%s registered=%d flat=%.0fm vert=%.0fm rot=%s"),
-				*GetNameSafe(_Audio->GetOwner()), *GetNameSafe(_Sound), *_Audio->GetName(), _Audio->IsRegistered() ? 1 : 0,
-				Offset.Size2D() / 100.0f, Offset.Z / 100.0f, *_Audio->GetComponentRotation().ToString());
-		}
-
 		if (!IsValid(_Sound))
 		{
 			return;
@@ -335,18 +320,11 @@ namespace
 		_Audio->Stop();
 		_Audio->SetSound(_Sound);
 		_Audio->Play();
-
-		// TEMP DEBUG: dragon audio
-		UE_LOG(LogDragon, Warning, TEXT("AUDIODBG   playing=%d active=%d"), _Audio->IsPlaying() ? 1 : 0, _Audio->IsActive() ? 1 : 0);
 	}
 }
 
 void ADragon::PlayWingFlap()
 {
-	// TEMP DEBUG: dragon audio
-	UE_LOG(LogDragon, Warning, TEXT("AUDIODBG %s PlayWingFlap netmode=%d dead=%d combat=%d"),
-		*GetName(), static_cast<int32>(GetNetMode()), bIsDead ? 1 : 0, FlightPath.bCombat ? 1 : 0);
-
 	if (bIsDead || GetNetMode() == NM_DedicatedServer)
 	{
 		return;
@@ -360,12 +338,6 @@ void ADragon::PlayWingFlap()
 void ADragon::UpdateAudio()
 {
 	const bool bInCombat = FlightPath.bCombat && !bIsDead;
-	if (bInCombat != bWasInCombat)
-	{
-		// TEMP DEBUG: dragon audio
-		UE_LOG(LogDragon, Warning, TEXT("AUDIODBG %s combat %d -> %d netmode=%d"),
-			*GetName(), bWasInCombat ? 1 : 0, bInCombat ? 1 : 0, static_cast<int32>(GetNetMode()));
-	}
 	if (bInCombat && !bWasInCombat)
 	{
 		PlayOn(RoarAudio, RoarSound);
