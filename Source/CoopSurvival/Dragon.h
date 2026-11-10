@@ -9,12 +9,14 @@
 
 class APlayerCharacter;
 class UAnimSequence;
+class UAudioComponent;
 class UHealthComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
 class UPointLightComponent;
 class UProjectileAttackData;
 class USkeletalMeshComponent;
+class USoundBase;
 class USphereComponent;
 
 // The stretch of flight a client needs to fly on its own.
@@ -89,6 +91,13 @@ struct FDragonFlightPath
  * Animation is picked on each machine by UDragonAnimInstance from the flight
  * itself and from AttackCounter, so nothing about it is replicated beyond
  * that counter.
+ *
+ * Audio (Docs/DragonAudioPlan.md) is worked out on each machine with a player
+ * from state it already has: a wing flap at each Flap notify the anim instance
+ * passes, a roar when FlightPath.bCombat comes on, the breath sound while
+ * IsBreathingFire, and a cast HoverFireDelay after each AttackCounter change.
+ * Every audio component keeps an absolute world rotation, because the shared
+ * attenuation is a tall upright capsule that must not bank with the body.
  */
 UCLASS()
 class COOPSURVIVAL_API ADragon : public APawn
@@ -140,6 +149,11 @@ public:
 	// starts a new attack on them.
 	void DevForceTarget(APlayerCharacter* _Player);
 
+	// Plays one wing flap, the combat set while FlightPath.bCombat. Called by
+	// the anim instance at each Flap notify. Does nothing on a dedicated
+	// server.
+	void PlayWingFlap();
+
 	//
 	// Animation, read by UDragonAnimInstance
 	//
@@ -170,6 +184,11 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation", meta = (ClampMin = "0.0", Units = "s"))
 	float BreathMouthOpenTime = 0.4f;
 
+	// Name of the skeleton notify placed on each downstroke in the clips. The
+	// anim instance reads these as markers and calls PlayWingFlap.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Audio")
+	FName FlapNotifyName = TEXT("Flap");
+
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
 	TObjectPtr<USphereComponent> Body;
@@ -188,6 +207,24 @@ protected:
 	// Blueprint is the full brightness it fades up to.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
 	TObjectPtr<UPointLightComponent> BreathLight;
+
+	// Two flap players, alternated, so a flap never cuts off the tail of the
+	// one before
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
+	TObjectPtr<UAudioComponent> FlapAudioA;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
+	TObjectPtr<UAudioComponent> FlapAudioB;
+
+	// At the mouth, moved onto the socket in BeginPlay as BreathEffect is
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
+	TObjectPtr<UAudioComponent> RoarAudio;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
+	TObjectPtr<UAudioComponent> BreathAudio;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
+	TObjectPtr<UAudioComponent> FireballAudio;
 
 	//
 	// Patrol
@@ -404,6 +441,33 @@ protected:
 	float BreathLightFadeTime = 0.2f;
 
 	//
+	// Audio
+	//
+
+	// Wing flaps on patrol
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Audio")
+	TObjectPtr<USoundBase> FlapSound;
+
+	// Wing flaps while the flight plan is a combat one
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Audio")
+	TObjectPtr<USoundBase> CombatFlapSound;
+
+	// On going from patrol to combat
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Audio")
+	TObjectPtr<USoundBase> RoarSound;
+
+	// While fire comes out on a strafing run
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Audio")
+	TObjectPtr<USoundBase> BreathSound;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Audio", meta = (ClampMin = "0.0", Units = "s"))
+	float BreathSoundFadeOutTime = 0.4f;
+
+	// As each hover attack's projectile leaves the mouth
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Audio")
+	TObjectPtr<USoundBase> FireballSound;
+
+	//
 	// Projectile, on hover attacks
 	//
 
@@ -489,6 +553,28 @@ private:
 	// Turns the effect and light on and off from IsBreathingFire, aims them,
 	// and fades the light. Clients and listen servers only.
 	void UpdateBreathVisuals(float _DeltaSeconds);
+
+	// Last frame's FlightPath.bCombat, AttackCounter and IsBreathingFire, as
+	// this machine saw them. Set from the replicated values in BeginPlay, so
+	// a late joiner hears nothing for what happened before it arrived.
+	bool bWasInCombat = false;
+	uint8 LastHeardAttackCounter = 0;
+	bool bWasBreathingFire = false;
+
+	// Which of FlapAudioA and FlapAudioB plays the next flap
+	bool bNextFlapOnB = false;
+
+	FTimerHandle FireballSoundTimerHandle;
+
+	// Plays the roar, breath and fireball sounds from changes in replicated
+	// state. Clients and listen servers only.
+	void UpdateAudio();
+
+	void PlayFireballSound();
+
+	// Creates an audio component on Body that never plays on its own and
+	// never turns with the dragon
+	UAudioComponent* CreateAudioComponent(const FName& _Name);
 
 	// Speed through each waypoint and duration of each leg, indexed by the
 	// leg's first waypoint. Worked out once per flight path change.

@@ -2,7 +2,10 @@
 
 #include "Dragon.h"
 
+#include "Camera/PlayerCameraManager.h" // TEMP DEBUG: dragon audio
+#include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Kismet/GameplayStatics.h" // TEMP DEBUG: dragon audio
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "DragonAnimInstance.h"
@@ -18,6 +21,7 @@
 #include "NiagaraSystem.h"
 #include "PlayerCharacter.h"
 #include "ProjectileAttackData.h"
+#include "Sound/SoundBase.h"
 #include "SpellProjectile.h"
 #include "TimerManager.h"
 #include "WandItemData.h"
@@ -96,6 +100,21 @@ ADragon::ADragon()
 	BreathLight->SetCastShadows(false);
 	BreathLight->bAffectTranslucentLighting = true;
 	BreathLight->SetVisibility(false);
+
+	FlapAudioA = CreateAudioComponent(TEXT("FlapAudioA"));
+	FlapAudioB = CreateAudioComponent(TEXT("FlapAudioB"));
+	RoarAudio = CreateAudioComponent(TEXT("RoarAudio"));
+	BreathAudio = CreateAudioComponent(TEXT("BreathAudio"));
+	FireballAudio = CreateAudioComponent(TEXT("FireballAudio"));
+}
+
+UAudioComponent* ADragon::CreateAudioComponent(const FName& _Name)
+{
+	UAudioComponent* Audio = CreateDefaultSubobject<UAudioComponent>(_Name);
+	Audio->SetupAttachment(Body);
+	Audio->bAutoActivate = false;
+	Audio->SetUsingAbsoluteRotation(true);
+	return Audio;
 }
 
 void ADragon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -127,14 +146,29 @@ void ADragon::BeginPlay()
 	}
 	else
 	{
-		if (Mesh->DoesSocketExist(MouthSocketName))
+		// Snapping zeroes the relative rotation, which for the audio components
+		// is their world rotation, so they stay upright on the turning head
+		const bool bHasMouth = Mesh->DoesSocketExist(MouthSocketName);
+		USceneComponent* const MouthComponents[] = { BreathEffect, RoarAudio, BreathAudio, FireballAudio };
+		for (USceneComponent* Component : MouthComponents)
 		{
-			BreathEffect->AttachToComponent(Mesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, MouthSocketName);
+			if (bHasMouth)
+			{
+				Component->AttachToComponent(Mesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, MouthSocketName);
+			}
+			else
+			{
+				Component->SetRelativeLocation(FVector(FallbackMuzzleDistance, 0.0f, 0.0f));
+			}
 		}
-		else
-		{
-			BreathEffect->SetRelativeLocation(FVector(FallbackMuzzleDistance, 0.0f, 0.0f));
-		}
+
+		// Flap timing comes from the anim update, which has to keep running
+		// while the dragon is off screen. Bones still only refresh when
+		// rendered.
+		Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
+
+		bWasInCombat = FlightPath.bCombat;
+		LastHeardAttackCounter = AttackCounter;
 
 		if (IsValid(BreathSystem))
 		{
@@ -182,6 +216,7 @@ void ADragon::Tick(float _DeltaSeconds)
 	if (GetNetMode() != NM_DedicatedServer)
 	{
 		UpdateBreathVisuals(_DeltaSeconds);
+		UpdateAudio();
 	}
 }
 
@@ -268,6 +303,106 @@ void ADragon::UpdateBreathVisuals(float _DeltaSeconds)
 	else if (BreathLight->IsVisible())
 	{
 		BreathLight->SetVisibility(false);
+	}
+}
+
+//
+// Audio, clients and listen servers
+//
+
+namespace
+{
+	void PlayOn(UAudioComponent* _Audio, USoundBase* _Sound)
+	{
+		// TEMP DEBUG: dragon audio
+		{
+			FVector Cam = FVector::ZeroVector;
+			if (APlayerCameraManager* CameraManager = UGameplayStatics::GetPlayerCameraManager(_Audio, 0))
+			{
+				Cam = CameraManager->GetCameraLocation();
+			}
+			const FVector Offset = _Audio->GetComponentLocation() - Cam;
+			UE_LOG(LogDragon, Warning, TEXT("AUDIODBG %s sound=%s comp=%s registered=%d flat=%.0fm vert=%.0fm rot=%s"),
+				*GetNameSafe(_Audio->GetOwner()), *GetNameSafe(_Sound), *_Audio->GetName(), _Audio->IsRegistered() ? 1 : 0,
+				Offset.Size2D() / 100.0f, Offset.Z / 100.0f, *_Audio->GetComponentRotation().ToString());
+		}
+
+		if (!IsValid(_Sound))
+		{
+			return;
+		}
+
+		_Audio->Stop();
+		_Audio->SetSound(_Sound);
+		_Audio->Play();
+
+		// TEMP DEBUG: dragon audio
+		UE_LOG(LogDragon, Warning, TEXT("AUDIODBG   playing=%d active=%d"), _Audio->IsPlaying() ? 1 : 0, _Audio->IsActive() ? 1 : 0);
+	}
+}
+
+void ADragon::PlayWingFlap()
+{
+	// TEMP DEBUG: dragon audio
+	UE_LOG(LogDragon, Warning, TEXT("AUDIODBG %s PlayWingFlap netmode=%d dead=%d combat=%d"),
+		*GetName(), static_cast<int32>(GetNetMode()), bIsDead ? 1 : 0, FlightPath.bCombat ? 1 : 0);
+
+	if (bIsDead || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+
+	UAudioComponent* Audio = bNextFlapOnB ? FlapAudioB : FlapAudioA;
+	bNextFlapOnB = !bNextFlapOnB;
+	PlayOn(Audio, FlightPath.bCombat ? CombatFlapSound : FlapSound);
+}
+
+void ADragon::UpdateAudio()
+{
+	const bool bInCombat = FlightPath.bCombat && !bIsDead;
+	if (bInCombat != bWasInCombat)
+	{
+		// TEMP DEBUG: dragon audio
+		UE_LOG(LogDragon, Warning, TEXT("AUDIODBG %s combat %d -> %d netmode=%d"),
+			*GetName(), bWasInCombat ? 1 : 0, bInCombat ? 1 : 0, static_cast<int32>(GetNetMode()));
+	}
+	if (bInCombat && !bWasInCombat)
+	{
+		PlayOn(RoarAudio, RoarSound);
+	}
+	bWasInCombat = bInCombat;
+
+	const bool bBreathingFire = IsBreathingFire();
+	if (bBreathingFire != bWasBreathingFire)
+	{
+		if (bBreathingFire)
+		{
+			PlayOn(BreathAudio, BreathSound);
+		}
+		else
+		{
+			BreathAudio->FadeOut(BreathSoundFadeOutTime, 0.0f);
+		}
+		bWasBreathingFire = bBreathingFire;
+	}
+
+	// The projectile leaves HoverFireDelay after the attack starts
+	if (AttackCounter != LastHeardAttackCounter)
+	{
+		LastHeardAttackCounter = AttackCounter;
+		if (!bIsDead)
+		{
+			GetWorldTimerManager().SetTimer(FireballSoundTimerHandle, this, &ADragon::PlayFireballSound,
+				FMath::Max(HoverFireDelay, KINDA_SMALL_NUMBER), false);
+		}
+	}
+}
+
+void ADragon::PlayFireballSound()
+{
+	if (!bIsDead)
+	{
+		PlayOn(FireballAudio, FireballSound);
 	}
 }
 
@@ -550,6 +685,8 @@ void ADragon::OnDeathStateChanged(bool _bDead)
 {
 	if (_bDead)
 	{
+		GetWorldTimerManager().ClearTimer(FireballSoundTimerHandle);
+
 		Mesh->SetCollisionProfileName(TEXT("Ragdoll"));
 		Mesh->SetAllBodiesSimulatePhysics(true);
 		Mesh->SetSimulatePhysics(true);
@@ -1250,6 +1387,11 @@ bool ADragon::AppendTurningPath(const FVector& _End, const FVector& _EndHeading)
 void ADragon::Attack(float _Delay)
 {
 	++AttackCounter;
+
+	// Clients time the attack animation and the cast sound from the counter,
+	// and the projectile replicates on its own, so the counter is sent at once
+	ForceNetUpdate();
+
 	GetWorldTimerManager().SetTimer(ShotTimerHandle, this, &ADragon::FireProjectile, FMath::Max(_Delay, KINDA_SMALL_NUMBER), false);
 }
 

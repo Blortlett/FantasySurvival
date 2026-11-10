@@ -54,6 +54,11 @@ private:
  * then plays the rest. Joining mid-breath starts at however far the breath
  * has got, so the mouth is already open.
  *
+ * Each update that carries the current clip past a notify named the dragon's
+ * FlapNotifyName plays a wing flap (ADragon::PlayWingFlap). Clips are sampled
+ * here rather than by an asset player, so notifies never fire on their own;
+ * they are read as markers instead.
+ *
  * The clips themselves are set on the dragon's Blueprint.
  */
 UCLASS()
@@ -83,4 +88,8 @@ private:
 	void Play(UAnimSequence* _Anim, bool _bLoop);
 
 	static void Advance(FDragonAnimLayer& _Layer, float _DeltaSeconds);
+
+	// True if the current clip passed a flap notify since it was at
+	// _PreviousTime in _PreviousAnim
+	bool PassedFlapNotify(const UAnimSequence* _PreviousAnim, float _PreviousTime) const;
 };

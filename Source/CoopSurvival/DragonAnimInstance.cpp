@@ -104,6 +104,45 @@ void UDragonAnimInstance::Advance(FDragonAnimLayer& _Layer, float _DeltaSeconds)
 	}
 }
 
+bool UDragonAnimInstance::PassedFlapNotify(const UAnimSequence* _PreviousAnim, float _PreviousTime) const
+{
+	const UAnimSequence* Anim = Current.Anim;
+	const FName NotifyName = Dragon->FlapNotifyName;
+	if (!Anim || NotifyName.IsNone())
+	{
+		return false;
+	}
+
+	// The stretch of the clip covered this update, as (From, To]. A clip that
+	// started this update, or restarted, covers its own start too. A loop that
+	// wrapped covers its end and its start.
+	const bool bSameClip = Anim == _PreviousAnim;
+	const bool bWentBack = bSameClip && Current.Time < _PreviousTime;
+	const bool bWrapped = bWentBack && Current.bLoop;
+	const bool bFromStart = !bSameClip || (bWentBack && !Current.bLoop);
+
+	const float From = bFromStart ? -1.0f : _PreviousTime;
+	const float Length = Anim->GetPlayLength();
+
+	for (const FAnimNotifyEvent& Notify : Anim->Notifies)
+	{
+		if (Notify.NotifyName != NotifyName)
+		{
+			continue;
+		}
+
+		const float TriggerTime = Notify.GetTriggerTime();
+		const bool bPassed = bWrapped
+			? (TriggerTime > From && TriggerTime <= Length) || TriggerTime <= Current.Time
+			: TriggerTime > From && TriggerTime <= Current.Time;
+		if (bPassed)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void UDragonAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(_DeltaSeconds);
@@ -112,6 +151,9 @@ void UDragonAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 	{
 		return;
 	}
+
+	const UAnimSequence* const PreviousAnim = Current.Anim;
+	const float PreviousTime = Current.Time;
 
 	const bool bHovering = Dragon->IsHovering();
 	UAnimSequence* Loop = bHovering ? Dragon->HoverLoopAnim : Dragon->FlyLoopAnim;
@@ -167,6 +209,12 @@ void UDragonAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 	{
 		Current.Time = FMath::Min(Current.Time, Dragon->BreathMouthOpenTime);
 	}
+
+	if (PassedFlapNotify(PreviousAnim, PreviousTime))
+	{
+		Dragon->PlayWingFlap();
+	}
+
 	if (BlendAlpha < 1.0f)
 	{
 		BlendAlpha = Dragon->AnimBlendTime > 0.0f ? FMath::Min(BlendAlpha + _DeltaSeconds / Dragon->AnimBlendTime, 1.0f) : 1.0f;
