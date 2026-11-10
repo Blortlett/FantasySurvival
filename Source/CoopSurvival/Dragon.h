@@ -135,6 +135,11 @@ public:
 	// every machine
 	void GetBreathStream(FVector& _OutOrigin, FVector& _OutDirection) const;
 
+	// Dev mode only (Docs/DevModePlan.md). Server only. Takes _Player as the
+	// target at once, skipping the armed, range and MinTargetTime rules, and
+	// starts a new attack on them.
+	void DevForceTarget(APlayerCharacter* _Player);
+
 	//
 	// Animation, read by UDragonAnimInstance
 	//

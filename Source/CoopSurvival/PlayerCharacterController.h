@@ -180,15 +180,25 @@ protected:
 	TObjectPtr<UInputAction> DevLoadoutAction;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> DevDragonAggroAction;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> DevMappingContext;
 
 	void SetDevMode(bool _bEnabled);
 	void DevLoadoutPressed();
+	void DevDragonAggroPressed();
 
 	// Replaces this player's hotbar and backpack with the pawn's debug loadout,
 	// if the game mode allows cheats for this player
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_DevGiveLoadout();
+
+	// Makes the nearest living dragon drop whatever it is doing and attack this
+	// player, armed or not and at any distance, if the game mode allows cheats
+	// for this player
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_DevDragonAggro();
 
 public:
 	// Console: "DevMode on", "DevMode off", or "DevMode" to toggle

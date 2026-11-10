@@ -22,6 +22,8 @@
 #include "Campfire.h"
 #include "RuneAltar.h"
 #include "WardStone.h"
+#include "Dragon.h"
+#include "EngineUtils.h"
 #include "InteractableContainer.h"
 #include "CrosshairWidget.h"
 #include "NetworkedGameInstance.h"
@@ -307,6 +309,24 @@ void APlayerCharacterController::BeginPlay()
     BindWidgetSources();
 
     HandleSettingsApplied();
+
+#if WITH_EDITOR && UE_WITH_CHEAT_MANAGER
+    // Dev mode starts on in Play In Editor. This is only the client's switch
+    // for the dev keys; whether a request does anything is still the server's
+    // AllowCheats call. Packaged builds have no editor, so there it stays off
+    // until "DevMode on". Next tick, so the input component the dev binding
+    // goes on is certain to exist.
+    if (GetWorld()->IsPlayInEditor())
+    {
+        GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+        {
+            if (!bDevMode)
+            {
+                SetDevMode(true);
+            }
+        }));
+    }
+#endif
 }
 
 void APlayerCharacterController::EndPlay(const EEndPlayReason::Type _EndPlayReason)
@@ -1833,12 +1853,17 @@ void APlayerCharacterController::SetDevMode(bool _bEnabled)
         DevLoadoutAction = NewObject<UInputAction>(this, TEXT("IA_DevLoadout"));
         DevLoadoutAction->ValueType = EInputActionValueType::Boolean;
 
+        DevDragonAggroAction = NewObject<UInputAction>(this, TEXT("IA_DevDragonAggro"));
+        DevDragonAggroAction->ValueType = EInputActionValueType::Boolean;
+
         DevMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_DevMode"));
         DevMappingContext->MapKey(DevLoadoutAction, EKeys::NumPadOne);
+        DevMappingContext->MapKey(DevDragonAggroAction, EKeys::NumPadNine);
 
         if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(InputComponent))
         {
             EnhancedInputComponent->BindAction(DevLoadoutAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevLoadoutPressed);
+            EnhancedInputComponent->BindAction(DevDragonAggroAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevDragonAggroPressed);
         }
     }
 
@@ -1856,7 +1881,7 @@ void APlayerCharacterController::SetDevMode(bool _bEnabled)
     }
 
     ClientMessage(bDevMode
-        ? TEXT("Dev mode ON. Numpad 1: replace inventory with the debug loadout.")
+        ? TEXT("Dev mode ON. Numpad 1: replace inventory with the debug loadout. Numpad 9: the nearest dragon hunts you.")
         : TEXT("Dev mode OFF."));
 #endif
 }
@@ -1891,5 +1916,62 @@ void APlayerCharacterController::Server_DevGiveLoadout_Implementation()
     if (!IsValid(PlayerCharacter)) { return; }
 
     PlayerCharacter->ReplaceWithDebugLoadout();
+#endif
+}
+
+void APlayerCharacterController::DevDragonAggroPressed()
+{
+#if UE_WITH_CHEAT_MANAGER
+    if (!bDevMode || IsTypingInPanel()) { return; }
+
+    Server_DevDragonAggro();
+#endif
+}
+
+bool APlayerCharacterController::Server_DevDragonAggro_Validate()
+{
+    return true;
+}
+
+void APlayerCharacterController::Server_DevDragonAggro_Implementation()
+{
+#if UE_WITH_CHEAT_MANAGER
+    AGameModeBase* GameMode = GetWorld()->GetAuthGameMode();
+    if (GameMode == nullptr || !GameMode->AllowCheats(this))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("DevMode: refused dragon aggro request from %s (cheats not allowed on this server)"),
+            IsValid(PlayerState) ? *PlayerState->GetUniqueId().ToString() : TEXT("unknown"));
+        return;
+    }
+
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter) || PlayerCharacter->IsDead()) { return; }
+
+    // A walk over every dragon is fine for a key a tester presses by hand
+    const FVector Here = PlayerCharacter->GetActorLocation();
+    ADragon* Nearest = nullptr;
+    double NearestDistanceSquared = TNumericLimits<double>::Max();
+    for (TActorIterator<ADragon> It(GetWorld()); It; ++It)
+    {
+        ADragon* Dragon = *It;
+        if (!IsValid(Dragon) || Dragon->IsDead()) { continue; }
+
+        const double DistanceSquared = FVector::DistSquared(Here, Dragon->GetActorLocation());
+        if (DistanceSquared < NearestDistanceSquared)
+        {
+            Nearest = Dragon;
+            NearestDistanceSquared = DistanceSquared;
+        }
+    }
+
+    if (Nearest == nullptr)
+    {
+        ClientMessage(TEXT("Dev mode: no living dragon in the level."));
+        return;
+    }
+
+    Nearest->DevForceTarget(PlayerCharacter);
+    ClientMessage(FString::Printf(TEXT("Dev mode: %s is hunting you (%.0f m away)."),
+        *Nearest->GetName(), FMath::Sqrt(NearestDistanceSquared) / 100.0));
 #endif
 }

@@ -816,6 +816,21 @@ void ADragon::SetTarget(APlayerCharacter* _Player)
 	}
 }
 
+void ADragon::DevForceTarget(APlayerCharacter* _Player)
+{
+	if (!HasAuthority() || State == EDragonState::Dead || !IsValidTarget(_Player))
+	{
+		return;
+	}
+
+	UE_LOG(LogDragon, Log, TEXT("%s: dev mode forced target %s"), *GetName(), *GetNameSafe(_Player));
+
+	Target = _Player;
+	TargetAcquiredTime = GetServerTime();
+	FocusTarget = _Player;
+	Engage();
+}
+
 void ADragon::OnHealthHit(AActor* _Attacker)
 {
 	if (State == EDragonState::Dead)

@@ -70,6 +70,37 @@ stray numpad press from wiping your inventory.
   grant. The items replicate down like any other slot change, so there's no new
   replicated state.
 
+### Numpad 9: dragon aggro
+
+Added 2026-11-10, for testing the dragon's attacks without waiting for it to
+notice you.
+
+- The same transient context maps Numpad 9 to a second action,
+  `IA_DevDragonAggro`. The press calls `Server_DevDragonAggro()`.
+- **`Server_DevDragonAggro`** (`Server, Reliable, WithValidation`) makes the
+  same `AllowCheats` check, then walks the world's `ADragon`s for the nearest
+  living one and calls `ADragon::DevForceTarget` with the player's pawn. The
+  player gets a console message naming the dragon and its distance, or saying
+  there is none.
+- **`ADragon::DevForceTarget`** (server only) takes the player as its target
+  at once, armed or not, at any distance, and ignoring `MinTargetTime`, then
+  calls `Engage` to start a fresh attack on them. After that it is an ordinary
+  target: kept until they die or leave.
+- The dragon walk is a full actor iteration, which is fine for a key pressed
+  by hand and never runs otherwise.
+
+### On by default in PIE
+
+Added 2026-11-10. In Play In Editor every local controller turns dev mode on
+by itself, one tick after `BeginPlay` (so the input component the dev binding
+goes on exists). The code is inside `#if WITH_EDITOR && UE_WITH_CHEAT_MANAGER`
+and also checks `IsPlayInEditor()`, so packaged builds don't contain it and
+there dev mode stays off until `DevMode on`.
+
+This loosens nothing. The client flag was never the permission; the server's
+`AllowCheats` check is, and that is unchanged. `DevMode off` still works in
+PIE for testing without the keys.
+
 ### Scale
 
 There's nothing per tick and no new replication. It's one reliable RPC per
