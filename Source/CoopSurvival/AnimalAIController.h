@@ -78,22 +78,48 @@ protected:
 	// is different for each. Weak, because a player can disconnect while sensed.
 	TArray<TWeakObjectPtr<APawn>> SensedPlayers;
 
+	// Players inside the awareness radius with nothing solid in the way.
+	// Rebuilt every decision by ScanPlayers.
+	TArray<TWeakObjectPtr<APawn>> AwarePlayers;
+
+	// Squared distance to the nearest player pawn, from the last ScanPlayers
+	float NearestPlayerDistanceSquared = TNumericLimits<float>::Max();
+
+	// One pass over every player: finds the nearest, for the distance throttle,
+	// and fills AwarePlayers. Only a player already inside the radius costs a
+	// line trace.
+	void ScanPlayers();
+
+	// One trace from the animal's eyes to the player on ECC_Visibility
+	bool HasLineOfSightTo(const APawn* _Player) const;
+
+	// Seen by the sight sense, or inside the awareness radius
+	bool IsPerceived(const APawn* _Player) const;
+
 	//
 	// Targeting
 	//
 
 	TWeakObjectPtr<APawn> CurrentTarget;
 
-	// Where the target was standing when it was last actually seen, and when
-	// that was. Together these let a chase outlive line of sight.
+	// Where the target was last known to be. While chasing, this follows the
+	// target every decision whether it is perceived or not.
 	FVector LastKnownTargetLocation = FVector::ZeroVector;
-	float LastSeenSeconds = 0.0f;
+
+	// Whether UpdateTarget found a perceived, non-ignored player this decision
+	bool bHasPerceivedTarget = false;
 
 	void UpdateTarget();
 
-	// Whether the animal still has any business chasing: it has a target, and
-	// saw it recently enough to be worth following up.
-	bool HasTargetMemory() const;
+	// CHASING or ATTACK. The animal is locked onto its target and tracks it
+	// until it dies or can't be reached.
+	bool IsChasing() const;
+
+	// A player the animal gave up chasing, ignored until IgnoreUntilSeconds
+	TWeakObjectPtr<APawn> IgnoredPlayer;
+	float IgnoreUntilSeconds = 0.0f;
+
+	bool IsIgnored(const APawn* _Player) const;
 
 	// Whether this animal reacts to players at all. A chill animal never leaves
 	// its patrol, and a provocable one only cares once something has hit it.
@@ -136,8 +162,6 @@ protected:
 	// nobody is close enough for it to matter
 	bool ShouldSkipDistantDecision();
 
-	APawn* FindNearestPlayerPawn() const;
-
 	//
 	// Movement tuning
 	//
@@ -179,6 +203,19 @@ protected:
 
 	void EnterChasing();
 	void TickChasing();
+
+	// Paths to the target and records whether it can be reached. A failed
+	// request, or a partial path ending further than AttackRange from the
+	// target, counts as unreachable.
+	void RequestChasePath();
+
+	void SetTargetReachable(bool _bReachable);
+
+	// World time the target became unreachable, or negative while it is reachable
+	float UnreachableSinceSeconds = -1.0f;
+
+	// Flees from the target and ignores it for GiveUpIgnoreTime
+	void GiveUpChase();
 
 	void EnterAttack();
 	void TickAttack();

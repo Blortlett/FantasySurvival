@@ -10,6 +10,7 @@
 #include "Perception/AISense_Sight.h"
 
 #include "NavigationSystem.h"
+#include "NavigationData.h"
 #include "Navigation/PathFollowingComponent.h"
 
 #include "GameFramework/CharacterMovementComponent.h"
@@ -181,6 +182,8 @@ void AAnimalAIController::RunDecision()
 
 	if (ThisAnimal->GetCurrentState() == EAnimalState::DEAD) { return; }
 
+	ScanPlayers();
+
 	if (ShouldSkipDistantDecision()) { return; }
 
 	UpdateTarget();
@@ -196,25 +199,23 @@ bool AAnimalAIController::ShouldSkipDistantDecision()
 
 	const bool bIsSlowFrame = (DecisionCounter % DistantDecisionDivisor) != 0;
 
-	const APawn* Nearest = FindNearestPlayerPawn();
-
-	if (!IsValid(Nearest)) { return bIsSlowFrame; }
-
-	const float DistanceSquared = FVector::DistSquared(ThisAnimal->GetActorLocation(), Nearest->GetActorLocation());
-
-	if (DistanceSquared <= FMath::Square(DecisionFalloffDistance)) { return false; }
+	if (NearestPlayerDistanceSquared <= FMath::Square(DecisionFalloffDistance)) { return false; }
 
 	return bIsSlowFrame;
 }
 
-APawn* AAnimalAIController::FindNearestPlayerPawn() const
+//
+// Awareness
+//
+
+void AAnimalAIController::ScanPlayers()
 {
+	AwarePlayers.Reset();
+	NearestPlayerDistanceSquared = TNumericLimits<float>::Max();
+
 	const UWorld* World = GetWorld();
 
-	if (!World || !IsValid(ThisAnimal)) { return nullptr; }
-
-	APawn* Nearest = nullptr;
-	float NearestDistanceSquared = TNumericLimits<float>::Max();
+	if (!World || !IsValid(ThisAnimal)) { return; }
 
 	const FVector AnimalLocation = ThisAnimal->GetActorLocation();
 
@@ -230,35 +231,100 @@ APawn* AAnimalAIController::FindNearestPlayerPawn() const
 
 		const float DistanceSquared = FVector::DistSquared(AnimalLocation, PlayerPawn->GetActorLocation());
 
-		if (DistanceSquared < NearestDistanceSquared)
-		{
-			NearestDistanceSquared = DistanceSquared;
-			Nearest = PlayerPawn;
-		}
+		NearestPlayerDistanceSquared = FMath::Min(NearestPlayerDistanceSquared, DistanceSquared);
+
+		// bIsCrouched is authoritative here, since the server runs the player's movement
+		const ACharacter* PlayerCharacter = Cast<ACharacter>(PlayerPawn);
+		const bool bCrouched = IsValid(PlayerCharacter) && PlayerCharacter->bIsCrouched;
+
+		const float Radius = bCrouched ? ThisAnimal->CrouchedAwarenessRadius : ThisAnimal->AwarenessRadius;
+
+		if (DistanceSquared > FMath::Square(Radius)) { continue; }
+
+		if (!HasLineOfSightTo(PlayerPawn)) { continue; }
+
+		AwarePlayers.Add(PlayerPawn);
+	}
+}
+
+bool AAnimalAIController::HasLineOfSightTo(const APawn* _Player) const
+{
+	const UWorld* World = GetWorld();
+
+	if (!World || !IsValid(ThisAnimal) || !IsValid(_Player)) { return false; }
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(AnimalAwareness), false, ThisAnimal);
+
+	FHitResult Hit;
+
+	// Player capsules block ECC_Visibility, so a clear line ends on the player
+	// and anything solid in front of them ends the trace early
+	if (!World->LineTraceSingleByChannel(Hit, ThisAnimal->GetPawnViewLocation(), _Player->GetActorLocation(), ECC_Visibility, Params))
+	{
+		return true;
 	}
 
-	return Nearest;
+	return Hit.GetActor() == _Player;
+}
+
+bool AAnimalAIController::IsPerceived(const APawn* _Player) const
+{
+	if (!IsValid(_Player)) { return false; }
+
+	return SensedPlayers.Contains(_Player) || AwarePlayers.Contains(_Player);
 }
 
 //
 // Targeting
 //
 
+bool AAnimalAIController::IsChasing() const
+{
+	if (!IsValid(ThisAnimal)) { return false; }
+
+	const EAnimalState State = ThisAnimal->GetCurrentState();
+
+	return State == EAnimalState::CHASING || State == EAnimalState::ATTACK;
+}
+
+bool AAnimalAIController::IsIgnored(const APawn* _Player) const
+{
+	const UWorld* World = GetWorld();
+
+	if (!World || !IsValid(_Player)) { return false; }
+
+	return IgnoredPlayer.Get() == _Player && World->GetTimeSeconds() < IgnoreUntilSeconds;
+}
+
 void AAnimalAIController::UpdateTarget()
 {
 	// Anything that disconnected or was destroyed while sensed
 	SensedPlayers.RemoveAll([](const TWeakObjectPtr<APawn>& _Entry) { return !_Entry.IsValid(); });
+
+	bHasPerceivedTarget = false;
+
+	// A chasing animal stays on its target and always knows where it is
+	if (IsChasing())
+	{
+		if (APawn* Target = CurrentTarget.Get())
+		{
+			LastKnownTargetLocation = Target->GetActorLocation();
+			bHasPerceivedTarget = IsPerceived(Target);
+		}
+
+		return;
+	}
 
 	const FVector AnimalLocation = ThisAnimal->GetActorLocation();
 
 	APawn* Best = nullptr;
 	float BestDistanceSquared = TNumericLimits<float>::Max();
 
-	for (const TWeakObjectPtr<APawn>& Entry : SensedPlayers)
+	auto Consider = [&](const TWeakObjectPtr<APawn>& _Entry)
 	{
-		APawn* Candidate = Entry.Get();
+		APawn* Candidate = _Entry.Get();
 
-		if (!IsValid(Candidate)) { continue; }
+		if (!IsValid(Candidate) || IsIgnored(Candidate)) { return; }
 
 		const float DistanceSquared = FVector::DistSquared(AnimalLocation, Candidate->GetActorLocation());
 
@@ -267,16 +333,18 @@ void AAnimalAIController::UpdateTarget()
 			BestDistanceSquared = DistanceSquared;
 			Best = Candidate;
 		}
-	}
+	};
 
-	// Whoever hit this animal matters more than whoever happens to be nearest —
-	// but only while they are still in view, so being provoked doesn't turn into
-	// knowing where the player is from across the map
+	for (const TWeakObjectPtr<APawn>& Entry : SensedPlayers) { Consider(Entry); }
+	for (const TWeakObjectPtr<APawn>& Entry : AwarePlayers) { Consider(Entry); }
+
+	// Whoever hit this animal matters more than whoever happens to be nearest,
+	// but only while they are perceived
 	if (ThisAnimal->IsProvoked())
 	{
 		if (APawn* AttackerPawn = Cast<APawn>(ThisAnimal->GetLastAttacker()))
 		{
-			if (SensedPlayers.Contains(AttackerPawn))
+			if (IsPerceived(AttackerPawn) && !IsIgnored(AttackerPawn))
 			{
 				Best = AttackerPawn;
 			}
@@ -285,26 +353,10 @@ void AAnimalAIController::UpdateTarget()
 
 	if (!IsValid(Best)) { return; }
 
-	// Only refreshed while the target is genuinely visible. Everything that
-	// outlives line of sight reads these.
+	bHasPerceivedTarget = true;
+
 	CurrentTarget = Best;
 	LastKnownTargetLocation = Best->GetActorLocation();
-
-	if (const UWorld* World = GetWorld())
-	{
-		LastSeenSeconds = World->GetTimeSeconds();
-	}
-}
-
-bool AAnimalAIController::HasTargetMemory() const
-{
-	if (!CurrentTarget.IsValid()) { return false; }
-
-	const UWorld* World = GetWorld();
-
-	if (!World || !IsValid(ThisAnimal)) { return false; }
-
-	return (World->GetTimeSeconds() - LastSeenSeconds) < ThisAnimal->TargetMemoryTime;
 }
 
 bool AAnimalAIController::ShouldReactToThreat() const
@@ -375,7 +427,7 @@ void AAnimalAIController::ConsiderThreat()
 	// state it is in decides what happens next.
 	if (State != EAnimalState::IDLE && State != EAnimalState::PATROL) { return; }
 
-	if (SensedPlayers.Num() == 0 || !CurrentTarget.IsValid()) { return; }
+	if (!bHasPerceivedTarget) { return; }
 
 	if (!ShouldReactToThreat()) { return; }
 
@@ -562,61 +614,116 @@ void AAnimalAIController::EnterChasing()
 	SetRotationMode(false);
 	SetMovementSpeed(ThisAnimal->RunSpeed);
 
-	LastPathTargetLocation = LastKnownTargetLocation;
+	UnreachableSinceSeconds = -1.0f;
 
-	MoveToLocation(LastKnownTargetLocation);
+	if (const APawn* Target = CurrentTarget.Get())
+	{
+		LastKnownTargetLocation = Target->GetActorLocation();
+	}
+
+	RequestChasePath();
 }
 
 void AAnimalAIController::TickChasing()
 {
-	// Sight can break without the chase ending — the animal heads for where the
-	// target was until its memory of it runs out
-	if (!HasTargetMemory())
-	{
-		EnterState(EAnimalState::PATROL);
-		return;
-	}
-
 	const APawn* Target = CurrentTarget.Get();
 
-	// A target that has gone down mid-chase is not worth running at
+	// A target that has gone down or disconnected mid-chase ends it
 	if (!IsValid(Target) || !IsTargetAlive())
 	{
 		EnterState(EAnimalState::PATROL);
 		return;
 	}
 
-	// FaceLocation(Target->GetActorLocation(), GetWorld()->GetDeltaSeconds());
-
-	const bool bTargetVisible = SensedPlayers.Contains(Target);
-
-	// Only a target actually in view can be closed on. Out of sight, the animal
-	// commits to the last place it saw it and re-evaluates on arrival.
-	if (bTargetVisible)
+	// Only a perceived target can be swung at, so the animal never attacks
+	// through a wall
+	if (bHasPerceivedTarget && IsTargetWithin(ThisAnimal->AttackRange))
 	{
-		const float DistanceSquared = FVector::DistSquared(ThisAnimal->GetActorLocation(), Target->GetActorLocation());
-
-		if (DistanceSquared <= FMath::Square(ThisAnimal->AttackRange))
-		{
-			EnterState(EAnimalState::ATTACK);
-			return;
-		}
-	}
-	else if (GetMoveStatus() == EPathFollowingStatus::Idle)
-	{
-		// Arrived where the target was and it isn't there
-		EnterState(EAnimalState::ALERT);
+		EnterState(EAnimalState::ATTACK);
 		return;
 	}
 
-	// Repathing every decision would be several full pathfinds a second, so the
-	// destination has to have actually moved to be worth another one
-	if (FVector::DistSquared(LastPathTargetLocation, LastKnownTargetLocation) > FMath::Square(RepathTolerance))
-	{
-		LastPathTargetLocation = LastKnownTargetLocation;
+	// Repathing every decision would be several full pathfinds a second. A path
+	// is only requested when the target has moved, when the animal has stopped
+	// (at the end of a partial path, or next to a target it can't perceive), or
+	// while the target is unreachable so that a landed jump clears it at once.
+	const bool bTargetMoved = FVector::DistSquared(LastPathTargetLocation, LastKnownTargetLocation) > FMath::Square(RepathTolerance);
+	const bool bStopped = GetMoveStatus() == EPathFollowingStatus::Idle;
+	const bool bUnreachable = UnreachableSinceSeconds >= 0.0f;
 
-		MoveToLocation(LastKnownTargetLocation);
+	if (bTargetMoved || bStopped || bUnreachable)
+	{
+		RequestChasePath();
 	}
+
+	if (UnreachableSinceSeconds >= 0.0f && GetWorld()->GetTimeSeconds() - UnreachableSinceSeconds >= ThisAnimal->UnreachableGiveUpTime)
+	{
+		GiveUpChase();
+	}
+}
+
+void AAnimalAIController::RequestChasePath()
+{
+	const APawn* Target = CurrentTarget.Get();
+
+	if (!IsValid(Target)) { return; }
+
+	LastPathTargetLocation = LastKnownTargetLocation;
+
+	const EPathFollowingRequestResult::Type Result = MoveToLocation(LastKnownTargetLocation);
+
+	if (Result == EPathFollowingRequestResult::Failed)
+	{
+		SetTargetReachable(false);
+		return;
+	}
+
+	// Standing at the goal without perceiving the target means something solid
+	// is between them
+	if (Result == EPathFollowingRequestResult::AlreadyAtGoal)
+	{
+		SetTargetReachable(bHasPerceivedTarget);
+		return;
+	}
+
+	const UPathFollowingComponent* PathFollowing = GetPathFollowingComponent();
+	const FNavPathSharedPtr Path = PathFollowing ? PathFollowing->GetPath() : nullptr;
+
+	if (!Path.IsValid() || !Path->IsPartial())
+	{
+		SetTargetReachable(true);
+		return;
+	}
+
+	// A partial path that ends within swinging distance still lets the animal
+	// hit a player standing just off the navmesh
+	const float EndDistanceSquared = FVector::DistSquared(Path->GetEndLocation(), Target->GetActorLocation());
+
+	SetTargetReachable(EndDistanceSquared <= FMath::Square(ThisAnimal->AttackRange));
+}
+
+void AAnimalAIController::SetTargetReachable(bool _bReachable)
+{
+	if (_bReachable)
+	{
+		UnreachableSinceSeconds = -1.0f;
+		return;
+	}
+
+	if (UnreachableSinceSeconds < 0.0f)
+	{
+		UnreachableSinceSeconds = GetWorld()->GetTimeSeconds();
+	}
+}
+
+void AAnimalAIController::GiveUpChase()
+{
+	IgnoredPlayer = CurrentTarget;
+	IgnoreUntilSeconds = GetWorld()->GetTimeSeconds() + ThisAnimal->GiveUpIgnoreTime;
+
+	UnreachableSinceSeconds = -1.0f;
+
+	EnterState(EAnimalState::RUN_AWAY);
 }
 
 void AAnimalAIController::EnterAttack()
@@ -628,9 +735,9 @@ void AAnimalAIController::EnterAttack()
 
 void AAnimalAIController::TickAttack()
 {
-	if (!CurrentTarget.IsValid() || !HasTargetMemory() || !IsTargetAlive())
+	if (!CurrentTarget.IsValid() || !IsTargetAlive())
 	{
-		EnterState(EAnimalState::ALERT);
+		EnterState(EAnimalState::PATROL);
 		return;
 	}
 
@@ -667,8 +774,9 @@ void AAnimalAIController::TickAttack()
 		{
 			// Only the gap between swings can be interrupted. Measured against
 			// the widened range so a target hovering on the boundary doesn't
-			// bounce the animal between chasing and attacking.
-			if (!IsTargetWithin(ThisAnimal->AttackRange * AttackBreakMultiplier))
+			// bounce the animal between chasing and attacking. A target that
+			// has stepped behind something is chased rather than swung at.
+			if (!IsTargetWithin(ThisAnimal->AttackRange * AttackBreakMultiplier) || !bHasPerceivedTarget)
 			{
 				EnterState(EAnimalState::CHASING);
 				return;
@@ -820,11 +928,6 @@ void AAnimalAIController::FinishWaking()
 
 	CurrentTarget = AttackerPawn;
 	LastKnownTargetLocation = AttackerPawn->GetActorLocation();
-
-	if (const UWorld* World = GetWorld())
-	{
-		LastSeenSeconds = World->GetTimeSeconds();
-	}
 
 	// The wake stands in for ALERT's pause, so the behaviour type decides at once
 	ResolveAlert();

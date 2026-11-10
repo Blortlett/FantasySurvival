@@ -83,14 +83,32 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Perception", meta = (ClampMin = "0.0"))
 	float ReactionTime = 0.75f;
 
+	// A player inside this is noticed whichever way the animal is facing, as
+	// long as nothing solid stands between them
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Perception", meta = (ClampMin = "0.0"))
+	float AwarenessRadius = 400.0f;
+
+	// The awareness radius for a crouched player
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Perception", meta = (ClampMin = "0.0"))
+	float CrouchedAwarenessRadius = 200.0f;
+
+	//
+	// Chase. A chasing animal tracks its target wherever it goes, until the
+	// target dies or can't be reached.
+	//
+
+	// How long the target has to stay out of reach of the navmesh before the
+	// animal gives up and flees. Long enough that a jump doesn't count.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Chase", meta = (ClampMin = "0.0"))
+	float UnreachableGiveUpTime = 2.0f;
+
+	// How long the animal ignores a player it gave up chasing
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Chase", meta = (ClampMin = "0.0"))
+	float GiveUpIgnoreTime = 20.0f;
+
 	//
 	// Memory
 	//
-
-	// How long the animal keeps chasing a target it can no longer see. It heads
-	// for where the target was last seen until this expires.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Memory", meta = (ClampMin = "0.0"))
-	float TargetMemoryTime = 6.0f;
 
 	// How long a PROVOCABLE animal stays angry after being hit, before settling
 	// back into the disposition it was authored with.
