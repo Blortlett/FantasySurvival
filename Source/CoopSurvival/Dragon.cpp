@@ -2,6 +2,7 @@
 
 #include "Dragon.h"
 
+#include "Components/PointLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "DragonAnimInstance.h"
@@ -13,6 +14,8 @@
 #include "HotbarComponent.h"
 #include "InventoryTypes.h"
 #include "Net/UnrealNetwork.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
 #include "PlayerCharacter.h"
 #include "ProjectileAttackData.h"
 #include "SpellProjectile.h"
@@ -37,12 +40,8 @@ namespace
 	// the dragon does not have it re-planning every scan
 	constexpr double MinHoverReplanInterval = 1.0;
 
-	// How directly ahead a target has to be for a strafing run to shoot at it,
-	// as the cosine of the angle off the nose
-	constexpr float RunFireConeCos = 0.5f;
-
-	// Where a projectile leaves from when the mesh has no mouth socket, ahead of
-	// the actor's origin
+	// Where projectiles and fire leave from when the mesh has no mouth socket,
+	// ahead of the actor's origin
 	constexpr float FallbackMuzzleDistance = 1000.0f;
 
 	// Turn radius limits at very low and very high speed, as fractions of
@@ -81,6 +80,22 @@ ADragon::ADragon()
 	SetAliveCollision();
 
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
+
+	// Moved onto the mouth socket in BeginPlay, once the Blueprint's socket
+	// name is known
+	BreathEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("BreathEffect"));
+	BreathEffect->SetupAttachment(Body);
+	BreathEffect->bAutoActivate = false;
+
+	BreathLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("BreathLight"));
+	BreathLight->SetupAttachment(Body);
+	BreathLight->SetIntensityUnits(ELightUnits::Candelas);
+	BreathLight->SetIntensity(500.0f);
+	BreathLight->SetLightColor(FLinearColor(1.0f, 0.51f, 0.0f));
+	BreathLight->SetAttenuationRadius(2000.0f);
+	BreathLight->SetCastShadows(false);
+	BreathLight->bAffectTranslucentLighting = true;
+	BreathLight->SetVisibility(false);
 }
 
 void ADragon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -91,6 +106,7 @@ void ADragon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeP
 	DOREPLIFETIME(ADragon, FocusTarget);
 	DOREPLIFETIME(ADragon, bIsDead);
 	DOREPLIFETIME(ADragon, AttackCounter);
+	DOREPLIFETIME(ADragon, BreathStartTime);
 }
 
 void ADragon::OnRep_FlightPath()
@@ -108,6 +124,26 @@ void ADragon::BeginPlay()
 	if (GetNetMode() == NM_DedicatedServer)
 	{
 		SetActorTickInterval(DedicatedServerTickInterval);
+	}
+	else
+	{
+		if (Mesh->DoesSocketExist(MouthSocketName))
+		{
+			BreathEffect->AttachToComponent(Mesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, MouthSocketName);
+		}
+		else
+		{
+			BreathEffect->SetRelativeLocation(FVector(FallbackMuzzleDistance, 0.0f, 0.0f));
+		}
+
+		if (IsValid(BreathSystem))
+		{
+			BreathEffect->SetAsset(BreathSystem);
+		}
+
+		BreathLightMaxIntensity = BreathLight->Intensity;
+		BreathLight->SetIntensity(0.0f);
+		BreathLight->SetVisibility(false);
 	}
 
 	if (HasAuthority())
@@ -142,11 +178,97 @@ void ADragon::Tick(float _DeltaSeconds)
 	{
 		ApplyFlight(_DeltaSeconds);
 	}
+
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		UpdateBreathVisuals(_DeltaSeconds);
+	}
 }
 
 bool ADragon::IsHovering() const
 {
 	return !bIsDead && bHasFlown && CurrentVelocity.Size() < FlightSpeed * HoverSpeedFraction;
+}
+
+//
+// Fire breath, every machine
+//
+
+float ADragon::GetBreathElapsed() const
+{
+	return IsBreathing() ? FMath::Max(static_cast<float>(GetServerTime() - BreathStartTime), 0.0f) : 0.0f;
+}
+
+bool ADragon::IsBreathingFire() const
+{
+	return IsBreathing() && !bIsDead && GetBreathElapsed() >= BreathMouthOpenTime;
+}
+
+FVector ADragon::GetMouthLocation() const
+{
+	return Mesh->DoesSocketExist(MouthSocketName)
+		? Mesh->GetSocketLocation(MouthSocketName)
+		: GetActorLocation() + GetActorForwardVector() * FallbackMuzzleDistance;
+}
+
+void ADragon::GetBreathStream(FVector& _OutOrigin, FVector& _OutDirection) const
+{
+	// The nose pitched down, banking with the body, so the stream follows the
+	// dragon through a turn the same way on every machine
+	_OutOrigin = GetMouthLocation();
+	_OutDirection = (GetActorQuat() * FRotator(-BreathDownAngle, 0.0f, 0.0f).Quaternion()).GetForwardVector();
+}
+
+void ADragon::UpdateBreathVisuals(float _DeltaSeconds)
+{
+	const bool bFire = IsBreathingFire();
+	if (!bFire && BreathLightAlpha <= 0.0f && !BreathEffect->IsActive())
+	{
+		return;
+	}
+
+	FVector Origin;
+	FVector Direction;
+	GetBreathStream(Origin, Direction);
+
+	if (bFire)
+	{
+		const FQuat StreamRotation = GetActorQuat() * FRotator(-BreathDownAngle, 0.0f, 0.0f).Quaternion();
+		BreathEffect->SetWorldRotation(StreamRotation * BreathEffectRotation.Quaternion());
+
+		if (!BreathEffect->IsActive() && IsValid(BreathEffect->GetAsset()))
+		{
+			BreathEffect->Activate(true);
+		}
+	}
+	else if (BreathEffect->IsActive())
+	{
+		// Live particles finish on their own
+		BreathEffect->Deactivate();
+	}
+
+	const float TargetAlpha = bFire ? 1.0f : 0.0f;
+	const float PreviousAlpha = BreathLightAlpha;
+	BreathLightAlpha = BreathLightFadeTime > 0.0f
+		? FMath::FInterpConstantTo(BreathLightAlpha, TargetAlpha, _DeltaSeconds, 1.0f / BreathLightFadeTime)
+		: TargetAlpha;
+
+	if (BreathLightAlpha > 0.0f)
+	{
+		BreathLight->SetWorldLocation(Origin + Direction * BreathRange * BreathLightPosition);
+		if (BreathLightAlpha != PreviousAlpha)
+		{
+			BreathLight->SetIntensity(BreathLightMaxIntensity * BreathLightAlpha);
+		}
+		if (!BreathLight->IsVisible())
+		{
+			BreathLight->SetVisibility(true);
+		}
+	}
+	else if (BreathLight->IsVisible())
+	{
+		BreathLight->SetVisibility(false);
+	}
 }
 
 //
@@ -724,6 +846,9 @@ void ADragon::ClearCombatTimers()
 	Timers.ClearTimer(StateTimerHandle);
 	Timers.ClearTimer(FireTimerHandle);
 	Timers.ClearTimer(ShotTimerHandle);
+	Timers.ClearTimer(BreathStartTimerHandle);
+	Timers.ClearTimer(BreathStopTimerHandle);
+	StopBreath();
 }
 
 void ADragon::Engage()
@@ -866,13 +991,96 @@ void ADragon::StartRun()
 	FlightPath.bArriveAtRest = false;
 	RebuildFlightCache();
 
-	RunShotsLeft = RunShots;
-
 	SetTimerAt(StateTimerHandle, GetPathEndTime(), &ADragon::Engage);
 
-	// Shots only once lined up, not while still turning
-	const float FirstShotDelay = FMath::Max(static_cast<float>(GetWaypointTime(RunStartIndex) - GetServerTime()), KINDA_SMALL_NUMBER);
-	GetWorldTimerManager().SetTimer(FireTimerHandle, this, &ADragon::RunFire, RunShotInterval, true, FirstShotDelay);
+	// The mouth opens early enough for fire to come out BreathLeadTime before
+	// the pass over the target
+	const double OverTargetTime = GetWaypointTime(RunStartIndex + 1);
+	SetTimerAt(BreathStartTimerHandle, OverTargetTime - BreathLeadTime - BreathMouthOpenTime, &ADragon::StartBreath);
+	SetTimerAt(BreathStopTimerHandle, OverTargetTime + BreathFollowTime, &ADragon::StopBreath);
+}
+
+void ADragon::StartBreath()
+{
+	if (State != EDragonState::Run)
+	{
+		return;
+	}
+
+	BreathStartTime = GetServerTime();
+	ForceNetUpdate();
+
+	GetWorldTimerManager().SetTimer(BreathDamageTimerHandle, this, &ADragon::BreathDamageTick,
+		BreathTickInterval, true, FMath::Max(BreathMouthOpenTime, KINDA_SMALL_NUMBER));
+}
+
+void ADragon::StopBreath()
+{
+	GetWorldTimerManager().ClearTimer(BreathDamageTimerHandle);
+
+	if (IsBreathing())
+	{
+		BreathStartTime = -1.0;
+		ForceNetUpdate();
+	}
+}
+
+void ADragon::BreathDamageTick()
+{
+	const AGameStateBase* GameState = GetWorld()->GetGameState();
+	if (!IsBreathingFire() || !IsValid(GameState))
+	{
+		return;
+	}
+
+	FVector Origin;
+	FVector Direction;
+	GetBreathStream(Origin, Direction);
+
+	const float RangeSquared = FMath::Square(BreathRange);
+	const float ConeCos = FMath::Cos(FMath::DegreesToRadians(BreathHalfAngle));
+	const float Damage = BreathDamagePerSecond * BreathTickInterval;
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(DragonBreath), false, this);
+
+	for (const APlayerState* Member : GameState->PlayerArray)
+	{
+		if (!IsValid(Member))
+		{
+			continue;
+		}
+
+		APlayerCharacter* Player = Cast<APlayerCharacter>(Member->GetPawn());
+		if (!IsValid(Player) || Player->IsDead())
+		{
+			continue;
+		}
+
+		const FVector PlayerLocation = Player->GetActorLocation();
+		const FVector ToPlayer = PlayerLocation - Origin;
+		const float DistanceSquared = ToPlayer.SizeSquared();
+		if (DistanceSquared > RangeSquared || DistanceSquared < KINDA_SMALL_NUMBER)
+		{
+			continue;
+		}
+
+		if (FVector::DotProduct(ToPlayer * FMath::InvSqrt(DistanceSquared), Direction) < ConeCos)
+		{
+			continue;
+		}
+
+		// Walls and roofs between the mouth and the player give cover
+		FHitResult Hit;
+		if (GetWorld()->LineTraceSingleByChannel(Hit, Origin, PlayerLocation, ECC_Visibility, Params) && Hit.GetActor() != Player)
+		{
+			continue;
+		}
+
+		if (UHealthComponent* PlayerHealth = Player->FindComponentByClass<UHealthComponent>())
+		{
+			PlayerHealth->DamageActor(Damage, this);
+		}
+	}
 }
 
 bool ADragon::AppendTurningPath(const FVector& _End, const FVector& _EndHeading)
@@ -1024,29 +1232,6 @@ bool ADragon::AppendTurningPath(const FVector& _End, const FVector& _EndHeading)
 	return true;
 }
 
-void ADragon::RunFire()
-{
-	if (RunShotsLeft <= 0 || !Target.IsValid())
-	{
-		return;
-	}
-
-	const FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
-	const float Distance = ToTarget.Size();
-	if (Distance < RunFireMinDistance || Distance > RunFireMaxDistance)
-	{
-		return;
-	}
-
-	if (FVector::DotProduct(ToTarget / Distance, GetActorForwardVector()) < RunFireConeCos)
-	{
-		return;
-	}
-
-	--RunShotsLeft;
-	Attack(RunFireDelay);
-}
-
 void ADragon::Attack(float _Delay)
 {
 	++AttackCounter;
@@ -1060,9 +1245,7 @@ void ADragon::FireProjectile()
 		return;
 	}
 
-	const FVector Muzzle = Mesh->DoesSocketExist(MouthSocketName)
-		? Mesh->GetSocketLocation(MouthSocketName)
-		: GetActorLocation() + GetActorForwardVector() * FallbackMuzzleDistance;
+	const FVector Muzzle = GetMouthLocation();
 
 	// Aim where the target will be when the projectile arrives. Two passes
 	// settle the flight time well enough at these speeds.

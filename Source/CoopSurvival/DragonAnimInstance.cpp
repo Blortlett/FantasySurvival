@@ -117,9 +117,25 @@ void UDragonAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 	UAnimSequence* Loop = bHovering ? Dragon->HoverLoopAnim : Dragon->FlyLoopAnim;
 
 	const uint8 AttackCounter = Dragon->GetAttackCounter();
-	if (AttackCounter != LastAttackCounter)
+	const bool bNewAttack = AttackCounter != LastAttackCounter;
+	LastAttackCounter = AttackCounter;
+
+	UAnimSequence* BreathAnim = Dragon->FlyAttackAnim;
+	const bool bBreathing = Dragon->IsBreathing() && BreathAnim;
+	const bool bBreathStarted = bBreathing && !bWasBreathing;
+	bWasBreathing = bBreathing;
+
+	if (bBreathStarted)
 	{
-		LastAttackCounter = AttackCounter;
+		Play(BreathAnim, false);
+		Current.Time = FMath::Min(Dragon->GetBreathElapsed(), Dragon->BreathMouthOpenTime);
+	}
+	else if (bBreathing && Current.Anim == BreathAnim)
+	{
+		// Held open below
+	}
+	else if (bNewAttack)
+	{
 		Play(bHovering ? Dragon->HoverAttackAnim : Dragon->FlyAttackAnim, false);
 	}
 	else if (!Current.Anim)
@@ -146,6 +162,11 @@ void UDragonAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 
 	Advance(Current, _DeltaSeconds);
 	Advance(Previous, _DeltaSeconds);
+
+	if (bBreathing && Current.Anim == BreathAnim)
+	{
+		Current.Time = FMath::Min(Current.Time, Dragon->BreathMouthOpenTime);
+	}
 	if (BlendAlpha < 1.0f)
 	{
 		BlendAlpha = Dragon->AnimBlendTime > 0.0f ? FMath::Min(BlendAlpha + _DeltaSeconds / Dragon->AnimBlendTime, 1.0f) : 1.0f;

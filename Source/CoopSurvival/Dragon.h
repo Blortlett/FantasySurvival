@@ -10,6 +10,9 @@
 class APlayerCharacter;
 class UAnimSequence;
 class UHealthComponent;
+class UNiagaraComponent;
+class UNiagaraSystem;
+class UPointLightComponent;
 class UProjectileAttackData;
 class USkeletalMeshComponent;
 class USphereComponent;
@@ -71,7 +74,14 @@ struct FDragonFlightPath
  * dies or leaves, or until another player damages the dragon after the
  * current target has been held for MinTargetTime. While it has a target the
  * dragon alternates hover attacks with strafing runs, and never does the same
- * one three times running.
+ * one three times running. A hover attack spits projectiles. A strafing run
+ * breathes fire across the target with the mouth held open.
+ *
+ * Fire breath. The server replicates only the time a breath began. Every
+ * machine works out from it whether the mouth is open yet, and aims the stream
+ * from the mouth along the dragon's nose pitched down, so the stream clients
+ * see and the cone the server damages are the same. Only players take breath
+ * damage. The effect and its light never run on a dedicated server.
  *
  * Death. The mesh ragdolls on every machine, hides after CorpseTime, and the
  * dragon comes back to patrol at full health after RespawnTime.
@@ -106,9 +116,24 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dragon")
 	bool IsDead() const { return bIsDead; }
 
-	// Goes up by one each time the dragon attacks. Read by the anim instance,
-	// which plays an attack whenever the value it last saw changes.
+	// Goes up by one each time the dragon attacks with a projectile. Read by
+	// the anim instance, which plays an attack whenever the value it last saw
+	// changes.
 	uint8 GetAttackCounter() const { return AttackCounter; }
+
+	UFUNCTION(BlueprintPure, Category = "Dragon")
+	bool IsBreathing() const { return BreathStartTime >= 0.0; }
+
+	// Seconds since the current breath began, or 0 when not breathing
+	float GetBreathElapsed() const;
+
+	// True once a breath has run past BreathMouthOpenTime, which is when fire
+	// comes out
+	bool IsBreathingFire() const;
+
+	// Where the fire stream leaves from and the way it points, the same on
+	// every machine
+	void GetBreathStream(FVector& _OutOrigin, FVector& _OutDirection) const;
 
 	//
 	// Animation, read by UDragonAnimInstance
@@ -134,6 +159,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation", meta = (ClampMin = "0.0", Units = "s"))
 	float AnimBlendTime = 0.4f;
 
+	// Point in FlyAttackAnim where the jaw is open. A breath plays the clip up
+	// to here, holds it while breathing, then plays the rest. Fire comes out
+	// from this point on.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dragon|Animation", meta = (ClampMin = "0.0", Units = "s"))
+	float BreathMouthOpenTime = 0.4f;
+
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
 	TObjectPtr<USphereComponent> Body;
@@ -143,6 +174,15 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
 	TObjectPtr<UHealthComponent> Health;
+
+	// The fire stream. Attached at the mouth, aimed every frame while on.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
+	TObjectPtr<UNiagaraComponent> BreathEffect;
+
+	// Lights the stream's smoke and what is under it. Its intensity on the
+	// Blueprint is the full brightness it fades up to.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dragon")
+	TObjectPtr<UPointLightComponent> BreathLight;
 
 	//
 	// Patrol
@@ -313,25 +353,53 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (Units = "cm"))
 	float RunExitClimb = 3000.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0"))
-	int32 RunShots = 3;
+	//
+	// Fire breath, on strafing runs
+	//
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.1", Units = "s"))
-	float RunShotInterval = 0.6f;
+	// Fire starts coming out this long before the dragon passes over the
+	// target...
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "0.0", Units = "s"))
+	float BreathLeadTime = 1.0f;
 
-	// Shots are only fired at a target ahead of the dragon and within this
-	// distance of it
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "cm"))
-	float RunFireMaxDistance = 9000.0f;
+	// ...and stops this long after
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "0.0", Units = "s"))
+	float BreathFollowTime = 1.5f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "cm"))
-	float RunFireMinDistance = 1500.0f;
+	// How far below the nose the stream points
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "-89.0", ClampMax = "89.0", Units = "deg"))
+	float BreathDownAngle = 40.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Strafing Run", meta = (ClampMin = "0.0", Units = "s"))
-	float RunFireDelay = 0.3f;
+	// Length of the cone that burns
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "0.0", Units = "cm"))
+	float BreathRange = 3000.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "0.0", ClampMax = "89.0", Units = "deg"))
+	float BreathHalfAngle = 12.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "0.05", Units = "s"))
+	float BreathTickInterval = 0.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "0.0"))
+	float BreathDamagePerSecond = 40.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath")
+	TObjectPtr<UNiagaraSystem> BreathSystem;
+
+	// Turns the effect relative to the stream direction, for a system that
+	// does not emit along its own X axis
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath")
+	FRotator BreathEffectRotation = FRotator::ZeroRotator;
+
+	// Where along the stream the light sits, as a fraction of BreathRange
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float BreathLightPosition = 0.4f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Fire Breath", meta = (ClampMin = "0.0", Units = "s"))
+	float BreathLightFadeTime = 0.2f;
 
 	//
-	// Projectile
+	// Projectile, on hover attacks
 	//
 
 	// Projectile class and damage. Only those are read; the aim is the
@@ -388,6 +456,10 @@ private:
 	UPROPERTY(Replicated)
 	uint8 AttackCounter = 0;
 
+	// Server time the current breath began, negative when not breathing
+	UPROPERTY(Replicated)
+	double BreathStartTime = -1.0;
+
 	UFUNCTION()
 	void OnRep_IsDead();
 
@@ -404,6 +476,14 @@ private:
 	bool bHasFlown = false;
 
 	FTransform MeshRelativeTransform;
+
+	// Breath light brightness from the Blueprint, and how far it has faded up
+	float BreathLightMaxIntensity = 0.0f;
+	float BreathLightAlpha = 0.0f;
+
+	// Turns the effect and light on and off from IsBreathingFire, aims them,
+	// and fades the light. Clients and listen servers only.
+	void UpdateBreathVisuals(float _DeltaSeconds);
 
 	// Speed through each waypoint and duration of each leg, indexed by the
 	// leg's first waypoint. Worked out once per flight path change.
@@ -441,6 +521,9 @@ private:
 
 	void SetAliveCollision();
 
+	// The mouth socket, or a point ahead of the dragon when the mesh has none
+	FVector GetMouthLocation() const;
+
 	// Ragdolls or restores the mesh to match bIsDead
 	void OnDeathStateChanged(bool _bDead);
 
@@ -461,13 +544,15 @@ private:
 
 	EDragonState LastAttack = EDragonState::Patrol;
 	int32 AttackStreak = 0;
-	int32 RunShotsLeft = 0;
 
 	FTimerHandle LegTimerHandle;
 	FTimerHandle ScanTimerHandle;
 	FTimerHandle StateTimerHandle;
 	FTimerHandle FireTimerHandle;
 	FTimerHandle ShotTimerHandle;
+	FTimerHandle BreathStartTimerHandle;
+	FTimerHandle BreathStopTimerHandle;
+	FTimerHandle BreathDamageTimerHandle;
 	FTimerHandle DeathTimerHandle;
 
 	// Starts the plan's window at the dragon's current position and velocity
@@ -494,7 +579,13 @@ private:
 	void HoverFire();
 
 	void StartRun();
-	void RunFire();
+
+	void StartBreath();
+	void StopBreath();
+
+	// Burns every player inside the stream's cone with a clear line from the
+	// mouth
+	void BreathDamageTick();
 
 	// Appends waypoints that turn from the end of the plan, flying at its
 	// start velocity, onto _End heading along _EndHeading: an arc, a straight

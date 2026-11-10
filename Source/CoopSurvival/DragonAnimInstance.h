@@ -49,6 +49,11 @@ private:
  * and an attack plays once before falling back to the loop for the pose the
  * dragon is in.
  *
+ * A fire breath (ADragon::IsBreathing) plays FlyAttackAnim up to the dragon's
+ * BreathMouthOpenTime and holds it there, mouth open, until the breath ends,
+ * then plays the rest. Joining mid-breath starts at however far the breath
+ * has got, so the mouth is already open.
+ *
  * The clips themselves are set on the dragon's Blueprint.
  */
 UCLASS()
@@ -73,6 +78,7 @@ private:
 	float BlendAlpha = 1.0f;
 
 	uint8 LastAttackCounter = 0;
+	bool bWasBreathing = false;
 
 	void Play(UAnimSequence* _Anim, bool _bLoop);
 
