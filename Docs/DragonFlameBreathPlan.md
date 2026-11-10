@@ -240,7 +240,11 @@ is under `Dragon|Animation`, beside the clips.
    - `NS_DragonBreath` made. Flame-Smoke's Collision module is disabled,
      all three renderers have shadows off, and Flame-Smoke's Add Velocity
      X range went from 500–1250 to 1200–3000 cm/s so the visible stream
-     reaches about the 30 m damage range. All three emitters emit along
+     reaches about the 30 m damage range. That stretched the same
+     particles over 2.4× the distance and left the stream thin, so
+     Flame-Smoke then went to 500/s (from 250), ±250 cm/s sideways spread
+     (from 0–1) and 350–450 cm sprites (from 250–300): about 625 live
+     smoke sprites while breathing. All three emitters emit along
      +X in local space, so `BreathEffectRotation` stays zero and the
      stream is a tight cone that follows the head.
    - Not done: the daylight check, an Effect Type (the editor MCP can't
