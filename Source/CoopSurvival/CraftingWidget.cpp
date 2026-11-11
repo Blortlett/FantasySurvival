@@ -186,7 +186,21 @@ void UCraftingWidget::BuildCategories()
     {
         if (!Category.Tag.IsValid()) { continue; }
 
-        AddCategory(Category.Tag, Category.DisplayName, CountByTag.FindRef(Category.Tag));
+        // An unset DisplayName falls back to the tag's last segment, so Craft.Category.Tools reads "Tools"
+        FText Name = Category.DisplayName;
+        if (Name.IsEmptyOrWhitespace())
+        {
+            FString Leaf = Category.Tag.ToString();
+            int32 DotIndex = INDEX_NONE;
+            if (Leaf.FindLastChar(TEXT('.'), DotIndex))
+            {
+                Leaf.RightChopInline(DotIndex + 1);
+            }
+
+            Name = FText::FromString(FName::NameToDisplayString(Leaf, false));
+        }
+
+        AddCategory(Category.Tag, Name, CountByTag.FindRef(Category.Tag));
     }
 }
 
