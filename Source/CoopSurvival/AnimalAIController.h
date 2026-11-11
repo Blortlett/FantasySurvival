@@ -48,6 +48,12 @@ public:
 	virtual void OnPossess(APawn* _Pawn) override;
 	virtual void OnUnPossess() override;
 
+	// Called by the pawn on every non-lethal hit, after it has recorded the
+	// attacker. Skips ALERT's pause and works whether or not the animal could
+	// see who hit it: a PASSIVE animal bolts from them, and a HOSTILE or
+	// provoked PROVOCABLE one chases them.
+	void HandleHit(AActor* _Attacker);
+
 protected:
 	// Wait at a patrol destination before moving on to the next one.
 	bool IsWaitingAtPatrolPoint = false;

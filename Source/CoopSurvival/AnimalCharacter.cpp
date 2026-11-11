@@ -293,6 +293,11 @@ void AAnimalCharacter::AnimalHit(AActor* _Attacker)
 			ProvokedUntilSeconds = World->GetTimeSeconds() + ProvocationMemoryTime;
 		}
 	}
+
+	if (AAnimalAIController* AnimalController = Cast<AAnimalAIController>(GetController()))
+	{
+		AnimalController->HandleHit(_Attacker);
+	}
 }
 
 // Called when health reaches zero

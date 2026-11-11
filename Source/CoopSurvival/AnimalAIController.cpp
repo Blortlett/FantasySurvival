@@ -1220,6 +1220,88 @@ void AAnimalAIController::FinishRoar()
 	ResolveAlert();
 }
 
+void AAnimalAIController::HandleHit(AActor* _Attacker)
+{
+	if (!IsValid(ThisAnimal) || !IsValid(_Attacker)) { return; }
+
+	// Only an animal that is wandering, eating, sizing something up or running
+	// is turned by a hit. One already chasing or attacking keeps its target, so
+	// several players hitting it in turn can't drag it back and forth.
+	const EAnimalState State = ThisAnimal->GetCurrentState();
+
+	const bool bCanReact = State == EAnimalState::IDLE
+		|| State == EAnimalState::PATROL
+		|| State == EAnimalState::EAT
+		|| State == EAnimalState::ALERT
+		|| State == EAnimalState::RUN_AWAY;
+
+	if (!bCanReact) { return; }
+
+	// A projectile's damage is credited to whoever fired it
+	APawn* AttackerPawn = Cast<APawn>(_Attacker);
+
+	if (!IsValid(AttackerPawn))
+	{
+		AttackerPawn = _Attacker->GetInstigator();
+	}
+
+	EAnimalBehaviourType Behaviour = ThisAnimal->BehaviourType;
+
+	// The pawn has already marked a PROVOCABLE animal provoked by this hit
+	if (Behaviour == EAnimalBehaviourType::PROVOCABLE && ThisAnimal->IsProvoked())
+	{
+		Behaviour = EAnimalBehaviourType::HOSTILE;
+	}
+
+	switch (Behaviour)
+	{
+		case EAnimalBehaviourType::PASSIVE:
+		{
+			if (IsValid(AttackerPawn))
+			{
+				CurrentTarget = AttackerPawn;
+				LastKnownTargetLocation = AttackerPawn->GetActorLocation();
+			}
+			else
+			{
+				LastKnownTargetLocation = _Attacker->GetActorLocation();
+			}
+
+			// Already running: a hit from a new direction picks fresh ground at
+			// once rather than finishing the leg it was on
+			if (State == EAnimalState::RUN_AWAY)
+			{
+				FleeFrom(LastKnownTargetLocation);
+				return;
+			}
+
+			EnterState(EAnimalState::RUN_AWAY);
+			return;
+		}
+
+		case EAnimalBehaviourType::HOSTILE:
+		{
+			// Chasing needs a pawn to track. A player the animal gave up on as
+			// unreachable stays ignored, or a hit from a ledge would restart a
+			// chase that ends in giving up again two seconds later.
+			if (!IsValid(AttackerPawn) || IsIgnored(AttackerPawn)) { return; }
+
+			CurrentTarget = AttackerPawn;
+			LastKnownTargetLocation = AttackerPawn->GetActorLocation();
+
+			// The hit stands in for ALERT's pause. CHASING tracks the target
+			// whether or not it is in view, so one behind the animal is followed.
+			EnterState(EAnimalState::CHASING);
+			return;
+		}
+
+		case EAnimalBehaviourType::PROVOCABLE:
+		case EAnimalBehaviourType::CHILL:
+		default:
+			return;
+	}
+}
+
 void AAnimalAIController::HandleAnimalStateChanged(EAnimalState _PreviousState, EAnimalState _NewState)
 {
 	// Death and waking are both decided by the health component on the pawn, so
