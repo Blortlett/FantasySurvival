@@ -158,3 +158,28 @@ that drops stone is the obvious next step.
 6. John tunes health, damage, speed and size.
 7. Later: the walk clip, a scream after the unfold (`ROAR`), a stone corpse,
    spawning, and going back to sleep after losing its target.
+
+---
+
+## Follow-up, 2026-11-11: reach and the wake scream
+
+- **Walk.** `Rock_walk` re-exported on `Rock_idol_0-30_Skeleton`. The idle
+  Sequence Player becomes `BS_RockMonster`, a 1D blend space on `GroundSpeed`
+  (idle at 0, walk at 150, axis to 450), built by hand.
+- **Reach.** `AAnimalCharacter::AttackReach` is the distance checked when the
+  blow lands. `AttackRange` is only the distance a swing starts from. The strike
+  uses the larger of the two, so 0 leaves every other animal as it was. The
+  rock monster starts its punch close and still connects on a player who backs
+  off during the windup.
+- **Lunge.** Reach alone was not enough: the animal stood still through the
+  windup (about 0.6 s with decision ticks) while a player backed off at
+  300–600 cm/s. `AttackLungeSpeed` keeps it moving towards the target during
+  the windup with one `MoveToActor`, stopped at the strike. 0 keeps the old
+  standing swing. `BP_RockMonster`: 450.
+- **Scream.** `WakeRoarDuration` on the pawn puts the animal in `ROAR` after
+  `WAKING`, once it has the attacker as its target. The controller stops it,
+  turns it to face the target and resolves the alert when the timer ends.
+  `UAnimalAnimInstance::RoarAnimation` plays through `MontageSlot` each time
+  the state changes to `ROAR`, so a late joiner sees it from the start.
+  `BP_RockMonster`: `WakeRoarDuration` 1.33. `ABP_RockMonster`:
+  `RoarAnimation` = `Rock_scream_62-102_Anim`.

@@ -94,8 +94,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Dormancy")
 	TObjectPtr<UAnimSequenceBase> WakeAnimation;
 
-	// The slot node the AnimGraph plays montages through. The wake and the
-	// attack both use it.
+	// Played once through MontageSlot each time the animal enters ROAR
+	UPROPERTY(EditDefaultsOnly, Category = "Roar")
+	TObjectPtr<UAnimSequenceBase> RoarAnimation;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Roar", meta = (ClampMin = "0.0"))
+	float RoarBlendInTime = 0.15f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Roar", meta = (ClampMin = "0.0"))
+	float RoarBlendOutTime = 0.25f;
+
+	// The slot node the AnimGraph plays montages through. The wake, the roar
+	// and the attack all use it.
 	UPROPERTY(EditDefaultsOnly, Category = "Montage")
 	FName MontageSlot = TEXT("DefaultSlot");
 

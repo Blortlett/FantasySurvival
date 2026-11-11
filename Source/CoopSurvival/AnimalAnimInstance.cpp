@@ -29,9 +29,16 @@ void UAnimalAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 	GroundSpeed = FVector(Velocity.X, Velocity.Y, 0.0f).Size();
 	IsMoving = GroundSpeed > MovingSpeedThreshold;
 
+	const EAnimalState PreviousState = CurrentState;
 	CurrentState = OwningAnimal->GetCurrentState();
 
 	UpdateWakeAnimation();
+
+	// A late joiner whose animal is already roaring plays it from the start
+	if (CurrentState == EAnimalState::ROAR && PreviousState != EAnimalState::ROAR && IsValid(RoarAnimation))
+	{
+		PlaySlotAnimationAsDynamicMontage(RoarAnimation, MontageSlot, RoarBlendInTime, RoarBlendOutTime);
+	}
 }
 
 void UAnimalAnimInstance::UpdateWakeAnimation()

@@ -144,9 +144,19 @@ public:
 	// Combat. Unused by an animal that never attacks.
 	//
 
-	// How close the animal has to be to swing
+	// How close the animal has to be to start a swing
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
 	float AttackRange = 200.0f;
+
+	// How far away the target can be when the blow lands and still be hit.
+	// Never shorter than AttackRange, so 0 leaves it equal to AttackRange.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
+	float AttackReach = 0.0f;
+
+	// Speed the animal keeps moving at towards its target during the windup.
+	// 0 stands it still from the moment it starts the swing.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
+	float AttackLungeSpeed = 0.0f;
 
 	// How far off dead-ahead the target may be and still be hit, in degrees
 	// either side. Re-checked at the strike, so turning away during the windup
@@ -190,6 +200,12 @@ public:
 	// the length of the wake animation.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Dormancy", meta = (ClampMin = "0.0", EditCondition = "bStartsDormant"))
 	float WakeDuration = 1.0f;
+
+	// How long the animal stands in ROAR after WAKING, facing whoever hit it,
+	// before it goes after them. Matches the length of the anim instance's
+	// RoarAnimation. 0 skips the roar.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Dormancy", meta = (ClampMin = "0.0", EditCondition = "bStartsDormant"))
+	float WakeRoarDuration = 0.0f;
 
 	//
 	// Death

@@ -246,6 +246,12 @@ protected:
 	// are gone.
 	void FinishWaking();
 
+	// Stands and faces the target for WakeRoarDuration. Reuses WakeTimerHandle.
+	void EnterRoar();
+
+	// ROAR is over. Goes after the target, or back to wandering if it is gone.
+	void FinishRoar();
+
 	// Starts the decision timer, the tick and sight
 	void StartThinking();
 

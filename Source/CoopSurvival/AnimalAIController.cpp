@@ -164,7 +164,7 @@ void AAnimalAIController::Tick(float _DeltaSeconds)
 
 	// Only the states that stand still need help turning. While the animal is
     // moving, the movement component already faces it along its path.
-	if (State == EAnimalState::ALERT || State == EAnimalState::CHASING || State == EAnimalState::ATTACK)
+	if (State == EAnimalState::ALERT || State == EAnimalState::CHASING || State == EAnimalState::ATTACK || State == EAnimalState::ROAR)
 	{
 		const APawn* Target = CurrentTarget.Get();
 
@@ -460,6 +460,7 @@ void AAnimalAIController::EnterState(EAnimalState _NewState)
 		case EAnimalState::ATTACK:   EnterAttack();  break;
 		case EAnimalState::RUN_AWAY: EnterRunAway(); break;
 		case EAnimalState::DEAD:     EnterDead();    break;
+		case EAnimalState::ROAR:     EnterRoar();    break;
 		default: break;
 	}
 }
@@ -801,6 +802,16 @@ void AAnimalAIController::BeginAttackWindup()
 	// Clients play the swing off this. Nothing about the animation decides
 	// whether it connects — the server settles that at the strike.
 	ThisAnimal->TriggerAttack();
+
+	// Follows the target through the windup. MoveToActor tracks the goal as it
+	// moves, so one request covers the whole windup.
+	APawn* Target = CurrentTarget.Get();
+
+	if (ThisAnimal->AttackLungeSpeed > 0.0f && IsValid(Target))
+	{
+		SetMovementSpeed(ThisAnimal->AttackLungeSpeed);
+		MoveToActor(Target, 0.0f);
+	}
 }
 
 void AAnimalAIController::ExecuteStrike()
@@ -814,6 +825,9 @@ void AAnimalAIController::ExecuteStrike()
 	AttackPhase = EAnimalAttackPhase::COOLDOWN;
 	AttackPhaseEndSeconds = World->GetTimeSeconds() + ThisAnimal->AttackCooldown;
 
+	// Ends a lunge. The animal stands through the cooldown.
+	StopMovement();
+
 	APawn* Target = CurrentTarget.Get();
 
 	if (!IsValid(Target)) { return; }
@@ -821,7 +835,7 @@ void AAnimalAIController::ExecuteStrike()
 	// Checked at the moment the blow lands rather than when it started, so
 	// backing out of reach or breaking the animal's line during the windup is a
 	// way out of it
-	if (!IsTargetWithin(ThisAnimal->AttackRange)) { return; }
+	if (!IsTargetWithin(FMath::Max(ThisAnimal->AttackReach, ThisAnimal->AttackRange))) { return; }
 
 	if (!IsTargetInAttackAngle()) { return; }
 
@@ -929,7 +943,35 @@ void AAnimalAIController::FinishWaking()
 	CurrentTarget = AttackerPawn;
 	LastKnownTargetLocation = AttackerPawn->GetActorLocation();
 
+	if (ThisAnimal->WakeRoarDuration > 0.0f)
+	{
+		EnterState(EAnimalState::ROAR);
+		return;
+	}
+
 	// The wake stands in for ALERT's pause, so the behaviour type decides at once
+	ResolveAlert();
+}
+
+void AAnimalAIController::EnterRoar()
+{
+	StopMovement();
+	SetRotationMode(false);
+
+	GetWorldTimerManager().SetTimer(WakeTimerHandle, this, &AAnimalAIController::FinishRoar,
+		ThisAnimal->WakeRoarDuration, false);
+}
+
+void AAnimalAIController::FinishRoar()
+{
+	if (!IsValid(ThisAnimal) || ThisAnimal->GetCurrentState() != EAnimalState::ROAR) { return; }
+
+	if (!CurrentTarget.IsValid() || !IsTargetAlive())
+	{
+		EnterState(EAnimalState::IDLE);
+		return;
+	}
+
 	ResolveAlert();
 }
 
