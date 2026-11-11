@@ -1856,14 +1856,19 @@ void APlayerCharacterController::SetDevMode(bool _bEnabled)
         DevDragonAggroAction = NewObject<UInputAction>(this, TEXT("IA_DevDragonAggro"));
         DevDragonAggroAction->ValueType = EInputActionValueType::Boolean;
 
+        DevInvincibleAction = NewObject<UInputAction>(this, TEXT("IA_DevInvincible"));
+        DevInvincibleAction->ValueType = EInputActionValueType::Boolean;
+
         DevMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_DevMode"));
         DevMappingContext->MapKey(DevLoadoutAction, EKeys::NumPadOne);
         DevMappingContext->MapKey(DevDragonAggroAction, EKeys::NumPadNine);
+        DevMappingContext->MapKey(DevInvincibleAction, EKeys::NumPadZero);
 
         if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(InputComponent))
         {
             EnhancedInputComponent->BindAction(DevLoadoutAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevLoadoutPressed);
             EnhancedInputComponent->BindAction(DevDragonAggroAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevDragonAggroPressed);
+            EnhancedInputComponent->BindAction(DevInvincibleAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevInvinciblePressed);
         }
     }
 
@@ -1881,7 +1886,7 @@ void APlayerCharacterController::SetDevMode(bool _bEnabled)
     }
 
     ClientMessage(bDevMode
-        ? TEXT("Dev mode ON. Numpad 1: replace inventory with the debug loadout. Numpad 9: the nearest dragon hunts you.")
+        ? TEXT("Dev mode ON. Numpad 1: replace inventory with the debug loadout. Numpad 9: the nearest dragon hunts you. Numpad 0: toggle invincibility.")
         : TEXT("Dev mode OFF."));
 #endif
 }
@@ -1973,5 +1978,43 @@ void APlayerCharacterController::Server_DevDragonAggro_Implementation()
     Nearest->DevForceTarget(PlayerCharacter);
     ClientMessage(FString::Printf(TEXT("Dev mode: %s is hunting you (%.0f m away)."),
         *Nearest->GetName(), FMath::Sqrt(NearestDistanceSquared) / 100.0));
+#endif
+}
+
+void APlayerCharacterController::DevInvinciblePressed()
+{
+#if UE_WITH_CHEAT_MANAGER
+    if (!bDevMode || IsTypingInPanel()) { return; }
+
+    Server_DevToggleInvincible();
+#endif
+}
+
+bool APlayerCharacterController::Server_DevToggleInvincible_Validate()
+{
+    return true;
+}
+
+void APlayerCharacterController::Server_DevToggleInvincible_Implementation()
+{
+#if UE_WITH_CHEAT_MANAGER
+    AGameModeBase* GameMode = GetWorld()->GetAuthGameMode();
+    if (GameMode == nullptr || !GameMode->AllowCheats(this))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("DevMode: refused invincibility request from %s (cheats not allowed on this server)"),
+            IsValid(PlayerState) ? *PlayerState->GetUniqueId().ToString() : TEXT("unknown"));
+        return;
+    }
+
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    UVitalsComponent* Vitals = PlayerCharacter->GetVitalsComponent();
+    if (!IsValid(Vitals)) { return; }
+
+    Vitals->SetInvincible(!Vitals->IsInvincible());
+    ClientMessage(Vitals->IsInvincible()
+        ? TEXT("Dev mode: invincible ON.")
+        : TEXT("Dev mode: invincible OFF."));
 #endif
 }

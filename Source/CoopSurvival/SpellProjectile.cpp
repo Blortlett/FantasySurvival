@@ -101,13 +101,21 @@ void ASpellProjectile::InitialiseFromCast(APawn* _Caster, const UProjectileAttac
 	}
 }
 
+float ASpellProjectile::GetGravityScale() const
+{
+	return IsValid(ProjectileMovement) ? ProjectileMovement->ProjectileGravityScale : 0.0f;
+}
+
 void ASpellProjectile::BeginPlay()
 {
 	Super::BeginPlay();
 
 	ProjectileMovement->InitialSpeed = Speed;
-	ProjectileMovement->MaxSpeed = Speed;
 	ProjectileMovement->Velocity = GetActorForwardVector() * Speed;
+
+	// A projectile under gravity speeds up on the way down. Capping it at its
+	// launch speed would flatten the arc it was aimed along, so 0 (no limit).
+	ProjectileMovement->MaxSpeed = ProjectileMovement->ProjectileGravityScale > 0.0f ? 0.0f : Speed;
 
 	// Clients arrive here with Caster unset — the pointer is not replicated, so
 	// it is read back out of the Instigator that is.

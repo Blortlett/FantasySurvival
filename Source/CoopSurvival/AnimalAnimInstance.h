@@ -71,18 +71,22 @@ protected:
 	// Combat
 	//
 
-	// Played on every machine each time the animal swings. Set per species, and
-	// needs a slot node in the AnimGraph to play through.
+	// Played on every machine for an attack whose own Animation is empty. Set
+	// per species, and needs a slot node in the AnimGraph to play through.
 	UPROPERTY(EditDefaultsOnly, Category = "Combat")
 	TObjectPtr<UAnimMontage> AttackMontage;
 
-	// Played through MontageSlot as a montage built on the fly, when no
-	// AttackMontage is set. Saves authoring a montage asset for a plain swing.
+	// Played through MontageSlot as a montage built on the fly, when neither
+	// the attack nor AttackMontage has an animation. Saves authoring a montage
+	// asset for a plain swing.
 	UPROPERTY(EditDefaultsOnly, Category = "Combat")
 	TObjectPtr<UAnimSequenceBase> AttackAnimation;
 
 	UFUNCTION()
-	void HandleAnimalAttack();
+	void HandleAnimalAttack(int32 _AttackIndex);
+
+	// Plays a montage as itself, and anything else through MontageSlot
+	void PlayAttackAnimation(UAnimSequenceBase* _Animation);
 
 	//
 	// Dormancy

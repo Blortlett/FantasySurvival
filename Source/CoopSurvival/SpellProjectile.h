@@ -61,6 +61,11 @@ public:
 	// lead a moving target
 	float GetSpeed() const { return Speed; }
 
+	// The movement component's gravity scale, read off the class default by
+	// anything that has to throw in an arc. 0 for a projectile that flies
+	// straight.
+	float GetGravityScale() const;
+
 protected:
 	virtual void BeginPlay() override;
 

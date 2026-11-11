@@ -4,6 +4,8 @@
 #include "AnimalAIController.h"
 #include "AnimalCharacter.h"
 #include "HealthComponent.h"
+#include "ProjectileAttackData.h"
+#include "SpellProjectile.h"
 
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
@@ -11,9 +13,12 @@
 
 #include "NavigationSystem.h"
 #include "NavigationData.h"
+#include "NavigationPath.h"
 #include "Navigation/PathFollowingComponent.h"
 
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 
@@ -41,6 +46,9 @@ void AAnimalAIController::OnPossess(APawn* _Pawn)
 	if (!IsValid(ThisAnimal)) { return; }
 
 	HomeLocation = ThisAnimal->GetActorLocation();
+
+	AttackReadySeconds.Init(0.0f, ThisAnimal->Attacks.Num());
+	CurrentAttackIndex = INDEX_NONE;
 
 	// Health lives on the pawn, so death is announced rather than decided here
 	ThisAnimal->OnAnimalStateChanged.AddDynamic(this, &AAnimalAIController::HandleAnimalStateChanged);
@@ -388,7 +396,7 @@ bool AAnimalAIController::IsTargetWithin(float _Range) const
 	return DistanceSquared <= FMath::Square(_Range);
 }
 
-bool AAnimalAIController::IsTargetInAttackAngle() const
+bool AAnimalAIController::IsTargetInAttackAngle(float _Tolerance) const
 {
 	const APawn* Target = CurrentTarget.Get();
 
@@ -401,7 +409,7 @@ bool AAnimalAIController::IsTargetInAttackAngle() const
 
 	// Tolerance is stated either side of forward, so it compares directly
 	// against the angle between the two vectors
-	const float ToleranceCosine = FMath::Cos(FMath::DegreesToRadians(ThisAnimal->AttackAngleTolerance));
+	const float ToleranceCosine = FMath::Cos(FMath::DegreesToRadians(_Tolerance));
 
 	return FVector::DotProduct(Forward, ToTarget) >= ToleranceCosine;
 }
@@ -636,11 +644,33 @@ void AAnimalAIController::TickChasing()
 		return;
 	}
 
-	// Only a perceived target can be swung at, so the animal never attacks
+	// Only a perceived target is ever chosen, so the animal never attacks
 	// through a wall
-	if (bHasPerceivedTarget && IsTargetWithin(ThisAnimal->AttackRange))
+	if (ChooseAttack() != INDEX_NONE)
 	{
 		EnterState(EAnimalState::ATTACK);
+		return;
+	}
+
+	// A thrower stands its ground while its target is in throwing range and
+	// either out of reach or with nothing to melee it with, and throws again
+	// when the cooldown is up. Walking to the end of a partial path would
+	// only bring it inside the throw's minimum range.
+	const bool bHoldToThrow = IsTargetInRangedBand() && (UnreachableSinceSeconds >= 0.0f || !HasMeleeAttack());
+
+	if (bHoldToThrow)
+	{
+		StopMovement();
+
+		RefreshTargetReachability();
+
+		// Still out of reach: the give-up clock only counts time with nothing
+		// to throw at it, so it starts again from now
+		if (UnreachableSinceSeconds >= 0.0f)
+		{
+			UnreachableSinceSeconds = GetWorld()->GetTimeSeconds();
+		}
+
 		return;
 	}
 
@@ -696,11 +726,47 @@ void AAnimalAIController::RequestChasePath()
 		return;
 	}
 
-	// A partial path that ends within swinging distance still lets the animal
-	// hit a player standing just off the navmesh
-	const float EndDistanceSquared = FVector::DistSquared(Path->GetEndLocation(), Target->GetActorLocation());
+	SetTargetReachable(DoesPartialPathReachTarget(Path->GetEndLocation()));
+}
 
-	SetTargetReachable(EndDistanceSquared <= FMath::Square(ThisAnimal->AttackRange));
+void AAnimalAIController::RefreshTargetReachability()
+{
+	const APawn* Target = CurrentTarget.Get();
+	UWorld* World = GetWorld();
+
+	if (!IsValid(Target) || !World) { return; }
+
+	// Synchronous, but only run by an animal holding its ground against a
+	// target out of reach, which RequestChasePath would otherwise be pathing
+	// to every decision anyway
+	UNavigationPath* NavPath = UNavigationSystemV1::FindPathToLocationSynchronously(World, ThisAnimal->GetNavAgentLocation(), LastKnownTargetLocation, ThisAnimal);
+
+	if (!IsValid(NavPath) || !NavPath->IsValid())
+	{
+		SetTargetReachable(false);
+		return;
+	}
+
+	if (!NavPath->IsPartial())
+	{
+		SetTargetReachable(true);
+		return;
+	}
+
+	SetTargetReachable(DoesPartialPathReachTarget(NavPath->GetPath()->GetEndLocation()));
+}
+
+bool AAnimalAIController::DoesPartialPathReachTarget(const FVector& _PathEnd) const
+{
+	const APawn* Target = CurrentTarget.Get();
+
+	if (!IsValid(Target)) { return false; }
+
+	// A partial path that ends within melee reach still lets the animal hit a
+	// player standing just off the navmesh
+	const float EndDistanceSquared = FVector::DistSquared(_PathEnd, Target->GetActorLocation());
+
+	return EndDistanceSquared <= FMath::Square(ThisAnimal->GetLongestMeleeRange());
 }
 
 void AAnimalAIController::SetTargetReachable(bool _bReachable)
@@ -732,6 +798,7 @@ void AAnimalAIController::EnterAttack()
 	StopMovement();
 
 	AttackPhase = EAnimalAttackPhase::READY;
+	CurrentAttackIndex = INDEX_NONE;
 }
 
 void AAnimalAIController::TickAttack()
@@ -765,6 +832,7 @@ void AAnimalAIController::TickAttack()
 			if (Now >= AttackPhaseEndSeconds)
 			{
 				AttackPhase = EAnimalAttackPhase::READY;
+				CurrentAttackIndex = INDEX_NONE;
 			}
 
 			break;
@@ -773,43 +841,123 @@ void AAnimalAIController::TickAttack()
 		case EAnimalAttackPhase::READY:
 		default:
 		{
-			// Only the gap between swings can be interrupted. Measured against
-			// the widened range so a target hovering on the boundary doesn't
-			// bounce the animal between chasing and attacking. A target that
-			// has stepped behind something is chased rather than swung at.
-			if (!IsTargetWithin(ThisAnimal->AttackRange * AttackBreakMultiplier) || !bHasPerceivedTarget)
+			// Only the gap between attacks can be interrupted
+			const int32 Chosen = ChooseAttack();
+
+			if (Chosen != INDEX_NONE)
+			{
+				BeginAttackWindup(Chosen);
+				break;
+			}
+
+			// Nothing is ready. A target still within melee reach is waited
+			// out where the animal stands, measured against the widened range
+			// so a target hovering on the boundary doesn't bounce the animal
+			// between chasing and attacking. Anything else goes back to
+			// CHASING, which closes the distance or holds ground to throw.
+			const bool bWaitForMelee = bHasPerceivedTarget
+				&& HasMeleeAttack()
+				&& IsTargetWithin(ThisAnimal->GetLongestMeleeRange() * AttackBreakMultiplier);
+
+			if (!bWaitForMelee)
 			{
 				EnterState(EAnimalState::CHASING);
 				return;
 			}
-
-			BeginAttackWindup();
 
 			break;
 		}
 	}
 }
 
-void AAnimalAIController::BeginAttackWindup()
+int32 AAnimalAIController::ChooseAttack() const
+{
+	const APawn* Target = CurrentTarget.Get();
+	const UWorld* World = GetWorld();
+
+	if (!bHasPerceivedTarget || !IsValid(Target) || !World) { return INDEX_NONE; }
+
+	const float Now = World->GetTimeSeconds();
+	const float DistanceSquared = FVector::DistSquared(ThisAnimal->GetActorLocation(), Target->GetActorLocation());
+
+	const TArray<FAnimalAttack>& Attacks = ThisAnimal->Attacks;
+
+	for (int32 Index = 0; Index < Attacks.Num(); ++Index)
+	{
+		const FAnimalAttack& Attack = Attacks[Index];
+
+		if (AttackReadySeconds.IsValidIndex(Index) && Now < AttackReadySeconds[Index]) { continue; }
+
+		if (DistanceSquared < FMath::Square(Attack.MinRange) || DistanceSquared > FMath::Square(Attack.MaxRange)) { continue; }
+
+		// A ranged attack with nothing to throw is skipped rather than chosen
+		// and wasted
+		if (Attack.Kind == EAnimalAttackKind::RANGED && (!IsValid(Attack.Projectile) || !Attack.Projectile->ProjectileClass)) { continue; }
+
+		return Index;
+	}
+
+	return INDEX_NONE;
+}
+
+bool AAnimalAIController::IsTargetInRangedBand() const
+{
+	const APawn* Target = CurrentTarget.Get();
+
+	if (!bHasPerceivedTarget || !IsValid(Target)) { return false; }
+
+	const float DistanceSquared = FVector::DistSquared(ThisAnimal->GetActorLocation(), Target->GetActorLocation());
+
+	for (const FAnimalAttack& Attack : ThisAnimal->Attacks)
+	{
+		if (Attack.Kind != EAnimalAttackKind::RANGED) { continue; }
+
+		if (!IsValid(Attack.Projectile) || !Attack.Projectile->ProjectileClass) { continue; }
+
+		if (DistanceSquared >= FMath::Square(Attack.MinRange) && DistanceSquared <= FMath::Square(Attack.MaxRange))
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool AAnimalAIController::HasMeleeAttack() const
+{
+	return ThisAnimal->Attacks.ContainsByPredicate([](const FAnimalAttack& _Attack) { return _Attack.Kind == EAnimalAttackKind::MELEE; });
+}
+
+const FAnimalAttack* AAnimalAIController::GetCurrentAttack() const
+{
+	if (!IsValid(ThisAnimal) || !ThisAnimal->Attacks.IsValidIndex(CurrentAttackIndex)) { return nullptr; }
+
+	return &ThisAnimal->Attacks[CurrentAttackIndex];
+}
+
+void AAnimalAIController::BeginAttackWindup(int32 _AttackIndex)
 {
 	const UWorld* World = GetWorld();
 
-	if (!World) { return; }
+	if (!World || !ThisAnimal->Attacks.IsValidIndex(_AttackIndex)) { return; }
 
+	const FAnimalAttack& Attack = ThisAnimal->Attacks[_AttackIndex];
+
+	CurrentAttackIndex = _AttackIndex;
 	AttackPhase = EAnimalAttackPhase::WINDUP;
-	AttackPhaseEndSeconds = World->GetTimeSeconds() + ThisAnimal->AttackWindup;
+	AttackPhaseEndSeconds = World->GetTimeSeconds() + Attack.Windup;
 
-	// Clients play the swing off this. Nothing about the animation decides
+	// Clients play the attack off this. Nothing about the animation decides
 	// whether it connects — the server settles that at the strike.
-	ThisAnimal->TriggerAttack();
+	ThisAnimal->TriggerAttack(_AttackIndex);
 
 	// Follows the target through the windup. MoveToActor tracks the goal as it
-	// moves, so one request covers the whole windup.
+	// moves, so one request covers the whole windup. A thrower stands still.
 	APawn* Target = CurrentTarget.Get();
 
-	if (ThisAnimal->AttackLungeSpeed > 0.0f && IsValid(Target))
+	if (Attack.Kind == EAnimalAttackKind::MELEE && Attack.LungeSpeed > 0.0f && IsValid(Target))
 	{
-		SetMovementSpeed(ThisAnimal->AttackLungeSpeed);
+		SetMovementSpeed(Attack.LungeSpeed);
 		MoveToActor(Target, 0.0f);
 	}
 }
@@ -817,17 +965,45 @@ void AAnimalAIController::BeginAttackWindup()
 void AAnimalAIController::ExecuteStrike()
 {
 	const UWorld* World = GetWorld();
+	const FAnimalAttack* Attack = GetCurrentAttack();
 
-	if (!World) { return; }
+	if (!World || !Attack)
+	{
+		AttackPhase = EAnimalAttackPhase::READY;
+		CurrentAttackIndex = INDEX_NONE;
+		return;
+	}
+
+	const float Now = World->GetTimeSeconds();
 
 	// Set before the hit is worked out, so a miss costs the animal the same
-	// recovery a landed blow does
+	// recovery and cooldown a landed blow does
 	AttackPhase = EAnimalAttackPhase::COOLDOWN;
-	AttackPhaseEndSeconds = World->GetTimeSeconds() + ThisAnimal->AttackCooldown;
+	AttackPhaseEndSeconds = Now + Attack->Recovery;
 
-	// Ends a lunge. The animal stands through the cooldown.
+	if (AttackReadySeconds.IsValidIndex(CurrentAttackIndex))
+	{
+		AttackReadySeconds[CurrentAttackIndex] = Now + Attack->Cooldown;
+	}
+
+	// Ends a lunge. The animal stands through the recovery.
 	StopMovement();
 
+	switch (Attack->Kind)
+	{
+		case EAnimalAttackKind::RANGED:
+			FireProjectile(*Attack);
+			break;
+
+		case EAnimalAttackKind::MELEE:
+		default:
+			StrikeMelee(*Attack);
+			break;
+	}
+}
+
+void AAnimalAIController::StrikeMelee(const FAnimalAttack& _Attack)
+{
 	APawn* Target = CurrentTarget.Get();
 
 	if (!IsValid(Target)) { return; }
@@ -835,9 +1011,9 @@ void AAnimalAIController::ExecuteStrike()
 	// Checked at the moment the blow lands rather than when it started, so
 	// backing out of reach or breaking the animal's line during the windup is a
 	// way out of it
-	if (!IsTargetWithin(FMath::Max(ThisAnimal->AttackReach, ThisAnimal->AttackRange))) { return; }
+	if (!IsTargetWithin(_Attack.GetStrikeReach())) { return; }
 
-	if (!IsTargetInAttackAngle()) { return; }
+	if (!IsTargetInAttackAngle(_Attack.AngleTolerance)) { return; }
 
 	// A player carries a UVitalsComponent, which derives from UHealthComponent,
 	// so players and animals are both reachable through the same call
@@ -845,7 +1021,76 @@ void AAnimalAIController::ExecuteStrike()
 
 	if (!IsValid(TargetHealth)) { return; }
 
-	TargetHealth->DamageActor(ThisAnimal->AttackDamage, ThisAnimal);
+	TargetHealth->DamageActor(_Attack.Damage, ThisAnimal);
+}
+
+void AAnimalAIController::FireProjectile(const FAnimalAttack& _Attack)
+{
+	UWorld* World = GetWorld();
+	const APawn* Target = CurrentTarget.Get();
+
+	if (!World || !IsValid(Target) || !IsValid(_Attack.Projectile) || !_Attack.Projectile->ProjectileClass) { return; }
+
+	const ASpellProjectile* ProjectileDefaults = _Attack.Projectile->ProjectileClass->GetDefaultObject<ASpellProjectile>();
+
+	// The release point. The montage plays on the server as well, so the
+	// socket is where the hand is at the release.
+	const USkeletalMeshComponent* Mesh = ThisAnimal->GetMesh();
+	const bool bHasSocket = IsValid(Mesh) && !_Attack.ReleaseSocket.IsNone() && Mesh->DoesSocketExist(_Attack.ReleaseSocket);
+	const FVector Muzzle = bHasSocket ? Mesh->GetSocketLocation(_Attack.ReleaseSocket) : ThisAnimal->GetPawnViewLocation();
+
+	// Aim where the target will be when the projectile arrives. Two passes
+	// settle the flight time well enough at these speeds. An arc's flight time
+	// is longer than the straight-line estimate, but close enough to lead a
+	// running player.
+	const float ProjectileSpeed = FMath::Max(ProjectileDefaults->GetSpeed(), 1.0f);
+	const FVector TargetLocation = Target->GetActorLocation();
+	const FVector TargetVelocity = Target->GetVelocity();
+
+	FVector AimPoint = TargetLocation;
+
+	for (int32 Pass = 0; Pass < 2; ++Pass)
+	{
+		const float FlightTime = FVector::Dist(Muzzle, AimPoint) / ProjectileSpeed;
+		AimPoint = TargetLocation + TargetVelocity * FlightTime;
+	}
+
+	FVector LaunchDirection = (AimPoint - Muzzle).GetSafeNormal();
+
+	// The low arc that lands on the aim point at the projectile's own speed.
+	// Out of range of any arc, the throw goes straight instead.
+	const float GravityZ = World->GetGravityZ() * ProjectileDefaults->GetGravityScale();
+
+	if (_Attack.bLobbed && GravityZ < 0.0f)
+	{
+		UGameplayStatics::FSuggestProjectileVelocityParameters ArcParams(this, Muzzle, AimPoint, ProjectileSpeed);
+		ArcParams.OverrideGravityZ = GravityZ;
+		ArcParams.TraceOption = ESuggestProjVelocityTraceOption::DoNotTrace;
+
+		FVector LaunchVelocity;
+
+		if (UGameplayStatics::SuggestProjectileVelocity(ArcParams, LaunchVelocity))
+		{
+			LaunchDirection = LaunchVelocity.GetSafeNormal();
+		}
+	}
+
+	if (LaunchDirection.IsNearlyZero()) { return; }
+
+	const FTransform SpawnTransform(LaunchDirection.Rotation(), Muzzle);
+
+	ASpellProjectile* Projectile = World->SpawnActorDeferred<ASpellProjectile>(
+		_Attack.Projectile->ProjectileClass,
+		SpawnTransform,
+		ThisAnimal,
+		ThisAnimal,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn
+	);
+
+	if (!IsValid(Projectile)) { return; }
+
+	Projectile->InitialiseFromCast(ThisAnimal, _Attack.Projectile);
+	Projectile->FinishSpawning(SpawnTransform);
 }
 
 void AAnimalAIController::EnterRunAway()

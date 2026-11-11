@@ -5,19 +5,22 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "AnimalState.h"
+#include "AnimalAttack.h"
 #include "AnimalCharacter.generated.h"
 
 class ACorpse;
 class UHealthComponent;
+class USoundBase;
 
 // Fires on every machine when the animal's state changes. The server broadcasts
 // from SetState, clients from OnRep_CurrentState.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAnimalStateChangedSignature, EAnimalState, PreviousState, EAnimalState, NewState);
 
-// Fires on every machine each time the animal swings. Separate from the state
-// change because a second swing while already in ATTACK is not a state change,
-// and would otherwise replicate nothing for clients to play.
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnAnimalAttackSignature);
+// Fires on every machine each time the animal starts an attack, with that
+// attack's index into AAnimalCharacter::Attacks. Separate from the state change
+// because a second attack while already in ATTACK is not a state change, and
+// would otherwise replicate nothing for clients to play.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAnimalAttackSignature, int32, AttackIndex);
 
 // Server side. Raised once, the moment the animal dies, before the body has
 // gone anywhere — whoever spawned it listens to free its slot.
@@ -141,39 +144,19 @@ public:
 	float MaxIdleTime = 6.0f;
 
 	//
-	// Combat. Unused by an animal that never attacks.
+	// Combat. Empty for an animal that never attacks.
 	//
 
-	// How close the animal has to be to start a swing
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
-	float AttackRange = 200.0f;
+	// Every attack the animal can make, in priority order. The controller uses
+	// the first one that is off its cooldown and has the target in range.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (TitleProperty = "Kind"))
+	TArray<FAnimalAttack> Attacks;
 
-	// How far away the target can be when the blow lands and still be hit.
-	// Never shorter than AttackRange, so 0 leaves it equal to AttackRange.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
-	float AttackReach = 0.0f;
+	// The furthest any attack can be started from. 0 with no attacks.
+	float GetLongestAttackRange() const;
 
-	// Speed the animal keeps moving at towards its target during the windup.
-	// 0 stands it still from the moment it starts the swing.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
-	float AttackLungeSpeed = 0.0f;
-
-	// How far off dead-ahead the target may be and still be hit, in degrees
-	// either side. Re-checked at the strike, so turning away during the windup
-	// is a way out.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0", ClampMax = "180.0"))
-	float AttackAngleTolerance = 45.0f;
-
-	// Delay between the swing starting and the damage landing
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
-	float AttackWindup = 0.5f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
-	float AttackDamage = 35.0f;
-
-	// Rest between the damage landing and the animal being able to swing again
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Combat", meta = (ClampMin = "0.0"))
-	float AttackCooldown = 2.0f;
+	// The furthest a melee attack can be started from. 0 with no melee attack.
+	float GetLongestMeleeRange() const;
 
 	//
 	// Fleeing. Unused by an animal that never runs.
@@ -224,6 +207,27 @@ public:
 	TSubclassOf<ACorpse> CorpseClass;
 
 	//
+	// Audio. Played locally on every machine with a listener, from the state
+	// replicating down; nothing extra goes over the wire.
+	//
+
+	// Played the moment the animal turns on someone: entering CHASING, ATTACK
+	// or ROAR from any calmer state. Attenuation and sound class belong on the
+	// sound asset. Left unset, the animal is silent.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Audio")
+	TObjectPtr<USoundBase> AggroSound;
+
+	// The shortest gap between two aggro sounds, so an animal that loses and
+	// re-acquires a target in quick succession doesn't growl every time
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Audio", meta = (ClampMin = "0.0"))
+	float AggroSoundCooldown = 5.0f;
+
+	// One paw landing. Played by the Animal Footstep notifies on the walk and
+	// run animations, from the bone each one names.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Audio")
+	TObjectPtr<USoundBase> FootstepSound;
+
+	//
 	// State
 	//
 
@@ -238,14 +242,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Animal")
 	EAnimalState GetCurrentState() const { return CurrentState; }
 
-	// Raised on every machine when the animal swings. Bind the attack montage
-	// here — whether the swing connects is settled separately, on the server.
+	// Raised on every machine when the animal starts an attack. Bind the attack
+	// animation here — whether it connects is settled separately, on the server.
 	UPROPERTY(BlueprintAssignable, Category = "Animal")
 	FOnAnimalAttackSignature OnAnimalAttack;
 
-	// Announces a swing to every machine. Server only; the damage itself is the
-	// controller's business.
-	void TriggerAttack();
+	// Announces the start of Attacks[_AttackIndex] to every machine. Server
+	// only; the damage itself is the controller's business.
+	void TriggerAttack(int32 _AttackIndex);
 
 	// Server side. Fires once when the animal dies, while the body is still
 	// where it fell.
@@ -262,6 +266,41 @@ protected:
 
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
+
+	// Moves the old single-attack fields into Attacks[0]
+	virtual void PostLoad() override;
+
+	//
+	// The single melee attack every animal had before Attacks. Still loaded,
+	// and copied into the first entry of Attacks once by PostLoad; nothing
+	// else reads them.
+	//
+
+	UPROPERTY()
+	float AttackRange = 200.0f;
+
+	UPROPERTY()
+	float AttackReach = 0.0f;
+
+	UPROPERTY()
+	float AttackLungeSpeed = 0.0f;
+
+	UPROPERTY()
+	float AttackAngleTolerance = 45.0f;
+
+	UPROPERTY()
+	float AttackWindup = 0.5f;
+
+	UPROPERTY()
+	float AttackDamage = 35.0f;
+
+	UPROPERTY()
+	float AttackCooldown = 2.0f;
+
+	// Set once the fields above have been copied into Attacks, and saved with
+	// the asset so the copy happens once
+	UPROPERTY()
+	bool bLegacyAttackMigrated = false;
 
 	// Movement only ticks while the animal is awake. Runs on every machine.
 	void UpdateMovementForState();
@@ -280,10 +319,16 @@ protected:
 	UFUNCTION()
 	void OnRep_CurrentState(EAnimalState _PreviousState);
 
-	// Bumped once per swing. Only the fact that it changed carries any meaning,
-	// so it is free to wrap.
+	// Bumped once per attack. Only the fact that it changed carries any
+	// meaning, so it is free to wrap.
 	UPROPERTY(ReplicatedUsing = OnRep_AttackCounter)
 	uint8 AttackCounter = 0;
+
+	// Which entry in Attacks the latest attack was. Written before the counter
+	// is bumped, and replicated in the same update, so OnRep_AttackCounter
+	// always reads the index that goes with it.
+	UPROPERTY(Replicated)
+	uint8 AttackIndex = 0;
 
 	UFUNCTION()
 	void OnRep_AttackCounter();
@@ -297,6 +342,15 @@ protected:
 	// to replace or ragdolls the pawn. Runs on every machine, from the state
 	// replicating down.
 	void StartDeathPresentation();
+
+	// Plays AggroSound if this change is the animal turning hostile. Does
+	// nothing on a dedicated server, or for the state a client receives with
+	// the actor itself: someone who joins or walks into range mid-chase
+	// shouldn't hear a growl that happened before they arrived.
+	void PlayStateSounds(EAnimalState _PreviousState);
+
+	// World time of the last aggro sound on this machine, or negative if none
+	float LastAggroSoundTime = -1.0f;
 
 	// The server's half of dying: hand the slot back, let go of the controller,
 	// and start the clock on the body.

@@ -9,6 +9,8 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "TimerManager.h"
 
 // Sets default values
@@ -44,6 +46,11 @@ AAnimalCharacter::AAnimalCharacter()
 
 	GetCharacterMovement()->bOrientRotationToMovement = true;
 	GetCharacterMovement()->RotationRate = FRotator(0.0f, 180.0f, 0.0f);
+
+	// One melee attack with the struct's defaults, which are the defaults the
+	// old single-attack fields had. PostLoad overwrites it with whatever an
+	// older asset had set there.
+	Attacks.AddDefaulted();
 }
 
 void AAnimalCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -54,6 +61,7 @@ void AAnimalCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(AAnimalCharacter, CurrentState);
 
 	DOREPLIFETIME(AAnimalCharacter, AttackCounter);
+	DOREPLIFETIME(AAnimalCharacter, AttackIndex);
 }
 
 void AAnimalCharacter::PostInitializeComponents()
@@ -99,6 +107,59 @@ void AAnimalCharacter::BeginPlay()
 	}
 }
 
+void AAnimalCharacter::PostLoad()
+{
+	Super::PostLoad();
+
+	if (bLegacyAttackMigrated) { return; }
+
+	bLegacyAttackMigrated = true;
+
+	// An asset whose author has already emptied the list or put something
+	// other than a melee attack first was made after the list existed, and
+	// has nothing to bring across
+	if (Attacks.IsEmpty() || Attacks[0].Kind != EAnimalAttackKind::MELEE) { return; }
+
+	FAnimalAttack& Melee = Attacks[0];
+
+	Melee.MinRange = 0.0f;
+	Melee.MaxRange = AttackRange;
+	Melee.Reach = AttackReach;
+	Melee.LungeSpeed = AttackLungeSpeed;
+	Melee.AngleTolerance = AttackAngleTolerance;
+	Melee.Windup = AttackWindup;
+	Melee.Damage = AttackDamage;
+	Melee.Recovery = AttackCooldown;
+	Melee.Cooldown = AttackCooldown;
+}
+
+float AAnimalCharacter::GetLongestAttackRange() const
+{
+	float Longest = 0.0f;
+
+	for (const FAnimalAttack& Attack : Attacks)
+	{
+		Longest = FMath::Max(Longest, Attack.MaxRange);
+	}
+
+	return Longest;
+}
+
+float AAnimalCharacter::GetLongestMeleeRange() const
+{
+	float Longest = 0.0f;
+
+	for (const FAnimalAttack& Attack : Attacks)
+	{
+		if (Attack.Kind == EAnimalAttackKind::MELEE)
+		{
+			Longest = FMath::Max(Longest, Attack.GetStrikeReach());
+		}
+	}
+
+	return Longest;
+}
+
 void AAnimalCharacter::SetState(EAnimalState _NewState)
 {
 	// The server owns the state machine outright. A client reaching this has
@@ -139,10 +200,42 @@ void AAnimalCharacter::ApplyStateChange(EAnimalState _PreviousState)
 
 	UpdateMovementForState();
 
+	PlayStateSounds(_PreviousState);
+
 	if (CurrentState == EAnimalState::DEAD)
 	{
 		StartDeathPresentation();
 	}
+}
+
+namespace
+{
+	bool IsHostileState(EAnimalState _State)
+	{
+		return _State == EAnimalState::CHASING
+			|| _State == EAnimalState::ATTACK
+			|| _State == EAnimalState::ROAR;
+	}
+}
+
+void AAnimalCharacter::PlayStateSounds(EAnimalState _PreviousState)
+{
+	if (GetNetMode() == NM_DedicatedServer) { return; }
+
+	// A client's first OnRep arrives before BeginPlay, carrying whatever state
+	// the animal was already in
+	if (!HasActorBegunPlay()) { return; }
+
+	if (!IsValid(AggroSound)) { return; }
+
+	if (!IsHostileState(CurrentState) || IsHostileState(_PreviousState)) { return; }
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (LastAggroSoundTime >= 0.0f && Now - LastAggroSoundTime < AggroSoundCooldown) { return; }
+	LastAggroSoundTime = Now;
+
+	// Attached so the growl moves with an animal that is already charging
+	UGameplayStatics::SpawnSoundAttached(AggroSound, GetRootComponent());
 }
 
 void AAnimalCharacter::UpdateMovementForState()
@@ -155,21 +248,23 @@ void AAnimalCharacter::UpdateMovementForState()
 	Movement->SetComponentTickEnabled(CurrentState != EAnimalState::DORMANT);
 }
 
-void AAnimalCharacter::TriggerAttack()
+void AAnimalCharacter::TriggerAttack(int32 _AttackIndex)
 {
-	if (!HasAuthority()) { return; }
+	if (!HasAuthority() || !Attacks.IsValidIndex(_AttackIndex)) { return; }
+
+	AttackIndex = static_cast<uint8>(_AttackIndex);
 
 	// Wraps at 255 and carries on. A wrapped value still differs from the last
 	// one replicated, which is all the clients are reading it for.
 	++AttackCounter;
 
 	// OnRep_AttackCounter does not run on the machine that made the change
-	OnAnimalAttack.Broadcast();
+	OnAnimalAttack.Broadcast(AttackIndex);
 }
 
 void AAnimalCharacter::OnRep_AttackCounter()
 {
-	OnAnimalAttack.Broadcast();
+	OnAnimalAttack.Broadcast(AttackIndex);
 }
 
 void AAnimalCharacter::AnimalHit(AActor* _Attacker)

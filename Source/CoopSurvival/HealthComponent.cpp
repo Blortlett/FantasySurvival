@@ -32,7 +32,7 @@ void UHealthComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 void UHealthComponent::DamageActor(float Damage, AActor* Attacker)
 {
 	// Return if disabled
-	if (!IsDamageEnabled) { return; }
+	if (!IsDamageEnabled || bInvincible) { return; }
 
 	// Health replicates down from the server, so a client decrementing its own
 	// copy gets overwritten on the next update and the hit is silently lost.

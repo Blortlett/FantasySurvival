@@ -38,6 +38,10 @@ protected:
 
 	bool IsDamageEnabled = true;
 
+	// Dev mode's Numpad 0. Kept apart from IsDamageEnabled, which death and
+	// respawn switch, so a respawn leaves it as it was. Server only.
+	bool bInvincible = false;
+
 public:	
 	// Damages actor and dies when health is 0 or bellow
 	UFUNCTION(BlueprintCallable, Category = "Health")
@@ -55,6 +59,10 @@ public:
 	FOnHitSignature OnHit;
 
 	void SetDamageEnabled(bool _Enabled);
+
+	// Server only. While set, DamageActor does nothing.
+	void SetInvincible(bool _bInvincible) { bInvincible = _bInvincible; }
+	bool IsInvincible() const { return bInvincible; }
 
 	// Sets the pool's size and its current level together, for an actor whose
 	// durability is not a class default — a building piece takes both from

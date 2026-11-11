@@ -135,17 +135,39 @@ void UAnimalAnimInstance::ResolveOwner()
 	}
 }
 
-void UAnimalAnimInstance::HandleAnimalAttack()
+void UAnimalAnimInstance::HandleAnimalAttack(int32 _AttackIndex)
 {
-	// Whether the swing lands was settled on the server, on its own windup
+	// Whether the attack lands was settled on the server, on its own windup
 	// timer — this is only the picture of it, so restarting the montage on a
-	// second swing costs nothing and never drops a hit.
+	// second attack costs nothing and never drops a hit.
+	if (IsValid(OwningAnimal) && OwningAnimal->Attacks.IsValidIndex(_AttackIndex))
+	{
+		UAnimSequenceBase* Animation = OwningAnimal->Attacks[_AttackIndex].Animation;
+
+		if (IsValid(Animation))
+		{
+			PlayAttackAnimation(Animation);
+			return;
+		}
+	}
+
 	if (IsValid(AttackMontage))
 	{
-		Montage_Play(AttackMontage);
+		PlayAttackAnimation(AttackMontage);
 	}
 	else if (IsValid(AttackAnimation))
 	{
-		PlaySlotAnimationAsDynamicMontage(AttackAnimation, MontageSlot, 0.15f, 0.25f);
+		PlayAttackAnimation(AttackAnimation);
 	}
+}
+
+void UAnimalAnimInstance::PlayAttackAnimation(UAnimSequenceBase* _Animation)
+{
+	if (UAnimMontage* Montage = Cast<UAnimMontage>(_Animation))
+	{
+		Montage_Play(Montage);
+		return;
+	}
+
+	PlaySlotAnimationAsDynamicMontage(_Animation, MontageSlot, 0.15f, 0.25f);
 }

@@ -183,11 +183,15 @@ protected:
 	TObjectPtr<UInputAction> DevDragonAggroAction;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> DevInvincibleAction;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> DevMappingContext;
 
 	void SetDevMode(bool _bEnabled);
 	void DevLoadoutPressed();
 	void DevDragonAggroPressed();
+	void DevInvinciblePressed();
 
 	// Replaces this player's hotbar and backpack with the pawn's debug loadout,
 	// if the game mode allows cheats for this player
@@ -199,6 +203,12 @@ protected:
 	// for this player
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_DevDragonAggro();
+
+	// Toggles this player's invincibility, if the game mode allows cheats for
+	// this player. The state lives on the pawn's health component, so it lasts
+	// through a respawn but not a new pawn.
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_DevToggleInvincible();
 
 public:
 	// Console: "DevMode on", "DevMode off", or "DevMode" to toggle

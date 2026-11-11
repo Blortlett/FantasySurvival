@@ -89,6 +89,21 @@ notice you.
 - The dragon walk is a full actor iteration, which is fine for a key pressed
   by hand and never runs otherwise.
 
+### Numpad 0: invincibility
+
+Added 2026-11-11, for testing fights and cold without dying.
+
+- The same transient context maps Numpad 0 to `IA_DevInvincible`. The press
+  calls `Server_DevToggleInvincible()`.
+- **`Server_DevToggleInvincible`** (`Server, Reliable, WithValidation`) makes
+  the same `AllowCheats` check, then flips `bInvincible` on the pawn's
+  `UVitalsComponent` and tells the player the new state.
+- **`UHealthComponent::bInvincible`** is checked in `DamageActor`, which every
+  source of damage goes through (spells, animals, the dragon, starvation). It
+  is a separate flag from `IsDamageEnabled`, which death and respawn switch,
+  so a respawn does not clear it. It is not replicated: only the server reads
+  it.
+
 ### On by default in PIE
 
 Added 2026-11-10. In Play In Editor every local controller turns dev mode on

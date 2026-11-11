@@ -8,6 +8,7 @@
 #include "AnimalAIController.generated.h"
 
 class AAnimalCharacter;
+struct FAnimalAttack;
 class UAIPerceptionComponent;
 class UAISenseConfig_Sight;
 struct FAIStimulus;
@@ -127,8 +128,9 @@ protected:
 
 	bool IsTargetWithin(float _Range) const;
 
-	// Whether the target sits inside the animal's swing arc
-	bool IsTargetInAttackAngle() const;
+	// Whether the target sits within _Tolerance degrees either side of the
+	// animal's forward
+	bool IsTargetInAttackAngle(float _Tolerance) const;
 
 	// A target already on the floor is not worth swinging at. Anything with no
 	// health component at all counts as alive rather than as a corpse.
@@ -175,8 +177,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Movement", meta = (ClampMin = "0.0"))
 	float RepathTolerance = 150.0f;
 
-	// Attack range is multiplied by this before the animal gives up and chases
-	// again, so a target hovering on the boundary doesn't flip the two states
+	// Melee range is multiplied by this before an animal waiting out a cooldown
+	// gives up and chases again, so a target hovering on the boundary doesn't
+	// flip the two states
 	UPROPERTY(EditDefaultsOnly, Category = "Animal AI|Movement", meta = (ClampMin = "1.0"))
 	float AttackBreakMultiplier = 1.2f;
 
@@ -205,9 +208,18 @@ protected:
 	void TickChasing();
 
 	// Paths to the target and records whether it can be reached. A failed
-	// request, or a partial path ending further than AttackRange from the
-	// target, counts as unreachable.
+	// request, or a partial path ending further than the longest melee reach
+	// from the target, counts as unreachable.
 	void RequestChasePath();
+
+	// The same reachability test as RequestChasePath, without moving. Used
+	// while the animal holds its ground to throw, so that a target who comes
+	// down within reach is noticed at once.
+	void RefreshTargetReachability();
+
+	// Whether a path that stops short of the target still ends close enough
+	// for a melee attack to land
+	bool DoesPartialPathReachTarget(const FVector& _PathEnd) const;
 
 	void SetTargetReachable(bool _bReachable);
 
@@ -220,18 +232,44 @@ protected:
 	void EnterAttack();
 	void TickAttack();
 
-	// Starts a swing. Once started it plays out — whether it lands is settled
-	// at the strike, not here.
-	void BeginAttackWindup();
+	// The first attack in the pawn's list that is off its cooldown and has a
+	// perceived target inside its range band. INDEX_NONE when there is none.
+	int32 ChooseAttack() const;
 
-	// The moment the blow lands. Re-checks range and facing, then applies the
-	// damage, and moves the animal into its cooldown either way.
+	// Whether a ranged attack has the perceived target inside its range band,
+	// cooldown or not. While one does, the animal holds its ground and throws
+	// rather than walking closer.
+	bool IsTargetInRangedBand() const;
+
+	bool HasMeleeAttack() const;
+
+	// The attack under way, or null between attacks
+	const FAnimalAttack* GetCurrentAttack() const;
+
+	// Starts Attacks[_AttackIndex]. Once started it plays out — whether it
+	// lands is settled at the strike, not here.
+	void BeginAttackWindup(int32 _AttackIndex);
+
+	// The moment the blow lands or the projectile leaves. Puts the attack on
+	// its cooldown and the animal into recovery whether it hits or not.
 	void ExecuteStrike();
+
+	// Applies a melee attack's damage, after re-checking reach and facing
+	void StrikeMelee(const FAnimalAttack& _Attack);
+
+	// Spawns a ranged attack's projectile, aimed where the target will be
+	void FireProjectile(const FAnimalAttack& _Attack);
 
 	EAnimalAttackPhase AttackPhase = EAnimalAttackPhase::READY;
 
-	// World time the current windup or cooldown finishes
+	// World time the current windup or recovery finishes
 	float AttackPhaseEndSeconds = 0.0f;
+
+	// Index into the pawn's Attacks of the attack under way
+	int32 CurrentAttackIndex = INDEX_NONE;
+
+	// World time each of the pawn's attacks can next be used, by index
+	TArray<float> AttackReadySeconds;
 
 	void EnterRunAway();
 	void TickRunAway();
