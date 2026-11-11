@@ -49,7 +49,7 @@ void ARuneAltar::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(ARuneAltar, bIsInfusing);
     DOREPLIFETIME(ARuneAltar, SelectedRecipeIndex);
-    DOREPLIFETIME(ARuneAltar, InfuseStartTime);
+    DOREPLIFETIME(ARuneAltar, InfuseRunStartTime);
 }
 
 void ARuneAltar::BeginPlay()
@@ -107,12 +107,80 @@ URuneItemData* ARuneAltar::GetSelectedRune() const
     return Recipe ? Recipe->InfusedRune.Get() : nullptr;
 }
 
+float ARuneAltar::GetTickInterval(int32 _TickIndex) const
+{
+    const float Start = StartIntervalSeconds;
+    const float Min = FMath::Min(MinIntervalSeconds, Start);
+
+    return Min + (Start - Min) * FMath::Pow(IntervalDecay, static_cast<float>(FMath::Max(_TickIndex, 0)));
+}
+
+float ARuneAltar::GetRunDuration(int32 _TickCount) const
+{
+    if (_TickCount <= 0) { return 0.0f; }
+
+    const float Start = StartIntervalSeconds;
+    const float Min = FMath::Min(MinIntervalSeconds, Start);
+
+    // A decay of 1 never ramps, and the geometric sum below divides by zero
+    if (IntervalDecay >= 1.0f) { return Start * _TickCount; }
+
+    // Every tick pays the floor, plus a geometric series of the gap above it:
+    // Gap * (1 + d + d^2 + ... + d^(n-1))
+    const float Gap = Start - Min;
+
+    return Min * _TickCount + Gap * (1.0f - FMath::Pow(IntervalDecay, static_cast<float>(_TickCount))) / (1.0f - IntervalDecay);
+}
+
+int32 ARuneAltar::GetTicksCompletedBy(float _Elapsed) const
+{
+    if (_Elapsed <= 0.0f) { return 0; }
+
+    // No tick is shorter than the floor, so this many can't all have finished
+    const float Floor = FMath::Max(FMath::Min(MinIntervalSeconds, StartIntervalSeconds), KINDA_SMALL_NUMBER);
+    int32 High = FMath::Min(FMath::FloorToInt(_Elapsed / Floor) + 1, MAX_int32 - 1);
+    int32 Low = 0;
+
+    // The largest count whose run duration still fits in _Elapsed
+    while (Low < High)
+    {
+        const int32 Mid = Low + (High - Low + 1) / 2;
+
+        if (GetRunDuration(Mid) <= _Elapsed) { Low = Mid; }
+        else                                 { High = Mid - 1; }
+    }
+
+    return Low;
+}
+
+float ARuneAltar::GetServerTime() const
+{
+    const UWorld* World = GetWorld();
+    if (!World) { return 0.0f; }
+
+    const AGameStateBase* GameState = World->GetGameState();
+
+    return IsValid(GameState) ? static_cast<float>(GameState->GetServerWorldTimeSeconds()) : static_cast<float>(World->GetTimeSeconds());
+}
+
 float ARuneAltar::GetProcessFraction() const
 {
-    const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
-    if (!bIsInfusing || InfuseStartTime < 0.0f || !IsValid(GameState)) { return -1.0f; }
+    if (!bIsInfusing || InfuseRunStartTime < 0.0f) { return -1.0f; }
 
-    return FMath::Clamp((GameState->GetServerWorldTimeSeconds() - InfuseStartTime) / InfuseIntervalSeconds, 0.0f, 1.0f);
+    const float Elapsed = FMath::Max(GetServerTime() - InfuseRunStartTime, 0.0f);
+    const int32 TickIndex = GetTicksCompletedBy(Elapsed);
+    const float IntoTick = Elapsed - GetRunDuration(TickIndex);
+
+    return FMath::Clamp(IntoTick / GetTickInterval(TickIndex), 0.0f, 1.0f);
+}
+
+float ARuneAltar::GetSpeedMultiplier() const
+{
+    if (!bIsInfusing || InfuseRunStartTime < 0.0f) { return 1.0f; }
+
+    const float Elapsed = FMath::Max(GetServerTime() - InfuseRunStartTime, 0.0f);
+
+    return StartIntervalSeconds / GetTickInterval(GetTicksCompletedBy(Elapsed));
 }
 
 void ARuneAltar::SetSelectedRecipe(int32 _RecipeIndex)
@@ -161,15 +229,29 @@ void ARuneAltar::UpdateInfusionTimer()
 {
     FTimerManager& Timers = GetWorldTimerManager();
 
+    // Every start is a fresh run from the slow end of the ramp
+    TicksThisRun = 0;
+
     if (!bIsInfusing)
     {
         Timers.ClearTimer(InfuseTimerHandle);
-        InfuseStartTime = -1.0f;
+        InfuseRunStartTime = -1.0f;
         return;
     }
 
-    Timers.SetTimer(InfuseTimerHandle, this, &ARuneAltar::InfuseTick, InfuseIntervalSeconds, /*bLoop=*/ true);
-    InfuseStartTime = GetWorld()->GetTimeSeconds();
+    InfuseRunStartTime = GetServerTime();
+    ScheduleNextTick();
+}
+
+void ARuneAltar::ScheduleNextTick()
+{
+    const float TickDue = InfuseRunStartTime + GetRunDuration(TicksThisRun + 1);
+
+    // A zero or negative rate clears the timer instead of setting it, so a
+    // tick already overdue is set for the next frame
+    const float Delay = FMath::Max(TickDue - GetServerTime(), KINDA_SMALL_NUMBER);
+
+    GetWorldTimerManager().SetTimer(InfuseTimerHandle, this, &ARuneAltar::InfuseTick, Delay, /*bLoop=*/ false);
 }
 
 void ARuneAltar::InfuseTick()
@@ -202,8 +284,8 @@ void ARuneAltar::InfuseTick()
 
     AltarInventory->AddItemToSlot(URuneAltarInventoryComponent::OutputSlotIndex, Recipe.InfusedRune, Recipe.InfusedRuneYield);
 
-    // The looping timer has already started the next batch
-    InfuseStartTime = GetWorld()->GetTimeSeconds();
+    ++TicksThisRun;
+    ScheduleNextTick();
 }
 
 void ARuneAltar::ApplyInfusingState()

@@ -63,6 +63,21 @@ protected:
     UPROPERTY(meta = (BindWidgetOptional))
     UTextBlock* RecipeLabel;
 
+    // How far the altar has ramped up, e.g. "×2.6". Empty while idle.
+    UPROPERTY(meta = (BindWidgetOptional))
+    UTextBlock* SpeedLabel;
+
+    // {0} is the speed multiplier, to one decimal place
+    UPROPERTY(EditDefaultsOnly, Category = "Rune Altar")
+    FText SpeedFormat = NSLOCTEXT("RuneAltar", "Speed", "×{0}");
+
+    // Updates SpeedLabel from the altar's ramp
+    virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+
+    // The multiplier SpeedLabel shows, rounded to what it displays, or below 0
+    // while it's empty. Text is only rebuilt when this changes.
+    float ShownSpeed = -1.0f;
+
     virtual void BuildSlotGrid(int32 NumSlots) override;
 
     virtual float GetProcessFraction() const override;

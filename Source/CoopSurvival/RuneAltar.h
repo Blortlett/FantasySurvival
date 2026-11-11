@@ -25,8 +25,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnRuneAltarRecipeChanged);
  * recipe for, chosen by the player standing at it.
  *
  * Two halves that never mix. The **server** owns everything that changes: it
- * decides whether the altar may start at all, and every InfuseIntervalSeconds
- * spends one recipe's worth of raw rune and hands back the infused runes. The
+ * decides whether the altar may start at all, and on every tick spends one
+ * recipe's worth of raw rune and hands back the infused runes. The
  * **client** owns nothing — it asks to start through its controller and is told
  * what happened when bIsInfusing replicates back. No client ever writes altar
  * state, and there is no local prediction to reconcile.
@@ -35,6 +35,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnRuneAltarRecipeChanged);
  * raw rune stops it, and so does an output slot with no room left, so the start
  * button being enabled and the altar being able to work are the same question
  * asked once.
+ *
+ * Ticks speed up over a run (Docs/RuneAltarRampPlan.md). Tick n takes
+ * Min + (Start - Min) * Decay^n, and any stop starts the next run from the
+ * slow end again. The schedule depends only on when the run began, so that one
+ * time is all that replicates; clients work out the current tick themselves.
  */
 UCLASS()
 class COOPSURVIVAL_API ARuneAltar : public AInteractableContainer
@@ -75,11 +80,25 @@ public:
     UFUNCTION(BlueprintPure, Category = "Rune Altar")
     URuneItemData* GetSelectedRune() const;
 
-    // How far through the current batch the altar is, 0 to 1, or -1 when it
-    // isn't working. Worked out locally from InfuseStartTime, so it's smooth on
-    // clients without the server sending progress.
+    // How far through the current tick the altar is, 0 to 1, or -1 when it
+    // isn't working. Worked out locally from InfuseRunStartTime, so it's smooth
+    // on clients without the server sending progress.
     UFUNCTION(BlueprintPure, Category = "Rune Altar")
     float GetProcessFraction() const;
+
+    // How much faster than the first tick of a run the current tick is: 1 at
+    // the start of a run and when idle, Start / Min once fully ramped up
+    UFUNCTION(BlueprintPure, Category = "Rune Altar")
+    float GetSpeedMultiplier() const;
+
+    // Seconds tick _TickIndex of a run takes, counting from 0
+    float GetTickInterval(int32 _TickIndex) const;
+
+    // Seconds the first _TickCount ticks of a run take in total
+    float GetRunDuration(int32 _TickCount) const;
+
+    // How many whole ticks fit into the first _Elapsed seconds of a run
+    int32 GetTicksCompletedBy(float _Elapsed) const;
 
     // Server only. Starting fails when a tick couldn't be completed; stopping
     // always works. Clients ask for this through APlayerCharacterController.
@@ -98,9 +117,19 @@ public:
     FOnRuneAltarRecipeChanged OnRecipeChanged;
 
 protected:
-    // How long one batch takes
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune Altar", meta = (ClampMin = "0.1"))
-    float InfuseIntervalSeconds = 5.0f;
+    // How long the first tick of a run takes
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune Altar|Ramp", meta = (ClampMin = "0.05"))
+    float StartIntervalSeconds = 1.0f;
+
+    // The shortest a tick ever gets, however long the run. Treated as
+    // StartIntervalSeconds when set higher, which means no ramp.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune Altar|Ramp", meta = (ClampMin = "0.05"))
+    float MinIntervalSeconds = 0.25f;
+
+    // Share of the gap between the current interval and the floor kept after
+    // each tick. Lower ramps up faster; 1 never ramps.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune Altar|Ramp", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float IntervalDecay = 0.95f;
 
     UPROPERTY(ReplicatedUsing = OnRep_IsInfusing)
     bool bIsInfusing = false;
@@ -108,10 +137,13 @@ protected:
     UFUNCTION()
     void OnRep_IsInfusing();
 
-    // Server world time the current batch began, or -1 while stopped. Reset
-    // after every batch, so it changes once per InfuseIntervalSeconds at most.
+    // Server world time the current run began, or -1 while stopped. Set once
+    // per run; every tick's start and end follow from it.
     UPROPERTY(Replicated)
-    float InfuseStartTime = -1.0f;
+    float InfuseRunStartTime = -1.0f;
+
+    // Server only. Ticks finished since the run began.
+    int32 TicksThisRun = 0;
 
     // Index into the altar inventory's Recipes of the rune being made
     UPROPERTY(ReplicatedUsing = OnRep_SelectedRecipeIndex)
@@ -151,6 +183,14 @@ protected:
 
     // Server side. Starts or stops the timer to match bIsInfusing.
     void UpdateInfusionTimer();
+
+    // Server side. Sets the one-shot timer for the end of the next tick,
+    // aimed at its scheduled time so a late frame doesn't push every later
+    // tick back with it.
+    void ScheduleNextTick();
+
+    // Server world time, on whichever machine asks. -1 with no game state.
+    float GetServerTime() const;
 
     // Switches the glow and the hum to match bIsInfusing, and tells anyone
     // watching. Runs on every machine — the server from SetInfusing, clients

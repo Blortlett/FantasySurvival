@@ -105,6 +105,32 @@ float URuneAltarWidget::GetProcessFraction() const
     return Altar.IsValid() ? Altar->GetProcessFraction() : -1.0f;
 }
 
+void URuneAltarWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+    Super::NativeTick(MyGeometry, InDeltaTime);
+
+    if (!SpeedLabel) { return; }
+
+    const float Speed = (Altar.IsValid() && Altar->IsInfusing())
+        ? FMath::RoundToFloat(Altar->GetSpeedMultiplier() * 10.0f) / 10.0f
+        : -1.0f;
+
+    if (Speed == ShownSpeed) { return; }
+    ShownSpeed = Speed;
+
+    if (Speed < 0.0f)
+    {
+        SpeedLabel->SetText(FText::GetEmpty());
+        return;
+    }
+
+    FNumberFormattingOptions OneDecimal;
+    OneDecimal.MinimumFractionalDigits = 1;
+    OneDecimal.MaximumFractionalDigits = 1;
+
+    SpeedLabel->SetText(FText::Format(SpeedFormat, FText::AsNumber(Speed, &OneDecimal)));
+}
+
 void URuneAltarWidget::HandleSlotChanged(int32 SlotIndex)
 {
     Super::HandleSlotChanged(SlotIndex);
