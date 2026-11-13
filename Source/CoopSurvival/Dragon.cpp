@@ -22,7 +22,7 @@
 #include "Sound/SoundBase.h"
 #include "SpellProjectile.h"
 #include "TimerManager.h"
-#include "WandItemData.h"
+#include "ItemDefinition.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDragon, Log, All);
 
@@ -826,7 +826,7 @@ bool ADragon::IsArmed(const APlayerCharacter* _Player) const
 	for (int32 SlotIndex = 0; SlotIndex < Hotbar->GetNumSlots(); ++SlotIndex)
 	{
 		const FInventorySlot* InventorySlot = Hotbar->GetSlot(SlotIndex);
-		if (InventorySlot && !InventorySlot->IsEmpty() && InventorySlot->ItemDef->IsA<UWandItemData>())
+		if (InventorySlot && !InventorySlot->IsEmpty() && InventorySlot->ItemDef->bProvokesDragon)
 		{
 			return true;
 		}
