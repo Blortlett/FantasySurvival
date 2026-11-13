@@ -71,7 +71,8 @@ struct FDragonFlightPath
  * FocusTarget on every machine.
  *
  * Combat. Twice a second the server looks for the nearest living player within
- * AggroRadius, measured flat, who carries a wand or staff in their hotbar.
+ * AggroRadius, measured flat, who carries an item marked bProvokesDragon in
+ * their hotbar.
  * Anyone who damages the dragon is a target too. A target is kept until it
  * dies or leaves, or until another player damages the dragon after the
  * current target has been held for MinTargetTime. While it has a target the

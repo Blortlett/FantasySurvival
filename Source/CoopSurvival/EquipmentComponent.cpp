@@ -234,6 +234,11 @@ void UEquipmentComponent::HandleItemUsed(UItemDefinition* ItemDef, int32 SlotInd
 		{
 			Vitals->Eat(Consumable->HungerRestore);
 		}
+
+		if (Consumable->HealAmount > 0.0f)
+		{
+			Vitals->AddHealOverTime(Consumable->HealAmount, Consumable->HealDuration);
+		}
 	}
 
 	if (Consumable->ConsumeSound)

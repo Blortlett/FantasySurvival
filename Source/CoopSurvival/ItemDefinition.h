@@ -39,6 +39,11 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Pickup")
     FTransform PickupMeshTransform = FTransform::Identity;
 
+    // A player with this item anywhere in their hotbar is attacked by a dragon
+    // that sees them within its AggroRadius.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hostility")
+    bool bProvokesDragon = false;
+
     // PickupMesh if set, otherwise whatever the item type falls back to. Null
     // means the caller shows the fallback sack. Loads synchronously.
     virtual UStaticMesh* GetPickupMesh() const;

@@ -25,6 +25,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable")
 	float HungerRestore = 0.0f;
 
+	// Total health this item restores, paid out evenly over HealDuration.
+	// Zero means this item doesn't heal.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable", meta = (ClampMin = "0.0"))
+	float HealAmount = 0.0f;
+
+	// Seconds the heal above is spread over. Zero heals it all at once.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable", meta = (ClampMin = "0.0"))
+	float HealDuration = 3.0f;
+
 	// Played on every machine when this item is consumed
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Consumable")
 	TObjectPtr<USoundBase> ConsumeSound;
