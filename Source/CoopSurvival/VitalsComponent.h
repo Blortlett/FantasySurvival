@@ -19,6 +19,8 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+	virtual void BeginPlay() override;
+
 protected:
 
 	//
@@ -37,9 +39,38 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hunger")
 	float MaxHunger = 100.0f;
 
+	// What hunger is set to on the first spawn and on every respawn. Below the
+	// maximum, so finding food is an early goal rather than a late one.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hunger", meta = (ClampMin = "0.0"))
+	float StartingHunger = 50.0f;
+
 	// Per second second
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hunger")
 	float HungerDepletionRate = 0.05f;
+
+
+	//
+	// Healing over time
+	//
+	// Each heal (one cooked meat, say) is its own entry with its own rate, so
+	// eating two in a row runs both at once instead of queueing the second
+	// behind the first. Server only; the HUD reads the replicated total.
+
+	struct FActiveHeal
+	{
+		float Remaining = 0.0f;
+		float RatePerSecond = 0.0f;
+	};
+
+	TArray<FActiveHeal> ActiveHeals;
+
+	// Sum of what every active heal still has to give. Owner only: nobody else's
+	// HUD draws it.
+	UPROPERTY(BlueprintReadOnly, Replicated, Category = "Health")
+	float PendingHeal = 0.0f;
+
+	// Server only. Pays out this frame's share of every active heal.
+	void UpdateHeals(float _DeltaTime);
 
 
 	//
@@ -136,6 +167,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Hunger")
 	void Eat(float Amount);
 
+	// Server only. Heals _Amount spread evenly over _Duration seconds. A
+	// duration of zero heals it all at once.
+	UFUNCTION(BlueprintCallable, Category = "Health")
+	void AddHealOverTime(float _Amount, float _Duration);
+
+	// Health still to come from active heals. Valid on the owning client.
+	UFUNCTION(BlueprintPure, Category = "Health")
+	float GetPendingHeal() const { return PendingHeal; }
+
+	// Where health will sit, as a fraction of the maximum, once every active
+	// heal has finished. The HUD draws this behind the health bar.
+	UFUNCTION(BlueprintPure, Category = "Health")
+	float GetHealthAfterHealsFraction() const
+	{
+		return MaxHealth > 0.0f ? FMath::Clamp((Health + PendingHeal) / MaxHealth, 0.0f, 1.0f) : 0.0f;
+	}
+
 	// Body temperature in degrees. Valid on every machine — the server owns it
 	// and it replicates down.
 	UFUNCTION(BlueprintPure, Category = "Cold")
@@ -148,6 +196,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Cold")
 	float GetColdHungerMultiplier() const;
 
-	// Server only. Both pools back to full, for a respawn.
+	// Server only. Hunger back to StartingHunger, temperature back to comfort and
+	// any heals still running dropped, for a respawn.
 	void ResetVitals();
 };

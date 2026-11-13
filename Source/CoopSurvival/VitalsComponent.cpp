@@ -22,6 +22,18 @@ void UVitalsComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 
 	DOREPLIFETIME(UVitalsComponent, Hunger);
 	DOREPLIFETIME(UVitalsComponent, Temperature);
+	DOREPLIFETIME_CONDITION(UVitalsComponent, PendingHeal, COND_OwnerOnly);
+}
+
+void UVitalsComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	const AActor* Owner = GetOwner();
+	if (IsValid(Owner) && Owner->HasAuthority())
+	{
+		Hunger = FMath::Clamp(StartingHunger, 0.0f, MaxHunger);
+	}
 }
 
 void UVitalsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -47,6 +59,13 @@ void UVitalsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 	// one for where the body is now rather than where it was last frame
 	UpdateTargetTemperature(DeltaTime);
 	UpdateTemperature(DeltaTime);
+
+
+	//
+	// Update heals
+	//
+
+	UpdateHeals(DeltaTime);
 
 
 	//
@@ -144,7 +163,10 @@ void UVitalsComponent::ResetVitals()
 	const AActor* Owner = GetOwner();
 	if (!IsValid(Owner) || !Owner->HasAuthority()) { return; }
 
-	Hunger = MaxHunger;
+	Hunger = FMath::Clamp(StartingHunger, 0.0f, MaxHunger);
+
+	ActiveHeals.Reset();
+	PendingHeal = 0.0f;
 
 	// A respawn starts warm. Without this the new body inherits the temperature
 	// the old one froze to death at, and starts its life already starving
@@ -157,4 +179,56 @@ void UVitalsComponent::Eat(float Amount)
 {
 	// Clamped so a big meal can't bank hunger above the maximum
 	Hunger = FMath::Clamp(Hunger + Amount, 0.0f, MaxHunger);
+}
+
+void UVitalsComponent::AddHealOverTime(float _Amount, float _Duration)
+{
+	const AActor* Owner = GetOwner();
+	if (!IsValid(Owner) || !Owner->HasAuthority()) { return; }
+
+	if (_Amount <= 0.0f) { return; }
+
+	if (_Duration <= 0.0f)
+	{
+		HealActor(_Amount);
+		return;
+	}
+
+	FActiveHeal& Heal = ActiveHeals.AddDefaulted_GetRef();
+	Heal.Remaining = _Amount;
+	Heal.RatePerSecond = _Amount / _Duration;
+
+	PendingHeal += _Amount;
+}
+
+void UVitalsComponent::UpdateHeals(float _DeltaTime)
+{
+	if (ActiveHeals.IsEmpty()) { return; }
+
+	float HealThisFrame = 0.0f;
+	float StillPending = 0.0f;
+
+	// Walked backwards so finished heals can be removed in place
+	for (int32 Index = ActiveHeals.Num() - 1; Index >= 0; --Index)
+	{
+		FActiveHeal& Heal = ActiveHeals[Index];
+
+		// The last frame pays only what is left, so a heal totals exactly its
+		// amount whatever the frame rate
+		const float Step = FMath::Min(Heal.Remaining, Heal.RatePerSecond * _DeltaTime);
+		Heal.Remaining -= Step;
+		HealThisFrame += Step;
+
+		if (Heal.Remaining <= KINDA_SMALL_NUMBER)
+		{
+			ActiveHeals.RemoveAtSwap(Index);
+		}
+		else
+		{
+			StillPending += Heal.Remaining;
+		}
+	}
+
+	HealActor(HealThisFrame);
+	PendingHeal = StillPending;
 }
