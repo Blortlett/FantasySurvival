@@ -409,6 +409,13 @@ protected:
 	// painted instance stands up as lives in UHarvestSettings. The pawn swings
 	// and reports what it hit; nothing about trees or rock is known here.
 
+	// What empty hands swing: the fists. A tool like any other, so a punch takes
+	// the same trace, server check and gather math as an axe, with its own reach,
+	// rates and montage. Only used when the active hotbar slot is empty. Holding
+	// food or a building plan is not empty hands. See Docs/UnarmedPunchPlan.md.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool")
+	TObjectPtr<UToolItemData> UnarmedTool;
+
 
 	// Puts building pieces and deployables into the world
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Building")
@@ -758,6 +765,10 @@ protected:
 	//
 
 	ECastPhase CastPhase = ECastPhase::None;
+
+	// World time the current swing's montage started, on the swinging machine.
+	// SwingTool measures UToolItemData::RecoveryTime from here.
+	double LastSwingStartTime = -1.0;
 
 	ECastSlot CastAnimSlot = ECastSlot::Primary;
 
@@ -1216,6 +1227,14 @@ public:
 	// The weapon in the player's hands, or null if they're holding anything
 	// else. What decides whether there are sights to look down.
 	UWeaponTypeData* GetEquippedWeapon() const;
+
+	// What a swing is thrown with: the held tool, or UnarmedTool when the
+	// active hotbar slot is empty. Null while holding anything that isn't a tool.
+	// Read on both sides, so the server judges a hit by its own hotbar.
+	UToolItemData* GetSwingTool() const;
+
+	// Whether the active hotbar slot is empty
+	bool HasEmptyHands() const;
 
 	// Looks for something interactable in front of the camera and asks the
 	// server to run it. Call on the owning client — the trace only means

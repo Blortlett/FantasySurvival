@@ -126,6 +126,8 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 
 	HasHoldPose = HoldPose != nullptr;
 
+	UpperBodyLayerAlpha = (HasHoldPose || IsUpperBodyMontageActive()) ? 1.0f : 0.0f;
+
 	// An arm can only be pulled back off a layer that exists. Without one the
 	// targets are zero, which leaves the two blends weightless and lets the
 	// graph skip the branch rather than blending locomotion over itself.
@@ -145,6 +147,20 @@ void UPlayerCharacterAnimInstance::NativeUpdateAnimation(float _DeltaSeconds)
 
 	const float WeaponIKTarget = IsValid(Stance) ? Stance->HandIKAlpha : 0.0f;
 	WeaponIKAlpha = FMath::FInterpTo(WeaponIKAlpha, WeaponIKTarget, _DeltaSeconds, WeaponIKInterpSpeed);
+}
+
+bool UPlayerCharacterAnimInstance::IsUpperBodyMontageActive() const
+{
+	for (const FAnimMontageInstance* Instance : MontageInstances)
+	{
+		if (Instance && Instance->IsActive() && IsValid(Instance->Montage)
+			&& Instance->Montage->IsValidSlot(UpperBodySlotName))
+		{
+			return true;
+		}
+	}
+
+	return false;
 }
 
 UAnimStanceData* UPlayerCharacterAnimInstance::ResolveStance(const UEquippableItemData* _Item) const

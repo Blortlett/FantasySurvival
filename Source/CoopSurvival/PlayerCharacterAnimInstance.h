@@ -228,6 +228,25 @@ protected:
 	UPROPERTY(BlueprintReadOnly, Category = "Equipment")
 	bool HasHoldPose = false;
 
+	// Weight for the upper body layer: 1 while the stance has a hold pose or a
+	// montage is playing in UpperBodySlotName, 0 otherwise. The second case is
+	// empty hands punching: there is no hold pose, but the montage still has to
+	// reach the arms. For that to blend in and out cleanly, the slot's source
+	// must fall back to the locomotion pose when HasHoldPose is false (a Blend
+	// Poses by bool in front of the slot). Otherwise the slot blends from an
+	// empty evaluator, which is the reference pose.
+	UPROPERTY(BlueprintReadOnly, Category = "Equipment")
+	float UpperBodyLayerAlpha = 0.0f;
+
+	// The montage slot on the upper body layer
+	UPROPERTY(EditDefaultsOnly, Category = "Equipment")
+	FName UpperBodySlotName = TEXT("UpperBody");
+
+	// Whether any active montage has a track in UpperBodySlotName. Read from the
+	// montage instances rather than the slot's weight tracker, so it is already
+	// true on the frame the montage starts.
+	bool IsUpperBodyMontageActive() const;
+
 	// Weights for the pair of layered blends that sit above the upper body one
 	// and put an arm back where it started: 1 is the arm on locomotion, 0 is the
 	// arm on the hold pose. Wire each to a Layered blend per bone whose base is

@@ -1259,11 +1259,15 @@ void APlayerCharacter::UsePrimary()
 
 	if (!IsValid(EquipmentComponent)) { return; }
 
-	// The item decides what the click does. Empty hands leave nothing to ask,
-	// and an equippable with no use of its own does nothing.
+	// The item decides what the click does. Empty hands ask the fists, and an
+	// equippable with no use of its own does nothing.
 	if (UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable())
 	{
 		Equipped->UsePrimary(this);
+	}
+	else if (IsValid(UnarmedTool) && HasEmptyHands())
+	{
+		UnarmedTool->UsePrimary(this);
 	}
 }
 
@@ -1276,6 +1280,10 @@ void APlayerCharacter::HoldPrimary()
 	if (UEquippableItemData* Equipped = EquipmentComponent->GetActiveEquippable())
 	{
 		Equipped->HoldPrimary(this);
+	}
+	else if (IsValid(UnarmedTool) && HasEmptyHands())
+	{
+		UnarmedTool->HoldPrimary(this);
 	}
 }
 
@@ -1337,6 +1345,21 @@ EEquippedCategory APlayerCharacter::GetEquippedCategory() const
 UEquippableItemData* APlayerCharacter::GetEquippedItem() const
 {
 	return IsValid(EquipmentComponent) ? EquipmentComponent->GetActiveEquippable() : nullptr;
+}
+
+bool APlayerCharacter::HasEmptyHands() const
+{
+	return IsValid(HotbarComponent) && HotbarComponent->GetActiveItem() == nullptr;
+}
+
+UToolItemData* APlayerCharacter::GetSwingTool() const
+{
+	if (UEquippableItemData* Equipped = GetEquippedItem())
+	{
+		return Cast<UToolItemData>(Equipped);
+	}
+
+	return HasEmptyHands() ? UnarmedTool.Get() : nullptr;
 }
 
 UWeaponTypeData* APlayerCharacter::GetEquippedWeapon() const
@@ -1712,11 +1735,21 @@ void APlayerCharacter::SwingTool(UToolItemData* _Tool)
 	UAnimMontage* Montage = GetActionMontage(_Tool);
 
 	// One swing at a time. Clicking again mid-montage would restart it from the
-	// top and put a second hit notify in front of the one already coming.
+	// top and put a second hit notify in front of the one already coming. Once
+	// the tool's recovery time has passed, the hit is behind it and only the
+	// tail is left (the fists' guard), so a new swing may cut that short.
+	const double Now = GetWorld()->GetTimeSeconds();
+
 	if (IsValid(AnimInstance) && Montage && AnimInstance->Montage_IsPlaying(Montage))
 	{
-		return;
+		const bool bRecovered = _Tool->RecoveryTime > 0.0f
+			&& LastSwingStartTime >= 0.0
+			&& Now - LastSwingStartTime >= _Tool->RecoveryTime;
+
+		if (!bRecovered) { return; }
 	}
+
+	LastSwingStartTime = Now;
 
 	PlayActionMontage(_Tool);
 
@@ -1742,7 +1775,7 @@ void APlayerCharacter::PerformToolHit()
 	// A notify carries nothing with it, and the hotbar is what the swing was
 	// thrown with anyway. Swapping items mid-swing lands the hit with whatever
 	// is in hand when it connects.
-	UToolItemData* Tool = Cast<UToolItemData>(GetEquippedItem());
+	UToolItemData* Tool = GetSwingTool();
 	if (!IsValid(Tool)) { return; }
 
 	//
@@ -2092,9 +2125,7 @@ void APlayerCharacter::Server_ToolHit_Implementation(AActor* _Target, FVector_Ne
 	// Read from the server's own hotbar. Trusting a tool sent up from the client
 	// would let it name any damage number it liked — and on a node the damage
 	// number is the payout.
-	UToolItemData* Tool = IsValid(EquipmentComponent)
-		? Cast<UToolItemData>(EquipmentComponent->GetActiveEquippable())
-		: nullptr;
+	UToolItemData* Tool = GetSwingTool();
 
 	if (!Tool) { return; }
 
@@ -2112,9 +2143,7 @@ void APlayerCharacter::Server_ToolHitFoliage_Implementation(UInstancedStaticMesh
 {
 	if (!IsValid(_FoliageComponent) || _FoliageInstanceIndex == INDEX_NONE) { return; }
 
-	UToolItemData* Tool = IsValid(EquipmentComponent)
-		? Cast<UToolItemData>(EquipmentComponent->GetActiveEquippable())
-		: nullptr;
+	UToolItemData* Tool = GetSwingTool();
 
 	if (!Tool) { return; }
 

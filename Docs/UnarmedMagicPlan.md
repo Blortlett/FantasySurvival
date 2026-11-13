@@ -7,7 +7,7 @@ This replaces Rust's starter rock and torch. Instead of spawning with items, eve
 
 There's no item, so there's nothing to suicide-farm, stash or drop, and the inventory stays uncluttered. The first crafted axe or pickaxe should feel like a clear upgrade.
 
-**Status:** planned, not started.
+**Status:** planned, not started. **2026-11-13: the gust strike is replaced by a plain punch, see `UnarmedPunchPlan.md`.** The hand flame below still stands.
 
 ---
 

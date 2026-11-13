@@ -58,6 +58,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool")
 	float Reach = 60.0f;
 
+	// Seconds from the start of a swing until another swing may cut its montage
+	// short and start again from the top. Set to the moment the strike itself has
+	// played out, so whatever the montage holds after it (the fists' guard) can
+	// be interrupted while the hit notify can't be.
+	//
+	// 0 waits for the whole montage to finish.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Tool", meta = (ClampMin = "0.0"))
+	float RecoveryTime = 0.0f;
+
 	//
 	// Gathering
 	//
