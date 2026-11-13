@@ -314,6 +314,10 @@ void APlayerCharacter::BeginPlay()
 
 			CameraComponent->SetRelativeLocationAndRotation(CameraHeadOffset, CameraHeadRotation);
 		}
+
+		// A client's own pawn usually arrives before its controller does, so this
+		// starts it switched off and NotifyControllerChanged turns it back on
+		UpdateArmsTickForLocalControl();
 	}
 
 	// Read this before the priming call below, which overwrites the camera's FOV
@@ -697,6 +701,31 @@ void APlayerCharacter::PossessedBy(AController* _Controller)
 		CurrentPlayerState->SetupVoiceComponent(this);
 		UE_LOG(LogTemp, Warning, TEXT("Voice Player Possessed Success"));
 	}
+}
+
+void APlayerCharacter::NotifyControllerChanged()
+{
+	Super::NotifyControllerChanged();
+
+	UpdateArmsTickForLocalControl();
+}
+
+void APlayerCharacter::UpdateArmsTickForLocalControl()
+{
+	if (!IsValid(ArmsMesh)) { return; }
+
+	const bool bLocal = IsLocallyControlled();
+
+	ArmsMesh->SetComponentTickEnabled(bLocal);
+
+	// The camera hangs off the arms' head socket and the owner never sees the
+	// body, so on the owning machine the arms must pose whether or not the
+	// renderer counts them as visible. Elsewhere they are owner-only and never
+	// rendered, so the visibility gate keeps them still even if something turns
+	// the tick back on.
+	ArmsMesh->VisibilityBasedAnimTickOption = bLocal
+		? EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones
+		: EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 }
 
 void APlayerCharacter::OnRep_PlayerState()

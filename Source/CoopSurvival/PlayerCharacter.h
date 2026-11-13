@@ -231,6 +231,10 @@ public:
 	// For setting up proximity voice making sure its replicated
 	virtual void PossessedBy(AController* _Controller) override;
 	virtual void OnRep_PlayerState() override;
+
+	// Runs on every machine whenever the controller changes, including when
+	// it replicates to a client. Re-gates the first person arms.
+	virtual void NotifyControllerChanged() override;
 	
 	//
 	// Harvesting, shared by tools and harvesting spells
@@ -1214,6 +1218,12 @@ public:
 	// through these: the arms carry no montage of their own and show this one by
 	// copying the pose it produces.
 	UAnimInstance* GetActionAnimInstance() const;
+
+	// Ticks the first person arms on the machine controlling this pawn and
+	// stops them everywhere else, where they are never drawn and nothing reads
+	// their pose. The body keeps ticking on every machine: the local arms copy
+	// its pose and its montages carry the hit notifies.
+	void UpdateArmsTickForLocalControl();
 	UAnimMontage* GetActionMontage(const UEquippableItemData* _Item) const;
 
 	// Which grip the rig should be holding, read every frame by
