@@ -48,15 +48,6 @@ protected:
 	TSharedPtr<FOnlineSessionSettings> SessionSettings;
 	TSharedPtr<FOnlineSessionSearch> SessionSearch;
 
-	UFUNCTION(BlueprintCallable)
-	void StartGame();
-
-	UFUNCTION(BlueprintCallable)
-	void FindGames();
-
-	UFUNCTION(BlueprintCallable)
-	void JoinGame(int _ServerIndex);
-
 	bool HostSession(TSharedPtr<const FUniqueNetId> _UserId, FName _SessionName, bool _IsLAN, bool IsPresence, int32 _MaxNumberOfPlayers);
 	void FindSessions(TSharedPtr<const FUniqueNetId> _UserID, bool _IsLAN);
 	bool JoinSession(TSharedPtr<const FUniqueNetId> _UserID, FName _SessionName, const FOnlineSessionSearchResult& _SearchResult);
@@ -76,6 +67,21 @@ protected:
 
 public:
 	UNetworkedGameInstance();
+
+	UFUNCTION(BlueprintCallable)
+	void StartGame();
+
+	UFUNCTION(BlueprintCallable)
+	void FindGames();
+
+	UFUNCTION(BlueprintCallable)
+	void JoinGame(int _ServerIndex);
+
+	const TArray<FSessionResult>& GetSessionResults() const { return SessionResults; }
+
+	// Fires when a server search finishes, found or not, so the main menu can
+	// rebuild its list and clear "Searching..."
+	FSimpleMulticastDelegate OnSessionResultsChanged;
 
 	// Whether a teardown actually started. False when there is no online
 	// session to destroy, in which case OnDestroySessionComplete never fires

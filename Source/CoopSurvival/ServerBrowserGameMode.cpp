@@ -3,3 +3,10 @@
 
 #include "ServerBrowserGameMode.h"
 
+#include "MainMenuPlayerController.h"
+
+AServerBrowserGameMode::AServerBrowserGameMode()
+{
+	DefaultPawnClass = nullptr;
+	PlayerControllerClass = AMainMenuPlayerController::StaticClass();
+}

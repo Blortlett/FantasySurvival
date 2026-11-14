@@ -77,7 +77,12 @@ void UNetworkedGameInstance::OnCreateSessionComplete(FName _SessionName, bool _I
 void UNetworkedGameInstance::OnFindSessionsComplete(bool _IsSuccessfull)
 {
     GEngine->AddOnScreenDebugMessage(-1, 10.f, FColor::Red, FString::Printf(TEXT("OnFindSessionsComplete IsSuccessfull: %d"), _IsSuccessfull));
-    if (!SessionInterface.IsValid()) return;
+    if (!SessionInterface.IsValid() || !SessionSearch.IsValid() || !_IsSuccessfull)
+    {
+        SessionResults.Empty();
+        OnSessionResultsChanged.Broadcast();
+        return;
+    }
 
     GEngine->AddOnScreenDebugMessage(-1, 10.f, FColor::Red, FString::Printf(TEXT("Number Of Search Results: %d"), SessionSearch->SearchResults.Num()));
 
@@ -105,6 +110,7 @@ void UNetworkedGameInstance::OnFindSessionsComplete(bool _IsSuccessfull)
     }
 
     OnSessionSearchResultsUpdated();
+    OnSessionResultsChanged.Broadcast();
 }
 
 void UNetworkedGameInstance::OnJoinSessionComplete(FName _SessionName, EOnJoinSessionCompleteResult::Type _Result)
@@ -213,11 +219,10 @@ void UNetworkedGameInstance::StartGame()
 void UNetworkedGameInstance::FindGames()
 {
     ULocalPlayer* const Player = GetFirstGamePlayer();
-    if (!Player) return;
+    TSharedPtr<const FUniqueNetId> NetId = Player ? Player->GetPreferredUniqueNetId().GetUniqueNetId() : nullptr;
 
-    TSharedPtr<const FUniqueNetId> NetId = Player->GetPreferredUniqueNetId().GetUniqueNetId();
-    if (!NetId.IsValid()) return;
-
+    // FindSessions reports a missing id as a failed search, which clears the
+    // menu's "Searching..."
     FindSessions(NetId, false);
 }
 
