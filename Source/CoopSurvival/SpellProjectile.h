@@ -206,8 +206,16 @@ protected:
 	float SplashDamageFraction = 0.0f;
 	float SelfSplashFraction = 0.0f;
 
+	// Splash fraction for building pieces. Zero means the splash ignores
+	// structures entirely. Never replicated.
+	float StructureSplashFraction = 0.0f;
+
 	// Hurts everything with health within SplashRadius of _Origin, falling off
 	// linearly to nothing at the edge. Server only.
+	//
+	// Pawns are measured to their actor location. Building pieces are measured
+	// to the nearest point on their collision, since a wall's pivot can sit
+	// metres from where the bolt landed against it.
 	//
 	// _DirectHit took the full damage already and is skipped. Anything the
 	// blast has no line of sight to is skipped too, so a wall between a player

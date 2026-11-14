@@ -13,7 +13,7 @@ class UStaticMesh;
 
 // Object channel every placed piece registers under, declared as
 // GameTraceChannel1 in DefaultEngine.ini. The ghost queries it to find what it
-// can snap to; nothing else should need it.
+// can snap to, and raiding spell splash queries it to find pieces to damage.
 constexpr ECollisionChannel ECC_Building = ECollisionChannel::ECC_GameTraceChannel1;
 
 // An id no piece will ever have. Zero is reserved so a zeroed record reads as

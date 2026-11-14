@@ -154,6 +154,29 @@ reaches them.
   anything nearer the barrier's centre than the impact point is behind the
   shield and skipped, which includes the shield's owner.
 
+### Structure splash (2026-11-14)
+
+A spell can opt in to splashing building pieces for raiding:
+`bSplashDamagesStructures` and `StructureSplashFraction` on
+`UProjectileAttackData`, shown only while `bSplash` is ticked. Off by
+default, so only spells authored to raid (the staff's `DA_Bolt_Charged`)
+hurt bases with their splash; wand bolts do not.
+
+- When on, the splash overlap also queries `ECC_Building`. Anything on that
+  channel with a `UHealthComponent` takes
+  `Damage × StructureSplashFraction × falloff`, kept separate from
+  `SplashDamageFraction` so raid tuning does not change player combat.
+- Pieces are measured to the nearest point on their collision rather than
+  their pivot, since a 3 m wall's pivot can be far from the impact. Falloff and
+  the line of sight trace both use that point, so a wall still shelters the
+  pieces behind it.
+- The line of sight trace ignores the actor hit directly. A piece meeting it
+  at a corner has its nearest point tucked against the hit piece's thickness,
+  and without this the hit piece hid its own neighbours from the blast.
+- The piece hit directly takes `Damage` and no splash, same as a player.
+- Cost: one sphere overlap per impact as before, with one more object type in
+  it. No tick, nothing replicated.
+
 ### Migrating existing data
 
 Nothing has to be re-entered by hand for the move:

@@ -81,4 +81,15 @@ public:
 	// else standing there would. Above zero so a point blank blast has a price.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Damage", meta = (EditCondition = "bSplash", ClampMin = "0.0", ClampMax = "1.0"))
 	float SelfSplashFraction = 0.5f;
+
+	// Whether the splash also reaches building pieces. Off by default, so a
+	// spell has to be authored as a raiding spell before it can hurt a base.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Damage", meta = (EditCondition = "bSplash"))
+	bool bSplashDamagesStructures = false;
+
+	// Splash on a building piece at the very centre, as a fraction of the direct
+	// hit's damage. Separate from SplashDamageFraction so raiding is tuned
+	// without changing what the same blast does to a player.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Damage", meta = (EditCondition = "bSplash && bSplashDamagesStructures", ClampMin = "0.0", ClampMax = "1.0"))
+	float StructureSplashFraction = 0.5f;
 };

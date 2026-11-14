@@ -3,6 +3,7 @@
 
 #include "SpellProjectile.h"
 
+#include "BuildingTypes.h"
 #include "HealthComponent.h"
 #include "PlayerCharacter.h"
 #include "ProjectileAttackData.h"
@@ -97,6 +98,7 @@ void ASpellProjectile::InitialiseFromCast(APawn* _Caster, const UProjectileAttac
 			SplashRadius = _Spell->SplashRadius;
 			SplashDamageFraction = _Spell->SplashDamageFraction;
 			SelfSplashFraction = _Spell->SelfSplashFraction;
+			StructureSplashFraction = _Spell->bSplashDamagesStructures ? _Spell->StructureSplashFraction : 0.0f;
 		}
 	}
 }
@@ -292,52 +294,118 @@ void ASpellProjectile::OnProjectileOverlap(UPrimitiveComponent* _OverlappedCompo
 
 void ASpellProjectile::ApplySplashDamage(const FVector& _Origin, const AActor* _DirectHit, const AShieldBarrier* _StoppedBy)
 {
-	if (!HasAuthority() || SplashRadius <= 0.0f || SplashDamageFraction <= 0.0f) { return; }
+	if (!HasAuthority() || SplashRadius <= 0.0f) { return; }
+	if (SplashDamageFraction <= 0.0f && StructureSplashFraction <= 0.0f) { return; }
 
 	UWorld* World = GetWorld();
 	if (!World) { return; }
 
-	// Pawns only: players and animals. Splash is something a body standing
-	// near the blast takes, not a way to fell trees or mine rock at range.
+	// Pawns always: players and animals. Building pieces only when the spell
+	// was authored to raid. Trees and rock are never in the query, so splash is
+	// not a way to fell or mine at range.
+	const bool bHitsStructures = StructureSplashFraction > 0.0f;
+
+	FCollisionObjectQueryParams ObjectParams(ECC_Pawn);
+	if (bHitsStructures)
+	{
+		ObjectParams.AddObjectTypesToQuery(ECC_Building);
+	}
+
 	TArray<FOverlapResult> Overlaps;
 
 	World->OverlapMultiByObjectType(
 		Overlaps,
 		_Origin,
 		FQuat::Identity,
-		FCollisionObjectQueryParams(ECC_Pawn),
+		ObjectParams,
 		FCollisionShape::MakeSphere(SplashRadius)
 	);
 
-	const FVector BarrierCentre = IsValid(_StoppedBy) ? _StoppedBy->GetActorLocation() : FVector::ZeroVector;
-	const float ImpactToBarrier = IsValid(_StoppedBy) ? FVector::Dist(_Origin, BarrierCentre) : 0.0f;
+	// One actor can bring several components into the sphere. Each actor is
+	// measured once, at the point the blast reaches: the actor location for a
+	// pawn, the nearest point across its building components for a structure.
+	struct FSplashTarget
+	{
+		FVector Point = FVector::ZeroVector;
+		float DistanceSquared = TNumericLimits<float>::Max();
+		bool bStructure = false;
+	};
 
-	// One body can bring several components into the sphere
-	TSet<AActor*> Considered;
+	TMap<AActor*, FSplashTarget> Targets;
 
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		AActor* Target = Overlap.GetActor();
+		if (!IsValid(Target) || Target == _DirectHit) { continue; }
 
-		if (!IsValid(Target) || Target == _DirectHit || Considered.Contains(Target)) { continue; }
+		UPrimitiveComponent* Component = Overlap.GetComponent();
+		const bool bStructureComponent = bHitsStructures && IsValid(Component)
+			&& Component->GetCollisionObjectType() == ECC_Building;
 
-		Considered.Add(Target);
+		FSplashTarget& Entry = Targets.FindOrAdd(Target);
+
+		if (bStructureComponent)
+		{
+			FVector ClosestPoint = FVector::ZeroVector;
+			const float Distance = Component->GetClosestPointOnCollision(_Origin, ClosestPoint);
+
+			// Negative is a component with no collision geometry to measure.
+			// Zero is the origin inside it, where the origin is the nearest point.
+			if (Distance < 0.0f) { continue; }
+
+			if (Distance == 0.0f)
+			{
+				ClosestPoint = _Origin;
+			}
+
+			const float DistanceSquared = FVector::DistSquared(_Origin, ClosestPoint);
+			if (!Entry.bStructure || DistanceSquared < Entry.DistanceSquared)
+			{
+				Entry.Point = ClosestPoint;
+				Entry.DistanceSquared = DistanceSquared;
+				Entry.bStructure = true;
+			}
+		}
+		else if (!Entry.bStructure)
+		{
+			Entry.Point = Target->GetActorLocation();
+			Entry.DistanceSquared = FVector::DistSquared(_Origin, Entry.Point);
+		}
+	}
+
+	const FVector BarrierCentre = IsValid(_StoppedBy) ? _StoppedBy->GetActorLocation() : FVector::ZeroVector;
+	const float ImpactToBarrier = IsValid(_StoppedBy) ? FVector::Dist(_Origin, BarrierCentre) : 0.0f;
+
+	for (const TPair<AActor*, FSplashTarget>& Pair : Targets)
+	{
+		AActor* Target = Pair.Key;
+		const FSplashTarget& Entry = Pair.Value;
+
+		if (Entry.DistanceSquared == TNumericLimits<float>::Max()) { continue; }
 
 		UHealthComponent* TargetHealth = Target->FindComponentByClass<UHealthComponent>();
 		if (!IsValid(TargetHealth)) { continue; }
 
-		const FVector TargetLocation = Target->GetActorLocation();
-
-		if (IsValid(_StoppedBy) && FVector::Dist(TargetLocation, BarrierCentre) < ImpactToBarrier) { continue; }
+		if (IsValid(_StoppedBy) && FVector::Dist(Entry.Point, BarrierCentre) < ImpactToBarrier) { continue; }
 
 		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(SpellSplashSight), false, this);
 		TraceParams.AddIgnoredActor(Target);
 
-		if (World->LineTraceTestByChannel(_Origin, TargetLocation, ECC_Visibility, TraceParams)) { continue; }
+		// The blast sits on the face of whatever was hit directly, so that actor
+		// is ignored too. Otherwise a piece meeting it at a corner, whose nearest
+		// point is tucked against its thickness, reads as sheltered by it.
+		if (IsValid(_DirectHit))
+		{
+			TraceParams.AddIgnoredActor(_DirectHit);
+		}
 
-		const float Falloff = 1.0f - FMath::Clamp(FVector::Dist(_Origin, TargetLocation) / SplashRadius, 0.0f, 1.0f);
+		if (World->LineTraceTestByChannel(_Origin, Entry.Point, ECC_Visibility, TraceParams)) { continue; }
 
-		float SplashDamage = Damage * SplashDamageFraction * Falloff;
+		const float Falloff = 1.0f - FMath::Clamp(FMath::Sqrt(Entry.DistanceSquared) / SplashRadius, 0.0f, 1.0f);
+
+		const float Fraction = Entry.bStructure ? StructureSplashFraction : SplashDamageFraction;
+
+		float SplashDamage = Damage * Fraction * Falloff;
 
 		if (Target == Caster)
 		{
