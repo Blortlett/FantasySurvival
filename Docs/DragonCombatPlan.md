@@ -48,8 +48,14 @@ Taken from the code and the editor on 2026-11-07.
 - Every half second the server looks for players within **80 m measured
   flat** of the dragon, at any height, who are alive and carry a wand or
   staff anywhere in their hotbar. The nearest one becomes the target.
-- **Any player who damages the dragon** becomes a target, armed or not and at
-  any distance.
+- **It has to see them** (added 2026-11-15). A Visibility trace from the mouth
+  must reach the player's eyes or the middle of their body, so walls, roofs
+  and ruins hide players the same way they block the fire breath. The cheap
+  checks run first and the traces go nearest first, stopping at the first
+  player seen. Sight only matters when spotting: a target who hides afterwards
+  stays the target.
+- **Any player who damages the dragon** becomes a target, armed or not, at
+  any distance and whether it can see them or not.
 
 ### How long it stays on them
 

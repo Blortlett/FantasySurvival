@@ -9,6 +9,7 @@
 #include "BuildingSettings.h"
 #include "DeployableAsset.h"
 #include "DeployableComponent.h"
+#include "DoorPiece.h"
 #include "PlaceableAsset.h"
 #include "WardStone.h"
 
@@ -1452,6 +1453,22 @@ void UBuildingSubsystem::HydratePiece(FBuildingPieceRecord& _Record)
 	Actor->InitialiseFromRecord(_Record.PieceId, _Record.AssetIndex, _Record.Tier, _Record.MountIndex,
 	                            _Record.GetHealth());
 	_Record.LiveActor = Actor;
+
+	// A lock rides on its door's swinging mesh. Door and lock hydrate in no
+	// fixed order, so whichever comes up second makes the pairing: a new door
+	// looks for a lock already standing on it, and a new child of a door hands
+	// itself to that door, which ignores it unless it is on the lock socket.
+	if (ADoorPiece* Door = Cast<ADoorPiece>(Actor))
+	{
+		Door->RefreshLockActor();
+	}
+	if (const FBuildingPieceRecord* Parent = Records.Find(_Record.ParentId))
+	{
+		if (ADoorPiece* ParentDoor = Cast<ADoorPiece>(Parent->LiveActor.Get()))
+		{
+			ParentDoor->RefreshLockActor();
+		}
+	}
 }
 
 void UBuildingSubsystem::DehydratePiece(FBuildingPieceRecord& _Record)

@@ -65,6 +65,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Door")
 	bool CanBeOpenedBy(AActor* _Actor) const;
 
+	// Server only. Looks up whichever piece occupies the lock socket and, if it
+	// has a live actor, hangs it off the swinging mesh. Called by the subsystem
+	// whenever the door or a piece parented to it is hydrated, because the two
+	// come up in no fixed order.
+	void RefreshLockActor();
+
 	UPROPERTY(BlueprintAssignable, Category = "Door")
 	FOnDoorPieceOpenChanged OnOpenChanged;
 
@@ -83,4 +89,21 @@ protected:
 	// Runs on every machine — the server from OnInteract, clients from
 	// OnRep_IsOpen
 	void ApplyOpenState();
+
+	// The lock piece's actor, so every machine can attach it to Mesh and the
+	// swing carries it. Attachment itself does not replicate for building
+	// pieces, which have movement replication off, so each machine attaches
+	// locally from this reference.
+	UPROPERTY(ReplicatedUsing = OnRep_LockActor)
+	TObjectPtr<ABuildingPiece> LockActor;
+
+	UFUNCTION()
+	void OnRep_LockActor();
+
+	// Attaches LockActor to Mesh at its offset from the closed pose, so a door
+	// that is already open when this runs still puts the lock in the right place
+	void AttachLock();
+
+	// The piece id on this door's lock socket, or InvalidPieceId. Server only.
+	uint32 FindLockPieceId() const;
 };

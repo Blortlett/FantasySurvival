@@ -834,6 +834,24 @@ bool ADragon::IsArmed(const APlayerCharacter* _Player) const
 	return false;
 }
 
+bool ADragon::CanSee(const APlayerCharacter* _Player) const
+{
+	const FVector Origin = GetMouthLocation();
+	const FVector Points[] = { _Player->GetPawnViewLocation(), _Player->GetActorLocation() };
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(DragonSight), false, this);
+
+	for (const FVector& Point : Points)
+	{
+		FHitResult Hit;
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, Origin, Point, ECC_Visibility, Params) || Hit.GetActor() == _Player)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 APlayerCharacter* ADragon::FindArmedPlayerInRange() const
 {
 	const AGameStateBase* GameState = GetWorld()->GetGameState();
@@ -845,8 +863,9 @@ APlayerCharacter* ADragon::FindArmedPlayerInRange() const
 	const FVector Here = GetActorLocation();
 	const float RadiusSquared = FMath::Square(AggroRadius);
 
-	APlayerCharacter* Nearest = nullptr;
-	float NearestDistanceSquared = RadiusSquared;
+	// The cheap checks first, then sight traces nearest first, so a scan
+	// usually traces only one or two players
+	TArray<TPair<float, APlayerCharacter*>, TInlineAllocator<16>> Candidates;
 
 	for (const APlayerState* Member : GameState->PlayerArray)
 	{
@@ -862,14 +881,26 @@ APlayerCharacter* ADragon::FindArmedPlayerInRange() const
 		}
 
 		const float DistanceSquared = FVector::DistSquared2D(Here, Player->GetActorLocation());
-		if (DistanceSquared <= NearestDistanceSquared && IsArmed(Player))
+		if (DistanceSquared <= RadiusSquared && IsArmed(Player))
 		{
-			Nearest = Player;
-			NearestDistanceSquared = DistanceSquared;
+			Candidates.Emplace(DistanceSquared, Player);
 		}
 	}
 
-	return Nearest;
+	Candidates.Sort([](const TPair<float, APlayerCharacter*>& _A, const TPair<float, APlayerCharacter*>& _B)
+	{
+		return _A.Key < _B.Key;
+	});
+
+	for (const TPair<float, APlayerCharacter*>& Candidate : Candidates)
+	{
+		if (CanSee(Candidate.Value))
+		{
+			return Candidate.Value;
+		}
+	}
+
+	return nullptr;
 }
 
 void ADragon::ScanTargets()

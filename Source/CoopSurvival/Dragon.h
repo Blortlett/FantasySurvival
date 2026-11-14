@@ -72,7 +72,7 @@ struct FDragonFlightPath
  *
  * Combat. Twice a second the server looks for the nearest living player within
  * AggroRadius, measured flat, who carries an item marked bProvokesDragon in
- * their hotbar.
+ * their hotbar and whom it can see from its mouth (CanSee).
  * Anyone who damages the dragon is a target too. A target is kept until it
  * dies or leaves, or until another player damages the dragon after the
  * current target has been held for MinTargetTime. While it has a target the
@@ -660,6 +660,12 @@ private:
 	void ScanTargets();
 	bool IsValidTarget(const APlayerCharacter* _Player) const;
 	bool IsArmed(const APlayerCharacter* _Player) const;
+
+	// True if a Visibility trace from the mouth reaches the player's eyes or
+	// the middle of their body, so anything that stops the breath also hides
+	// a player from being spotted
+	bool CanSee(const APlayerCharacter* _Player) const;
+
 	APlayerCharacter* FindArmedPlayerInRange() const;
 	void SetTarget(APlayerCharacter* _Player);
 

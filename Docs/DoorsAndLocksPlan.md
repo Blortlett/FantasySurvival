@@ -84,6 +84,25 @@ tier it was built in. A key lock is a mesh bolted to a door with an owner; it
 does nothing, so the default piece actor is exactly right. The lock is pure data
 and authoring.
 
+### The lock swings with the door (added 2026-11-15)
+
+The door's Blueprint swings it by rotating `Mesh`, not the actor, so a lock
+spawned at its socket on the closed door stayed hanging in the air when the door
+opened. The lock is now attached to the door's `Mesh`.
+
+Attachment does not replicate for building pieces, because they have movement
+replication off and turning it on for every piece is exactly the cost dormancy
+avoids. Instead `ADoorPiece` replicates a `LockActor` reference, and each machine
+attaches the lock itself, in `RefreshLockActor` on the server and `OnRep_LockActor`
+on clients. The offset is taken against the mesh's **closed** pose (the tier's
+`MeshOffset`), so a client that joins while the door is open still puts the lock
+in the right place. This assumes the Blueprint's `ClosedRotation` matches that
+offset.
+
+Door and lock hydrate in no fixed order, so `HydratePiece` pairs them from
+whichever comes up second: a new door looks for a live lock on its lock socket,
+and any new piece whose parent is a live door tells that door to look again.
+
 ### First-pass limits, stated plainly
 
 `OwnerPlayerId` is `APlayerState::GetPlayerId`, which is **per-session**. A

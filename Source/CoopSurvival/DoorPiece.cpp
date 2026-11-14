@@ -6,6 +6,7 @@
 #include "BuildingPieceAsset.h"
 #include "BuildingSubsystem.h"
 
+#include "Components/StaticMeshComponent.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
@@ -20,14 +21,15 @@ void ADoorPiece::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(ADoorPiece, bIsOpen);
+	DOREPLIFETIME(ADoorPiece, LockActor);
 }
 
-int32 ADoorPiece::GetLockOwnerPlayerId() const
+uint32 ADoorPiece::FindLockPieceId() const
 {
 	const UWorld* World = GetWorld();
 	const UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
 	const UBuildingPieceAsset* Asset = GetAsset();
-	if (Subsystem == nullptr || Asset == nullptr || !LockSocketType.IsValid()) { return INDEX_NONE; }
+	if (Subsystem == nullptr || Asset == nullptr || !LockSocketType.IsValid()) { return InvalidPieceId; }
 
 	// A lock is not a special kind of thing the door knows about — it is
 	// whatever piece is currently occupying a socket of the lock type. The claim
@@ -38,15 +40,69 @@ int32 ADoorPiece::GetLockOwnerPlayerId() const
 		if (Asset->Sockets[SocketIndex].SocketType != LockSocketType) { continue; }
 
 		const uint32 LockPieceId = Subsystem->GetSocketOccupant(GetPieceId(), SocketIndex);
-		if (LockPieceId == InvalidPieceId) { continue; }
-
-		const FBuildingPieceRecord* LockRecord = Subsystem->FindRecord(LockPieceId);
-		if (LockRecord == nullptr) { continue; }
-
-		return LockRecord->OwnerPlayerId;
+		if (LockPieceId != InvalidPieceId) { return LockPieceId; }
 	}
 
-	return INDEX_NONE;
+	return InvalidPieceId;
+}
+
+int32 ADoorPiece::GetLockOwnerPlayerId() const
+{
+	const uint32 LockPieceId = FindLockPieceId();
+	if (LockPieceId == InvalidPieceId) { return INDEX_NONE; }
+
+	const UWorld* World = GetWorld();
+	const UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	const FBuildingPieceRecord* LockRecord = Subsystem != nullptr ? Subsystem->FindRecord(LockPieceId) : nullptr;
+
+	return LockRecord != nullptr ? LockRecord->OwnerPlayerId : INDEX_NONE;
+}
+
+void ADoorPiece::RefreshLockActor()
+{
+	if (!HasAuthority()) { return; }
+
+	const uint32 LockPieceId = FindLockPieceId();
+	if (LockPieceId == InvalidPieceId) { return; }
+
+	const UWorld* World = GetWorld();
+	const UBuildingSubsystem* Subsystem = World != nullptr ? World->GetSubsystem<UBuildingSubsystem>() : nullptr;
+	const FBuildingPieceRecord* LockRecord = Subsystem != nullptr ? Subsystem->FindRecord(LockPieceId) : nullptr;
+	ABuildingPiece* Lock = LockRecord != nullptr ? LockRecord->LiveActor.Get() : nullptr;
+	if (Lock == nullptr || Lock == LockActor) { return; }
+
+	LockActor = Lock;
+
+	// Dormant like every piece, so the new reference has to be pushed
+	FlushNetDormancy();
+
+	AttachLock();
+}
+
+void ADoorPiece::OnRep_LockActor()
+{
+	AttachLock();
+}
+
+void ADoorPiece::AttachLock()
+{
+	if (!IsValid(LockActor) || !IsValid(Mesh)) { return; }
+	if (LockActor->GetAttachParentActor() == this) { return; }
+
+	USceneComponent* LockRoot = LockActor->GetRootComponent();
+	if (LockRoot == nullptr) { return; }
+
+	// The lock was spawned at its socket on the closed door. The mesh may
+	// already be swung open, so the offset is taken against where the mesh sits
+	// when closed — its tier offset from the door's origin — not where it is now.
+	const UBuildingPieceAsset* Asset = GetAsset();
+	const FBuildingTier* TierData = Asset != nullptr ? Asset->GetTier(Tier) : nullptr;
+	const FTransform ClosedMeshRelative = TierData != nullptr ? TierData->MeshOffset : FTransform::Identity;
+	const FTransform ClosedMeshWorld = ClosedMeshRelative * GetActorTransform();
+	const FTransform LockRelative = LockActor->GetActorTransform().GetRelativeTransform(ClosedMeshWorld);
+
+	LockActor->AttachToComponent(Mesh, FAttachmentTransformRules::KeepRelativeTransform);
+	LockRoot->SetRelativeTransform(LockRelative);
 }
 
 bool ADoorPiece::CanBeOpenedBy(AActor* _Actor) const
