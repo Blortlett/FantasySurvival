@@ -1859,8 +1859,12 @@ void APlayerCharacterController::SetDevMode(bool _bEnabled)
         DevInvincibleAction = NewObject<UInputAction>(this, TEXT("IA_DevInvincible"));
         DevInvincibleAction->ValueType = EInputActionValueType::Boolean;
 
+        DevKillDragonAction = NewObject<UInputAction>(this, TEXT("IA_DevKillDragon"));
+        DevKillDragonAction->ValueType = EInputActionValueType::Boolean;
+
         DevMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_DevMode"));
         DevMappingContext->MapKey(DevLoadoutAction, EKeys::NumPadOne);
+        DevMappingContext->MapKey(DevKillDragonAction, EKeys::NumPadEight);
         DevMappingContext->MapKey(DevDragonAggroAction, EKeys::NumPadNine);
         DevMappingContext->MapKey(DevInvincibleAction, EKeys::NumPadZero);
 
@@ -1869,6 +1873,7 @@ void APlayerCharacterController::SetDevMode(bool _bEnabled)
             EnhancedInputComponent->BindAction(DevLoadoutAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevLoadoutPressed);
             EnhancedInputComponent->BindAction(DevDragonAggroAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevDragonAggroPressed);
             EnhancedInputComponent->BindAction(DevInvincibleAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevInvinciblePressed);
+            EnhancedInputComponent->BindAction(DevKillDragonAction, ETriggerEvent::Started, this, &APlayerCharacterController::DevKillDragonPressed);
         }
     }
 
@@ -1886,7 +1891,7 @@ void APlayerCharacterController::SetDevMode(bool _bEnabled)
     }
 
     ClientMessage(bDevMode
-        ? TEXT("Dev mode ON. Numpad 1: replace inventory with the debug loadout. Numpad 9: the nearest dragon hunts you. Numpad 0: toggle invincibility.")
+        ? TEXT("Dev mode ON. Numpad 1: replace inventory with the debug loadout. Numpad 8: kill the nearest dragon. Numpad 9: the nearest dragon hunts you. Numpad 0: toggle invincibility.")
         : TEXT("Dev mode OFF."));
 #endif
 }
@@ -2016,5 +2021,62 @@ void APlayerCharacterController::Server_DevToggleInvincible_Implementation()
     ClientMessage(Vitals->IsInvincible()
         ? TEXT("Dev mode: invincible ON.")
         : TEXT("Dev mode: invincible OFF."));
+#endif
+}
+
+void APlayerCharacterController::DevKillDragonPressed()
+{
+#if UE_WITH_CHEAT_MANAGER
+    if (!bDevMode || IsTypingInPanel()) { return; }
+
+    Server_DevKillDragon();
+#endif
+}
+
+bool APlayerCharacterController::Server_DevKillDragon_Validate()
+{
+    return true;
+}
+
+void APlayerCharacterController::Server_DevKillDragon_Implementation()
+{
+#if UE_WITH_CHEAT_MANAGER
+    AGameModeBase* GameMode = GetWorld()->GetAuthGameMode();
+    if (GameMode == nullptr || !GameMode->AllowCheats(this))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("DevMode: refused dragon kill request from %s (cheats not allowed on this server)"),
+            IsValid(PlayerState) ? *PlayerState->GetUniqueId().ToString() : TEXT("unknown"));
+        return;
+    }
+
+    APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
+    if (!IsValid(PlayerCharacter)) { return; }
+
+    // A walk over every dragon is fine for a key a tester presses by hand
+    const FVector Here = PlayerCharacter->GetActorLocation();
+    ADragon* Nearest = nullptr;
+    double NearestDistanceSquared = TNumericLimits<double>::Max();
+    for (TActorIterator<ADragon> It(GetWorld()); It; ++It)
+    {
+        ADragon* Dragon = *It;
+        if (!IsValid(Dragon) || Dragon->IsDead()) { continue; }
+
+        const double DistanceSquared = FVector::DistSquared(Here, Dragon->GetActorLocation());
+        if (DistanceSquared < NearestDistanceSquared)
+        {
+            Nearest = Dragon;
+            NearestDistanceSquared = DistanceSquared;
+        }
+    }
+
+    if (Nearest == nullptr)
+    {
+        ClientMessage(TEXT("Dev mode: no living dragon in the level."));
+        return;
+    }
+
+    Nearest->DevKill(PlayerCharacter);
+    ClientMessage(FString::Printf(TEXT("Dev mode: killed %s (%.0f m away)."),
+        *Nearest->GetName(), FMath::Sqrt(NearestDistanceSquared) / 100.0));
 #endif
 }

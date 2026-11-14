@@ -6,6 +6,7 @@
 #include "Components/PointLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
+#include "Corpse.h"
 #include "DragonAnimInstance.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
@@ -659,6 +660,14 @@ void ADragon::OnDeathStateChanged(bool _bDead)
 	{
 		GetWorldTimerManager().ClearTimer(FireballSoundTimerHandle);
 
+		// The corpse takes over and hides this actor when it arrives. Until then
+		// the mesh holds the pose it died in.
+		if (CorpseClass)
+		{
+			Mesh->bPauseAnims = true;
+			return;
+		}
+
 		Mesh->SetCollisionProfileName(TEXT("Ragdoll"));
 		Mesh->SetAllBodiesSimulatePhysics(true);
 		Mesh->SetSimulatePhysics(true);
@@ -671,6 +680,11 @@ void ADragon::OnDeathStateChanged(bool _bDead)
 		Mesh->SetAllBodiesSimulatePhysics(false);
 		Mesh->AttachToComponent(Body, FAttachmentTransformRules::KeepRelativeTransform);
 		Mesh->SetRelativeTransform(MeshRelativeTransform);
+		Mesh->bPauseAnims = false;
+
+		// The corpse turns actor collision off on every machine it reaches, and
+		// actor collision does not replicate, so each machine turns it back on
+		SetActorEnableCollision(true);
 		SetAliveCollision();
 		bHasFlown = false;
 		CurrentBankAngle = 0.0f;
@@ -969,6 +983,20 @@ void ADragon::DevForceTarget(APlayerCharacter* _Player)
 	TargetAcquiredTime = GetServerTime();
 	FocusTarget = _Player;
 	Engage();
+}
+
+void ADragon::DevKill(APlayerCharacter* _Killer)
+{
+	if (!HasAuthority() || State == EDragonState::Dead || !IsValid(Health))
+	{
+		return;
+	}
+
+	UE_LOG(LogDragon, Log, TEXT("%s: dev mode kill by %s"), *GetName(), *GetNameSafe(_Killer));
+
+	// Through the health component, so the death runs exactly as a real kill
+	// does: corpse, respawn timer and all
+	Health->DamageActor(Health->GetHealth(), _Killer);
 }
 
 void ADragon::OnHealthHit(AActor* _Attacker)
@@ -1455,7 +1483,31 @@ void ADragon::OnHealthDeath(AActor* _Attacker)
 	bIsDead = true;
 	OnDeathStateChanged(true);
 
+	SpawnCorpse();
+
 	GetWorldTimerManager().SetTimer(DeathTimerHandle, this, &ADragon::HideCorpse, FMath::Max(CorpseTime, KINDA_SMALL_NUMBER), false);
+}
+
+void ADragon::SpawnCorpse()
+{
+	if (!HasAuthority() || !CorpseClass || !IsValid(Mesh)) { return; }
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) { return; }
+
+	// The mesh's transform rather than the actor's, so the corpse mesh lines up
+	// with the dragon's mesh exactly, offset and facing included
+	const FTransform SpawnTransform = Mesh->GetComponentTransform();
+
+	ACorpse* Corpse = World->SpawnActorDeferred<ACorpse>(CorpseClass, SpawnTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+
+	if (!IsValid(Corpse)) { return; }
+
+	Corpse->InitialiseFromBody(this, Mesh, CurrentVelocity);
+	Corpse->FinishSpawning(SpawnTransform);
+
+	SpawnedCorpse = Corpse;
 }
 
 void ADragon::HideCorpse()
@@ -1469,6 +1521,14 @@ void ADragon::HideCorpse()
 void ADragon::Respawn()
 {
 	UE_LOG(LogDragon, Log, TEXT("%s: respawned"), *GetName());
+
+	// A corpse's InitialOnly reference to this dragon would hide it again on any
+	// client that joins while the old body is still lying about
+	if (ACorpse* OldCorpse = SpawnedCorpse.Get())
+	{
+		OldCorpse->Destroy();
+	}
+	SpawnedCorpse.Reset();
 
 	Health->InitialiseHealth(MaxHealth, MaxHealth);
 

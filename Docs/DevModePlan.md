@@ -104,6 +104,22 @@ Added 2026-11-11, for testing fights and cold without dying.
   so a respawn does not clear it. It is not replicated: only the server reads
   it.
 
+### Numpad 8: kill dragon
+
+Added 2026-11-15, for testing the dragon's death and corpse without a fight.
+
+- The same transient context maps Numpad 8 to `IA_DevKillDragon`. The press
+  calls `Server_DevKillDragon()`.
+- **`Server_DevKillDragon`** (`Server, Reliable, WithValidation`) makes the
+  same `AllowCheats` check, then walks the world's `ADragon`s for the nearest
+  living one, the same walk as Numpad 9, and calls `ADragon::DevKill` with the
+  player's pawn. The player gets a console message naming the dragon and its
+  distance, or saying there is none.
+- **`ADragon::DevKill`** (server only) deals the dragon its remaining health
+  through its `UHealthComponent`, credited to the player. The death is then an
+  ordinary one: `OnHealthDeath` runs, the corpse spawns and the respawn timer
+  starts.
+
 ### On by default in PIE
 
 Added 2026-11-10. In Play In Editor every local controller turns dev mode on

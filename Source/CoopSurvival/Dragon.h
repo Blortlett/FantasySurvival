@@ -7,6 +7,7 @@
 
 #include "Dragon.generated.h"
 
+class ACorpse;
 class APlayerCharacter;
 class UAnimSequence;
 class UAudioComponent;
@@ -86,8 +87,11 @@ struct FDragonFlightPath
  * see and the cone the server damages are the same. Only players take breath
  * damage. The effect and its light never run on a dedicated server.
  *
- * Death. The mesh ragdolls on every machine, hides after CorpseTime, and the
- * dragon comes back to patrol at full health after RespawnTime.
+ * Death. With a CorpseClass the server spawns a harvestable ACorpse in the
+ * mesh's pose, which hides the dragon on every machine as it arrives, and the
+ * dragon's own mesh holds still. Without one the mesh ragdolls on every machine
+ * and hides after CorpseTime. Either way the dragon comes back to patrol at full
+ * health after RespawnTime, and any corpse still lying about is removed.
  *
  * Animation is picked on each machine by UDragonAnimInstance from the flight
  * itself and from AttackCounter, so nothing about it is replicated beyond
@@ -149,6 +153,10 @@ public:
 	// target at once, skipping the armed, range and MinTargetTime rules, and
 	// starts a new attack on them.
 	void DevForceTarget(APlayerCharacter* _Player);
+
+	// Dev mode only (Docs/DevModePlan.md). Server only. Deals the dragon its
+	// remaining health as damage from _Killer, so it dies as from any other blow.
+	void DevKill(APlayerCharacter* _Killer);
 
 	// Plays one wing flap, the combat set while FlightPath.bCombat. Called by
 	// the anim instance at each Flap notify. Does nothing on a dedicated
@@ -496,6 +504,13 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Death", meta = (ClampMin = "0.0", Units = "s"))
 	float RespawnTime = 300.0f;
 
+	// The harvestable body left where the dragon dies, spawned in the pose it
+	// died in and carrying on at the speed it was flying. It hides the dragon as
+	// it appears, and is removed when the dragon respawns. Left unset, the dragon
+	// ragdolls and hides after CorpseTime.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Death")
+	TSubclassOf<ACorpse> CorpseClass;
+
 private:
 	enum class EDragonState : uint8
 	{
@@ -647,6 +662,10 @@ private:
 	FTimerHandle BreathDamageTimerHandle;
 	FTimerHandle DeathTimerHandle;
 
+	// The body from the last death, removed on respawn so a late joiner never
+	// has the living dragon hidden by an old corpse
+	TWeakObjectPtr<ACorpse> SpawnedCorpse;
+
 	// Starts the plan's window at the dragon's current position and velocity
 	void BeginPlanFromCurrent();
 
@@ -702,6 +721,9 @@ private:
 
 	UFUNCTION()
 	void OnHealthDeath(AActor* _Attacker);
+
+	// Spawns CorpseClass in the mesh's place, posed as the mesh is
+	void SpawnCorpse();
 
 	void HideCorpse();
 	void Respawn();

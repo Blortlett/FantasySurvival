@@ -186,12 +186,16 @@ protected:
 	TObjectPtr<UInputAction> DevInvincibleAction;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> DevKillDragonAction;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> DevMappingContext;
 
 	void SetDevMode(bool _bEnabled);
 	void DevLoadoutPressed();
 	void DevDragonAggroPressed();
 	void DevInvinciblePressed();
+	void DevKillDragonPressed();
 
 	// Replaces this player's hotbar and backpack with the pawn's debug loadout,
 	// if the game mode allows cheats for this player
@@ -209,6 +213,11 @@ protected:
 	// through a respawn but not a new pawn.
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_DevToggleInvincible();
+
+	// Kills the nearest living dragon outright, credited to this player, if the
+	// game mode allows cheats for this player
+	UFUNCTION(Server, Reliable, WithValidation)
+	void Server_DevKillDragon();
 
 public:
 	// Console: "DevMode on", "DevMode off", or "DevMode" to toggle
