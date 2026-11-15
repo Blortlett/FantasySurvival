@@ -6,6 +6,7 @@
 #include "ArmourComponent.h"
 #include "ItemDragDropOperation.h"
 #include "GameFramework/Pawn.h"
+#include "Components/TextBlock.h"
 
 bool UArmourSlotWidget::NativeOnDrop(const FGeometry& _Geometry, const FDragDropEvent& _Event, UDragDropOperation* _Operation)
 {
@@ -93,4 +94,20 @@ void UArmourSlotWidget::RefreshEquippedItem()
 	UArmourItemData* Item = IsValid(ArmourComponent) ? ArmourComponent->GetEquippedArmour(EquipmentType) : nullptr;
 	
 	SetSlotData(static_cast<int32>(EquipmentType), Item, Item ? 1 : 0);
+	
+	if (IsValid(ColdResistanceText))
+	{
+		const int32 DisplayValue = Item ? FMath::RoundToInt(Item->ColdResistance * 100.f) : 0;
+		
+		ColdResistanceText->SetText(FText::AsNumber(DisplayValue));
+		ColdResistanceText->SetVisibility(Item ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
+	}
+	
+	if (IsValid(DamageResistanceText))
+	{
+		const int32 DisplayValue = Item ? FMath::RoundToInt(Item->ArmourPool * 100.f) : 0;
+		
+		DamageResistanceText->SetText(FText::AsNumber(DisplayValue));
+		DamageResistanceText->SetVisibility(Item ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
+	}
 }

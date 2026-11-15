@@ -13,15 +13,21 @@
 
 enum class EArmourEquipmentSlot : uint8;
 class UArmourComponent;
-
+class UTextBlock;
 UCLASS()
 class COOPSURVIVAL_API UArmourSlotWidget : public USlotWidget
 {
 	GENERATED_BODY()
 	
 public:
-	UPROPERTY (EditAnywhere, BlueprintReadOnly, category = "Armour")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, category = "Armour")
 	EArmourEquipmentSlot  EquipmentType = EArmourEquipmentSlot::Head;
+	
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ColdResistanceText;
+	
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> DamageResistanceText;
 	
 protected:
 	virtual bool NativeOnDrop(const FGeometry& _Geometry, const FDragDropEvent& _Event, UDragDropOperation* _Operation) override;

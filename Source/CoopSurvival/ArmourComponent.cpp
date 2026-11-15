@@ -255,6 +255,21 @@ float UArmourComponent::GetColdResistance() const
 	return FMath::Clamp(TotalResistance, 0.f, 1.f);
 }
 
+float UArmourComponent::GetArmourPool() const
+{
+	float DamageResistance = 0.f;
+	
+	for (const UArmourItemData* Armour : EquippedArmour)
+	{
+		if (IsValid(Armour))
+		{
+			DamageResistance += Armour->ArmourPool;
+		}
+	}
+	
+	return FMath::Clamp(DamageResistance, 0.f, 1.f);
+}
+
 // Called when the game starts
 void UArmourComponent::BeginPlay()
 {

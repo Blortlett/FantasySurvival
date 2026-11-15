@@ -2,6 +2,7 @@
 
 
 #include "HealthComponent.h"
+#include "ArmourComponent.h"
 #include "Net/UnrealNetwork.h"
 
 // Sets default values for this component's properties
@@ -52,10 +53,25 @@ void UHealthComponent::DamageActor(float Damage, AActor* Attacker)
 	// every listener runs its death a second time.
 	if (Health <= 0.0f) { return; }
 
+	//Armour res checks. 
+	//Reduces damage based on equipped armour
+	//TODO: Make starvation damage not reduced by armour.
+	float FinalDamage = FMath::Max(0.f, Damage);
+	
+	if (AActor* OwnerActor = GetOwner())
+	{
+		if (UArmourComponent* Armour = OwnerActor->FindComponentByClass<UArmourComponent>())
+		{
+			const float DamageReduction = FMath::Clamp(Armour->GetArmourPool(), 0.f, 1.f);
+			
+			FinalDamage *= (1.f - DamageReduction);
+		}
+	}
+	
 	// Clamped, so a killing blow leaves the pool at exactly empty rather than
 	// wherever the overkill put it. Anything reading the pool back as a
 	// fraction of MaxHealth — the harvest payout does — is past 1 otherwise.
-	Health = FMath::Max(0.0f, Health - Damage);
+	Health = FMath::Max(0.0f, Health - FinalDamage);
 
 	if (Health <= 0.0f)
 	{

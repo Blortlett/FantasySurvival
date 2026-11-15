@@ -36,6 +36,9 @@ public:
 	
 	UFUNCTION(BlueprintPure, Category = "Armour")
 	float GetColdResistance() const;
+	
+	UFUNCTION(BlueprintPure, Category = "Armour")
+	float GetArmourPool() const;
 
 protected:
 	// Called when the game starts
