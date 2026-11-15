@@ -10,6 +10,7 @@
 #include "BuildingSubsystem.generated.h"
 
 class ABuildingPiece;
+class ABuildRestrictionVolume;
 class APlayerState;
 class AWardStone;
 class UBuildingCatalog;
@@ -151,7 +152,12 @@ public:
 	// Every live stone
 	TArray<AWardStone*> GetWardStones() const;
 
-	// Blocked if any stone covering the point does not list the player
+	// Restriction volumes, kept on every machine for the same reason
+	void RegisterRestrictionVolume(ABuildRestrictionVolume* _Volume);
+	void UnregisterRestrictionVolume(ABuildRestrictionVolume* _Volume);
+
+	// Blocked inside any restriction volume, or if any stone covering the point
+	// does not list the player
 	EBuildPrivilege GetBuildPrivilege(const APlayerState* _Player, const FVector& _Location) const;
 
 	// Whether a ward stone put down here would claim ground overlapping a stone
@@ -212,6 +218,9 @@ protected:
 	// A flat list rather than an index, since a map holds a few hundred stones at
 	// most
 	TArray<TWeakObjectPtr<AWardStone>> WardStones;
+
+	// One per monument, so a handful per map
+	TArray<TWeakObjectPtr<ABuildRestrictionVolume>> RestrictionVolumes;
 
 	// Records by id. Not a UPROPERTY: the whole point is that these are not
 	// UObjects and the collector never walks them.

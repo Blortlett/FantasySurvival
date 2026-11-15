@@ -7,12 +7,16 @@
 
 #include "BuildPrivilegeWidget.generated.h"
 
+class APawn;
 class UTextBlock;
 
 /**
- * The building privilege line in the bottom-right corner: green while the player
- * stands on ground they may build on, red while a ward stone they are not on
- * claims it, and nothing at all on unclaimed ground.
+ * The building privilege line in the bottom-right corner: green whenever the
+ * player stands on ground they may build on, red on ground a ward stone they are
+ * not on claims or a build restriction volume covers, and nothing at all on
+ * unclaimed ground. The red line shows only while a building plan or hammer is
+ * in hand, so a player walking through a monument or past someone's base is not
+ * told about it for no reason.
  *
  * Client side, one per local player. Answered from the ward stones the client
  * can see and the player state's own list of which of them name this player, so
@@ -52,6 +56,9 @@ protected:
 private:
 	// Shows or collapses the panel and writes the line into it
 	void Refresh();
+
+	// Whether the pawn has a building plan or hammer in its hands
+	static bool IsHoldingBuildTool(const APawn* _Pawn);
 
 	FTimerHandle RefreshTimer;
 };

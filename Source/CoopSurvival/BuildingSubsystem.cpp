@@ -3,6 +3,7 @@
 
 #include "BuildingSubsystem.h"
 
+#include "BuildRestrictionVolume.h"
 #include "BuildingCatalog.h"
 #include "BuildingPiece.h"
 #include "BuildingPieceAsset.h"
@@ -371,8 +372,28 @@ TArray<AWardStone*> UBuildingSubsystem::GetWardStones() const
 	return Live;
 }
 
+void UBuildingSubsystem::RegisterRestrictionVolume(ABuildRestrictionVolume* _Volume)
+{
+	if (IsValid(_Volume)) { RestrictionVolumes.AddUnique(_Volume); }
+}
+
+void UBuildingSubsystem::UnregisterRestrictionVolume(ABuildRestrictionVolume* _Volume)
+{
+	RestrictionVolumes.RemoveAll([_Volume](const TWeakObjectPtr<ABuildRestrictionVolume>& Volume)
+	{
+		return !Volume.IsValid() || Volume.Get() == _Volume;
+	});
+}
+
 EBuildPrivilege UBuildingSubsystem::GetBuildPrivilege(const APlayerState* _Player, const FVector& _Location) const
 {
+	// Restriction volumes outrank every ward stone, so they are asked first
+	for (const TWeakObjectPtr<ABuildRestrictionVolume>& WeakVolume : RestrictionVolumes)
+	{
+		const ABuildRestrictionVolume* Volume = WeakVolume.Get();
+		if (Volume != nullptr && Volume->EncompassesPoint(_Location)) { return EBuildPrivilege::Blocked; }
+	}
+
 	EBuildPrivilege Privilege = EBuildPrivilege::None;
 
 	for (const TWeakObjectPtr<AWardStone>& WeakStone : WardStones)

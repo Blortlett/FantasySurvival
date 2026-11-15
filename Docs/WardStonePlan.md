@@ -128,7 +128,9 @@ paths; only the source of "am I on this stone's list" differs.
   list and within reach.
 - `UBuildPrivilegeWidget`, bottom right, modelled on `UColdIndicatorWidget`:
   0.25 s refresh, collapsed for `None`, green **Building Privilege** for
-  `Authorized`, red **Building Blocked** for `Blocked`.
+  `Authorized`, red **Building Blocked** for `Blocked`. Since 2026-11-15 the red
+  line shows only while a building plan or hammer is in hand; the green one
+  shows whatever is held (see `BuildRestrictionVolumePlan.md`).
 
 ---
 

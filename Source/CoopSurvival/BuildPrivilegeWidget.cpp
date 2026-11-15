@@ -3,7 +3,10 @@
 
 #include "BuildPrivilegeWidget.h"
 
+#include "BuildingPlanItemData.h"
 #include "BuildingSubsystem.h"
+#include "HammerItemData.h"
+#include "PlayerCharacter.h"
 
 #include "Components/TextBlock.h"
 #include "Engine/World.h"
@@ -49,16 +52,28 @@ void UBuildPrivilegeWidget::Refresh()
 		? Subsystem->GetBuildPrivilege(Pawn->GetPlayerState(), Pawn->GetActorLocation())
 		: EBuildPrivilege::None;
 
-	if (Privilege == EBuildPrivilege::None)
+	const bool bAuthorized = Privilege == EBuildPrivilege::Authorized;
+
+	// Blocked is only news to a player who is holding something to build with
+	const bool bShow = bAuthorized
+		|| (Privilege == EBuildPrivilege::Blocked && IsHoldingBuildTool(Pawn));
+
+	if (!bShow)
 	{
 		SetVisibility(ESlateVisibility::Collapsed);
 		return;
 	}
 
-	const bool bAuthorized = Privilege == EBuildPrivilege::Authorized;
-
 	PrivilegeText->SetText(bAuthorized ? AuthorizedText : BlockedText);
 	PrivilegeText->SetColorAndOpacity(bAuthorized ? AuthorizedColor : BlockedColor);
 
 	SetVisibility(ESlateVisibility::HitTestInvisible);
+}
+
+bool UBuildPrivilegeWidget::IsHoldingBuildTool(const APawn* _Pawn)
+{
+	const APlayerCharacter* Character = Cast<APlayerCharacter>(_Pawn);
+	const UEquippableItemData* Item = Character != nullptr ? Character->GetEquippedItem() : nullptr;
+
+	return Item != nullptr && (Item->IsA<UBuildingPlanItemData>() || Item->IsA<UHammerItemData>());
 }
