@@ -4,7 +4,7 @@
 #include "VitalsComponent.h"
 #include "Campfire.h"
 #include "TemperatureVolume.h"
-
+#include "ArmourComponent.h"
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 
@@ -123,6 +123,16 @@ void UVitalsComponent::UpdateTargetTemperature(float _DeltaTime)
 	if (Enclosing != nullptr)
 	{
 		TargetTemperature = Enclosing->GetTemperature();
+	}
+	
+	//Checks the players armour resists
+	//Moves the TargetTemperature based on the resists
+	UArmourComponent* Armour = GetOwner()->FindComponentByClass<UArmourComponent>();
+	const float Resistance = Armour ? Armour->GetColdResistance() : 0.f;
+	
+	if (TargetTemperature < ComfortTemperature)
+	{
+		TargetTemperature += (ComfortTemperature - TargetTemperature) * Resistance;
 	}
 
 	// Warmest wins rather than nearest, so two overlapping fires behave like the

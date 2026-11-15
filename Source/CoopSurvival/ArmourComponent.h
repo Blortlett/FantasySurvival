@@ -33,6 +33,9 @@ public:
 	
 	UPROPERTY(BlueprintAssignable, Category = "Armour")
 	FOnArmourChanged OnArmourChanged;
+	
+	UFUNCTION(BlueprintPure, Category = "Armour")
+	float GetColdResistance() const;
 
 protected:
 	// Called when the game starts

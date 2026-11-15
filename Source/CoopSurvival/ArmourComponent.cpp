@@ -240,6 +240,21 @@ int32 UArmourComponent::GetSlotIndex(EArmourEquipmentSlot _Slot) const
 }
 
 
+float UArmourComponent::GetColdResistance() const
+{
+	float TotalResistance = 0.f;
+	
+	for (const UArmourItemData* Armour : EquippedArmour)
+	{
+		if (IsValid(Armour))
+		{
+			TotalResistance += Armour->ColdResistance;
+		}
+	}
+	
+	return FMath::Clamp(TotalResistance, 0.f, 1.f);
+}
+
 // Called when the game starts
 void UArmourComponent::BeginPlay()
 {
