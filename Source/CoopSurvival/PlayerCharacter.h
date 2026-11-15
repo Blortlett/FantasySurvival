@@ -27,6 +27,7 @@
 #include "SoundReplicationComponent.h"
 #include "Sound/SoundBase.h"
 #include "ArmourComponent.h"
+#include "WeatherTypes.h"
 
 #include "PlayerCharacter.generated.h"
 
@@ -1418,4 +1419,9 @@ public:
 	// unless the player is actually dead, so a held button is harmless.
 	UFUNCTION(Server, Reliable, WithValidation)
 	void Server_RequestRespawn();
+
+	// Weather system.
+	// Refreshes this player's local weather visuals.
+	UFUNCTION(BlueprintImplementableEvent, Category = "Weather")
+	void RefreshWeatherEffects(EWeatherType _Weather);
 };
