@@ -10,6 +10,10 @@ every stride, interpolating stride length between walk and sprint. What it plays
 is one fixed `USoundBase`. Everything below is about replacing that one asset
 with a lookup, and about labelling the world so the lookup has something to read.
 
+**2026-11-15:** crouching is silent. `UpdateFootsteps` treats `bIsCrouched` like
+being airborne: no footfalls, and the stride accumulator resets. `bIsCrouched`
+replicates, so other players hear nothing from a crouched pawn either.
+
 ---
 
 ## One detection path, not two

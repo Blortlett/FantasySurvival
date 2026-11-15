@@ -469,10 +469,11 @@ void APlayerCharacter::UpdateFootsteps(float _DeltaTime)
 	const UCharacterMovementComponent* Movement = GetCharacterMovement();
 	if (!IsValid(Movement)) { return; }
 
-	// A body that is dead, airborne or swimming isn't putting feet down. The
-	// accumulator resets rather than holds, so the first step after landing is a
-	// full stride away instead of arriving on top of the landing sound.
-	if (bIsDead || !Movement->IsMovingOnGround())
+	// A body that is dead, airborne or swimming isn't putting feet down, and a
+	// crouched one is sneaking and makes no footfalls. bIsCrouched replicates, so
+	// proxies go quiet too. The accumulator resets rather than holds, so the first
+	// step after landing or standing up is a full stride away.
+	if (bIsDead || bIsCrouched || !Movement->IsMovingOnGround())
 	{
 		DistanceSinceFootstep = 0.0f;
 		return;

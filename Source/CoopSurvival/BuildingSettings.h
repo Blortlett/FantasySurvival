@@ -154,4 +154,13 @@ public:
 	// Pieces one player may have standing at once
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Limits", meta = (ClampMin = "1"))
 	int32 MaxPiecesPerPlayer = 5000;
+
+	//
+	// HUD
+	//
+
+	// How far from the camera a building piece can be for the health panel at
+	// the top of the screen to name it
+	UPROPERTY(EditAnywhere, Config, Category = "Building|HUD", meta = (ClampMin = "100.0"))
+	float HealthReadoutRange = 600.0f;
 };

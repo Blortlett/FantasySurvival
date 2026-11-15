@@ -64,6 +64,8 @@ public:
 
 	UStaticMeshComponent* GetMesh() const { return Mesh; }
 
+	UHealthComponent* GetHealthComponent() const { return HealthComponent; }
+
 protected:
 	// Replicated together because a client cannot show the piece until it has
 	// both: the asset says which shape, the tier says which mesh of it.

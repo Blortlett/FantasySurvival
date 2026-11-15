@@ -23,6 +23,7 @@ class URuneAmmoWidget;
 class UWorldDropZoneWidget;
 class UQuickMoveComponent;
 class UBuildPrivilegeWidget;
+class UBuildingHealthWidget;
 class UCrosshairWidget;
 class UPickupNotificationListWidget;
 class UQuestPanelWidget;
@@ -439,6 +440,14 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UBuildPrivilegeWidget> BuildPrivilegeWidget;
 
+	// Assign WBP_BuildingHealth. Up for the whole session, and collapsed by the
+	// widget itself while the player is not looking at a building piece.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UBuildingHealthWidget> BuildingHealthWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UBuildingHealthWidget> BuildingHealthWidget;
+
 	// Assign WBP_QuestPanel. Up for the whole session like the hotbar — it finds
 	// the quest component on the game state itself, so nothing here has to feed
 	// it and there is no RPC behind it.
@@ -517,9 +526,12 @@ protected:
 
 	EUIPanel OpenPanel = EUIPanel::None;
 
+public:
 	// Whether a panel is holding the mouse, which is what every input handler
 	// that must not fire through a menu actually wants to know
 	bool IsAnyPanelOpen() const { return OpenPanel != EUIPanel::None; }
+
+protected:
 
 	// Cursor and input mode, which every panel that takes the mouse needs to
 	// set the same way

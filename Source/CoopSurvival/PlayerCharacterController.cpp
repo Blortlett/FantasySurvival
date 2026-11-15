@@ -5,6 +5,7 @@
 #include "PlayerCharacter.h"
 
 #include "BuildPrivilegeWidget.h"
+#include "BuildingHealthWidget.h"
 #include "ColdIndicatorWidget.h"
 #include "RuneAmmoWidget.h"
 #include "WorldDropZoneWidget.h"
@@ -266,6 +267,17 @@ void APlayerCharacterController::BeginPlay()
         if (IsValid(BuildPrivilegeWidget))
         {
             BuildPrivilegeWidget->AddToViewport(/*ZOrder=*/ 6);
+        }
+    }
+
+    // Top middle of the screen, at the fixed size the widget names
+    if (IsValid(BuildingHealthWidgetClass))
+    {
+        BuildingHealthWidget = CreateWidget<UBuildingHealthWidget>(this, BuildingHealthWidgetClass);
+        if (IsValid(BuildingHealthWidget))
+        {
+            BuildingHealthWidget->AddToViewport(/*ZOrder=*/ 6);
+            BuildingHealthWidget->ApplyViewportLayout();
         }
     }
 
