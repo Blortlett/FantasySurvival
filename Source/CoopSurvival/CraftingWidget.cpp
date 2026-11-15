@@ -38,6 +38,11 @@ void UCraftingWidget::NativeOnInitialized()
     if (MaxButton) { MaxButton->OnClicked.AddUniqueDynamic(this, &UCraftingWidget::HandleMaxClicked); }
     if (CraftButton) { CraftButton->OnClicked.AddUniqueDynamic(this, &UCraftingWidget::HandleCraftClicked); }
 
+    if (WorkbenchText)
+    {
+        WorkbenchMetColor = WorkbenchText->GetColorAndOpacity();
+    }
+
     SetCraftAmount(1);
     RefreshDetail();
 }
@@ -51,6 +56,24 @@ void UCraftingWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
         bQueueDirty = false;
         RebuildQueue();
         RefreshCraftButton();
+    }
+
+    // Walking into or out of a workbench's range raises no event, so the open
+    // menu checks for it and repaints the same way an inventory change does
+    WorkbenchCheckElapsed += InDeltaTime;
+
+    if (WorkbenchCheckElapsed >= WorkbenchCheckInterval)
+    {
+        WorkbenchCheckElapsed = 0.0f;
+
+        const UCraftingComponent* CraftingComponent = Crafting.Get();
+        const int32 WorkbenchLevel = CraftingComponent ? CraftingComponent->GetAvailableWorkbenchLevel() : 0;
+
+        if (WorkbenchLevel != LastWorkbenchLevel)
+        {
+            LastWorkbenchLevel = WorkbenchLevel;
+            bInventoryDirty = true;
+        }
     }
 
     if (bInventoryDirty)
@@ -307,7 +330,11 @@ void UCraftingWidget::RefreshAffordability()
     {
         if (!Tile) { continue; }
 
-        Tile->SetAffordable(CraftingComponent && CraftingComponent->GetMaxAffordable(Tile->GetRecipe()) > 0);
+        // Dimmed for either reason: short of ingredients, or no workbench of
+        // the recipe's level in range
+        Tile->SetAffordable(CraftingComponent
+            && CraftingComponent->MeetsWorkbenchRequirement(Tile->GetRecipe())
+            && CraftingComponent->GetMaxAffordable(Tile->GetRecipe()) > 0);
     }
 }
 
@@ -367,6 +394,10 @@ void UCraftingWidget::RefreshDetail()
             WorkbenchText->SetText(FText::Format(
                 NSLOCTEXT("Crafting", "WorkbenchRequired", "Workbench Level {0} Required"), Recipe->WorkbenchLevel));
             WorkbenchText->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+            const UCraftingComponent* CraftingComponent = Crafting.Get();
+            const bool bMet = CraftingComponent && CraftingComponent->MeetsWorkbenchRequirement(Recipe);
+            WorkbenchText->SetColorAndOpacity(bMet ? WorkbenchMetColor : WorkbenchMissingColor);
         }
         else
         {
@@ -409,6 +440,7 @@ void UCraftingWidget::RefreshCraftButton()
 
     const bool bCanCraft = CraftingComponent && Recipe
         && !CraftingComponent->IsQueueFull()
+        && CraftingComponent->MeetsWorkbenchRequirement(Recipe)
         && CraftingComponent->GetMaxAffordable(Recipe) >= CraftAmount;
 
     CraftButton->SetIsEnabled(bCanCraft);

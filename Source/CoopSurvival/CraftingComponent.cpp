@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "CraftingComponent.h"
+#include "BuildingSubsystem.h"
 #include "CraftingCatalog.h"
 #include "CraftingRecipe.h"
 #include "ItemDefinition.h"
@@ -79,6 +80,26 @@ int32 UCraftingComponent::GetMaxAffordable(const UCraftingRecipe* _Recipe) const
     return Affordable;
 }
 
+int32 UCraftingComponent::GetAvailableWorkbenchLevel() const
+{
+    const AActor* Owner = GetOwner();
+    const UWorld* World = GetWorld();
+    if (!Owner || !World) { return 0; }
+
+    const UBuildingSubsystem* Subsystem = World->GetSubsystem<UBuildingSubsystem>();
+    return Subsystem ? Subsystem->GetWorkbenchLevelAt(Owner->GetActorLocation()) : 0;
+}
+
+bool UCraftingComponent::MeetsWorkbenchRequirement(const UCraftingRecipe* _Recipe) const
+{
+    if (!_Recipe) { return false; }
+
+    // Only levels 1 to 3 ask for a workbench
+    if (_Recipe->WorkbenchLevel <= 0) { return true; }
+
+    return GetAvailableWorkbenchLevel() >= _Recipe->WorkbenchLevel;
+}
+
 float UCraftingComponent::GetUnitTimeRemaining(const FCraftingQueueEntry& _Entry) const
 {
     if (_Entry.UnitEndTime <= 0.0) { return 0.0f; }
@@ -100,6 +121,10 @@ void UCraftingComponent::Server_QueueCraft_Implementation(int32 RecipeIndex, int
     if (!Recipe || !Recipe->IsValidRecipe()) { return; }
 
     if (IsQueueFull()) { return; }
+
+    // Checked once, here. A craft already queued keeps running if the player
+    // walks away from the bench or the bench is destroyed.
+    if (!MeetsWorkbenchRequirement(Recipe)) { return; }
 
     Amount = FMath::Clamp(Amount, 1, MaxCraftAmount);
 

@@ -113,7 +113,8 @@ protected:
     UPROPERTY(meta = (BindWidgetOptional))
     TObjectPtr<UTextBlock> OutputAmountText;
 
-    // "Workbench Level N Required". Collapsed for recipes that need none.
+    // "Workbench Level N Required". Collapsed for recipes that need none, and
+    // drawn in WorkbenchMissingColor while no such workbench is in range.
     UPROPERTY(meta = (BindWidgetOptional))
     TObjectPtr<UTextBlock> WorkbenchText;
 
@@ -138,6 +139,17 @@ protected:
 
     UPROPERTY(EditDefaultsOnly, Category = "Crafting")
     FText CommonCategoryName = NSLOCTEXT("Crafting", "CommonCategory", "Common");
+
+    // WorkbenchText's colour while the requirement is not met. When it is met,
+    // the text keeps the colour it was given in the designer.
+    UPROPERTY(EditDefaultsOnly, Category = "Crafting")
+    FSlateColor WorkbenchMissingColor = FSlateColor(FLinearColor(0.9f, 0.15f, 0.1f));
+
+    // How often the open menu checks whether the player has walked into or out
+    // of a workbench's range. Nothing else announces that, unlike inventory and
+    // queue changes.
+    UPROPERTY(EditDefaultsOnly, Category = "Crafting", meta = (ClampMin = "0.05", Units = "s"))
+    float WorkbenchCheckInterval = 0.25f;
 
 private:
     //
@@ -246,4 +258,13 @@ private:
 
     bool bInventoryDirty = false;
     bool bQueueDirty = false;
+
+    // The workbench level in range at the last check, so a repaint happens only
+    // when it changes
+    int32 LastWorkbenchLevel = 0;
+
+    float WorkbenchCheckElapsed = 0.0f;
+
+    // WorkbenchText's designer colour, restored when the requirement is met
+    FSlateColor WorkbenchMetColor;
 };

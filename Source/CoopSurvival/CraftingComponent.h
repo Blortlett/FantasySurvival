@@ -91,6 +91,17 @@ public:
     UFUNCTION(BlueprintPure, Category = "Crafting")
     int32 GetMaxAffordable(const UCraftingRecipe* _Recipe) const;
 
+    // The highest workbench level in range of the player, or 0 when no
+    // workbench is. Read off the registry every machine keeps, so the owning
+    // client and the server give the same answer.
+    UFUNCTION(BlueprintPure, Category = "Crafting")
+    int32 GetAvailableWorkbenchLevel() const;
+
+    // Whether _Recipe's workbench requirement is met where the player stands.
+    // Says nothing about whether they can afford it.
+    UFUNCTION(BlueprintPure, Category = "Crafting")
+    bool MeetsWorkbenchRequirement(const UCraftingRecipe* _Recipe) const;
+
     // Seconds left on the craft in progress for _Entry, or zero if it has not
     // started
     UFUNCTION(BlueprintPure, Category = "Crafting")

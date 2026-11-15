@@ -13,6 +13,7 @@
 #include "DoorPiece.h"
 #include "PlaceableAsset.h"
 #include "WardStone.h"
+#include "WorkbenchComponent.h"
 
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -228,6 +229,7 @@ void UBuildingSubsystem::Deinitialize()
 	PieceCountByOwner.Empty();
 	SocketClaims.Empty();
 	WardStones.Empty();
+	Workbenches.Empty();
 	CollapseQueue.Empty();
 	CollapseQueued.Empty();
 
@@ -370,6 +372,38 @@ TArray<AWardStone*> UBuildingSubsystem::GetWardStones() const
 	}
 
 	return Live;
+}
+
+//
+// Workbenches
+//
+
+void UBuildingSubsystem::RegisterWorkbench(UWorkbenchComponent* _Workbench)
+{
+	if (IsValid(_Workbench)) { Workbenches.AddUnique(_Workbench); }
+}
+
+void UBuildingSubsystem::UnregisterWorkbench(UWorkbenchComponent* _Workbench)
+{
+	Workbenches.RemoveAll([_Workbench](const TWeakObjectPtr<UWorkbenchComponent>& Workbench)
+	{
+		return !Workbench.IsValid() || Workbench.Get() == _Workbench;
+	});
+}
+
+int32 UBuildingSubsystem::GetWorkbenchLevelAt(const FVector& _Location) const
+{
+	int32 Level = 0;
+
+	for (const TWeakObjectPtr<UWorkbenchComponent>& WeakWorkbench : Workbenches)
+	{
+		const UWorkbenchComponent* Workbench = WeakWorkbench.Get();
+		if (Workbench == nullptr || Workbench->GetLevel() <= Level) { continue; }
+
+		if (Workbench->CoversLocation(_Location)) { Level = Workbench->GetLevel(); }
+	}
+
+	return Level;
 }
 
 void UBuildingSubsystem::RegisterRestrictionVolume(ABuildRestrictionVolume* _Volume)

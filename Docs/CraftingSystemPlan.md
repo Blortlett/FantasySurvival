@@ -27,7 +27,7 @@ A Rust-style crafting menu on **Q**. The left column lists categories, the middl
 
 ## Not in this pass
 
-- **Workbench enforcement.** `WorkbenchLevel` is stored and shown but not checked.
+- **Workbench enforcement.** Now done — see `WorkbenchCraftingPlan.md`.
 - **Blueprint unlocks.** Every player knows every recipe.
 - **Favourites.**
 

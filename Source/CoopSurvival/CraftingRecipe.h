@@ -54,8 +54,9 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Crafting")
     bool bCommon = false;
 
-    // Shown in the detail panel. Not enforced until workbenches exist.
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Crafting", meta = (ClampMin = "0"))
+    // 0 crafts anywhere. 1 to 3 can only be queued within range of a workbench
+    // of at least this level — see UWorkbenchComponent.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Crafting", meta = (ClampMin = "0", ClampMax = "3"))
     int32 WorkbenchLevel = 0;
 
     // Whether there is an output to make and every ingredient names an item

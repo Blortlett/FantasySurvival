@@ -17,6 +17,7 @@ class UBuildingCatalog;
 class UDeployableAsset;
 class UBuildingPieceAsset;
 class UPlaceableAsset;
+class UWorkbenchComponent;
 
 /**
  * The server's record of every building piece on the map.
@@ -165,6 +166,18 @@ public:
 	bool IsWardPlacementBlocked(const APlayerState* _Player, const FVector& _Location) const;
 
 	//
+	// Workbenches. Kept on every machine: the server refuses crafts from the
+	// registry, and the owning client dims its crafting menu from the same one.
+	//
+
+	void RegisterWorkbench(UWorkbenchComponent* _Workbench);
+	void UnregisterWorkbench(UWorkbenchComponent* _Workbench);
+
+	// The highest level among the workbenches whose range covers the point, or 0
+	// when none does
+	int32 GetWorkbenchLevelAt(const FVector& _Location) const;
+
+	//
 	// Mutations. Server only — each early-outs without authority.
 	//
 
@@ -221,6 +234,10 @@ protected:
 
 	// One per monument, so a handful per map
 	TArray<TWeakObjectPtr<ABuildRestrictionVolume>> RestrictionVolumes;
+
+	// A flat list for the same reason as WardStones: a few hundred at most, and
+	// only read when a craft is requested or while a crafting menu is open
+	TArray<TWeakObjectPtr<UWorkbenchComponent>> Workbenches;
 
 	// Records by id. Not a UPROPERTY: the whole point is that these are not
 	// UObjects and the collector never walks them.
