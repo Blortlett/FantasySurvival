@@ -48,6 +48,9 @@ public:
     // APlayerCharacter::Server_Interact, which has already checked reach.
     virtual void OnInteract_Implementation(AActor* _Instigator) override;
 
+    // The item's name alone, in place of the "'E' To Interact" prompt
+    virtual FText GetInteractPrompt_Implementation() const override;
+
     // Server only, between SpawnActorDeferred and FinishSpawning. _ThrowOrigin
     // and _ThrowVelocity describe the arc that ends where the actor is spawned,
     // _FlightSeconds how long it takes.

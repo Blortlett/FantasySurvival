@@ -26,4 +26,11 @@ public:
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Interface")
 	void OnInteract(AActor* _Instigator);
 
+	// The text under the crosshair while the player looks at this. Empty means
+	// the crosshair widget's own default ("'E' To Interact"). Asked every frame
+	// on the local client, so keep it cheap.
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Interface")
+	FText GetInteractPrompt() const;
+	virtual FText GetInteractPrompt_Implementation() const { return FText::GetEmpty(); }
+
 };

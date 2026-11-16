@@ -117,6 +117,13 @@ void AItemPickup::Tick(float _DeltaSeconds)
     Mesh->SetWorldLocationAndRotation(Position, GetActorRotation() + Spin + Rest.Rotator());
 }
 
+FText AItemPickup::GetInteractPrompt_Implementation() const
+{
+    // Item is replicated, so a client sees the name as soon as the pickup is
+    // relevant. Before then the default prompt stands in.
+    return IsValid(Item) ? Item->DisplayName : FText::GetEmpty();
+}
+
 void AItemPickup::OnInteract_Implementation(AActor* _Instigator)
 {
     if (!HasAuthority() || !IsValid(Item) || Quantity <= 0) { return; }

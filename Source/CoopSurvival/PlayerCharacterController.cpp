@@ -28,6 +28,7 @@
 #include "EngineUtils.h"
 #include "InteractableContainer.h"
 #include "CrosshairWidget.h"
+#include "InteractionInterface.h"
 #include "NetworkedGameInstance.h"
 #include "PauseMenuWidget.h"
 #include "CoopGameUserSettings.h"
@@ -1806,10 +1807,17 @@ void APlayerCharacterController::UpdateInteractablePrompt()
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     const bool CanAct = !IsAnyPanelOpen() && IsValid(PlayerCharacter);
 
-    const bool ShowPrompt = CanAct && IsValid(PlayerCharacter->FindInteractableInView());
+    AActor* Target = CanAct ? PlayerCharacter->FindInteractableInView() : nullptr;
+
+    const bool ShowPrompt = IsValid(Target);
     const bool ShowCrosshair = ShowPrompt || (CanAct && IsValid(PlayerCharacter->GetEquippedWand()));
 
-    InteractablePromptWidget->SetState(ShowCrosshair, ShowPrompt);
+    // The interactable chooses its own words; empty keeps the widget's default
+    const FText PromptText = ShowPrompt
+        ? IInteractionInterface::Execute_GetInteractPrompt(Target)
+        : FText::GetEmpty();
+
+    InteractablePromptWidget->SetState(ShowCrosshair, ShowPrompt, PromptText);
 }
 
 void APlayerCharacterController::ClosePauseMenu()

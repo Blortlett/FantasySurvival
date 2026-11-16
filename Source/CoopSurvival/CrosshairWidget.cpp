@@ -4,6 +4,7 @@
 #include "CrosshairWidget.h"
 
 #include "Components/Image.h"
+#include "Components/TextBlock.h"
 #include "Components/Widget.h"
 
 void UCrosshairWidget::NativeConstruct()
@@ -17,6 +18,9 @@ void UCrosshairWidget::NativeConstruct()
 	InteractPrompt->SetVisibility(ESlateVisibility::Collapsed);
 	IsCrosshairShown = false;
 	IsPromptShown = false;
+
+	DefaultPromptText = InteractPrompt->GetText();
+	ShownPromptText = DefaultPromptText;
 }
 
 void UCrosshairWidget::ApplyOptions(bool _bCrosshairEnabled, const FLinearColor& _Color, float _Scale)
@@ -37,13 +41,26 @@ void UCrosshairWidget::ApplyOptions(bool _bCrosshairEnabled, const FLinearColor&
 	// change of state
 	if (!bCrosshairEnabled && IsCrosshairShown)
 	{
-		SetState(false, IsPromptShown);
+		SetState(false, IsPromptShown, ShownPromptText);
 	}
 }
 
-void UCrosshairWidget::SetState(bool _ShowCrosshair, bool _ShowPrompt)
+void UCrosshairWidget::SetState(bool _ShowCrosshair, bool _ShowPrompt, const FText& _PromptText)
 {
 	_ShowCrosshair = _ShowCrosshair && bCrosshairEnabled;
+
+	// The text is only worth updating while the prompt is up. Compared by
+	// content, since a data asset's FText and the copy handed back here are
+	// separate instances.
+	if (_ShowPrompt)
+	{
+		const FText& Wanted = _PromptText.IsEmpty() ? DefaultPromptText : _PromptText;
+		if (!Wanted.EqualTo(ShownPromptText))
+		{
+			InteractPrompt->SetText(Wanted);
+			ShownPromptText = Wanted;
+		}
+	}
 
 	if (_ShowCrosshair == IsCrosshairShown && _ShowPrompt == IsPromptShown) { return; }
 
