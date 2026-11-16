@@ -155,8 +155,24 @@ protected:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rune Altar")
     TObjectPtr<UNiagaraComponent> InfusionEffect;
 
+    // The hum that runs for as long as the altar is working. Its sound should loop.
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rune Altar")
     TObjectPtr<UAudioComponent> InfusionAudio;
+
+    // One-shot played over the hum when a run begins. A component rather than
+    // a spawned sound, so starting again restarts it instead of stacking copies.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rune Altar")
+    TObjectPtr<UAudioComponent> InfusionStartAudio;
+
+    // Seconds the hum takes to fade in when the altar starts and out when it stops
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune Altar|Audio", meta = (ClampMin = "0.0"))
+    float HumFadeSeconds = 0.5f;
+
+    // The start sound only plays if the run began at most this many seconds
+    // ago, so a player arriving at an altar that is already working hears the
+    // hum without the start
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rune Altar|Audio", meta = (ClampMin = "0.0"))
+    float StartSoundMaxAgeSeconds = 1.0f;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Rune Altar|Light")
     TObjectPtr<UPointLightComponent> InfusionLight;
