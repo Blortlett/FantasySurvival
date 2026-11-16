@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
+#include "GameplayTagContainer.h"
 
 #include "Dragon.generated.h"
 
@@ -510,6 +511,12 @@ protected:
 	// ragdolls and hides after CorpseTime.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Death")
 	TSubclassOf<ACorpse> CorpseClass;
+
+	// Reported to the quest line each time the dragon dies. The last chapter
+	// waits on it, so the first kill during that chapter wins the game; kills
+	// before it, or after the line is done, are ignored by the quest line.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dragon|Death", meta = (Categories = "Quest.Event"))
+	FGameplayTag DeathEventTag;
 
 private:
 	enum class EDragonState : uint8

@@ -20,6 +20,7 @@
 #include "NiagaraSystem.h"
 #include "PlayerCharacter.h"
 #include "ProjectileAttackData.h"
+#include "QuestComponent.h"
 #include "Sound/SoundBase.h"
 #include "SpellProjectile.h"
 #include "TimerManager.h"
@@ -1484,6 +1485,11 @@ void ADragon::OnHealthDeath(AActor* _Attacker)
 	OnDeathStateChanged(true);
 
 	SpawnCorpse();
+
+	if (HasAuthority() && DeathEventTag.IsValid())
+	{
+		UQuestComponent::ReportQuestEvent(this, DeathEventTag);
+	}
 
 	GetWorldTimerManager().SetTimer(DeathTimerHandle, this, &ADragon::HideCorpse, FMath::Max(CorpseTime, KINDA_SMALL_NUMBER), false);
 }

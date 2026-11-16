@@ -26,9 +26,9 @@ class COOPSURVIVAL_API UQuestChapter : public UPrimaryDataAsset
 
 public:
 	// Shown as the panel's heading while this chapter is current
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Quest")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	FText Title;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Quest")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	TArray<FQuestGoal> Goals;
 };

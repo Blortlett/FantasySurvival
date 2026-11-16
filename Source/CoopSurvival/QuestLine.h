@@ -23,6 +23,6 @@ class COOPSURVIVAL_API UQuestLine : public UPrimaryDataAsset
 public:
 	// In order. Running off the end of this retires the quest panel; the game
 	// itself carries on with no win state.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Quest")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest")
 	TArray<TObjectPtr<UQuestChapter>> Chapters;
 };

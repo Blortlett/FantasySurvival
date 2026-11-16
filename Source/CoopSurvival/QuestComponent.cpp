@@ -78,12 +78,12 @@ void UQuestComponent::ReportEvent(FGameplayTag _EventTag)
 	{
 		const FQuestGoal& Goal = Chapter->Goals[GoalIndex];
 
-		if (Goal.Type != EQuestGoalType::WorldEvent) { continue; }
-		if (Goal.EventTag != _EventTag) { continue; }
+		if (!Goal.MatchesEvent(_EventTag)) { continue; }
 		if (!Progress.GoalProgress.IsValidIndex(GoalIndex)) { continue; }
 		if (Progress.GoalProgress[GoalIndex] >= Goal.GetRequired()) { continue; }
 
-		Progress.GoalProgress[GoalIndex] = Goal.GetRequired();
+		// One report is one of the thing happening
+		++Progress.GoalProgress[GoalIndex];
 		bTicked = true;
 	}
 

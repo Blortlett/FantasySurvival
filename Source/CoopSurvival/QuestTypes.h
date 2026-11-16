@@ -51,19 +51,33 @@ struct FQuestGoal
 		meta = (EditCondition = "Type == EQuestGoalType::ItemCount", EditConditionHides))
 	TArray<TObjectPtr<UItemDefinition>> AlternateItems;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest", meta = (ClampMin = "1",
-		EditCondition = "Type == EQuestGoalType::ItemCount", EditConditionHides))
+	// For an item goal, how many to hold. For a world event goal, how many
+	// reports it takes — "Place 4 walls" is four reports of the wall tag.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest", meta = (ClampMin = "1"))
 	int32 RequiredCount = 1;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest",
 		meta = (EditCondition = "Type == EQuestGoalType::WorldEvent", EditConditionHides))
 	FGameplayTag EventTag;
 
-	// How many of this goal one report is worth. A WorldEvent goal is a single
-	// thing happening, so it is always 1.
+	// Further tags that count towards the goal alongside EventTag. "Place a
+	// floor or roof" is EventTag = Build.Category.Floor,
+	// AlternateEventTags = { Build.Category.Roof }.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Quest",
+		meta = (EditCondition = "Type == EQuestGoalType::WorldEvent", EditConditionHides))
+	TArray<FGameplayTag> AlternateEventTags;
+
 	int32 GetRequired() const
 	{
-		return Type == EQuestGoalType::ItemCount ? FMath::Max(1, RequiredCount) : 1;
+		return FMath::Max(1, RequiredCount);
+	}
+
+	// Whether a reported tag counts towards this goal. Exact matches only, so a
+	// parent tag in the chapter never swallows every child reported under it.
+	bool MatchesEvent(const FGameplayTag& _EventTag) const
+	{
+		return Type == EQuestGoalType::WorldEvent
+			&& (EventTag == _EventTag || AlternateEventTags.Contains(_EventTag));
 	}
 };
 

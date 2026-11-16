@@ -695,6 +695,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "UI")
 	void ShowWinScreen();
 
+	// The win screen's Keep Playing button. Puts the screen away and hands input
+	// back to the game; the session carries on with the quest line finished.
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void HideWinScreen();
+
 	//
 	// Radial menu
 	//

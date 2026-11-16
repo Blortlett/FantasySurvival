@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
 #include "PlaceableAsset.h"
 #include "BuildingTypes.h"
 
@@ -68,6 +69,11 @@ public:
 	// most deployables leave it empty.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Deployable")
 	TArray<FBuildingCost> Cost;
+
+	// Reported to the quest line each time one of these is placed. A
+	// Quest.Event.* tag, or empty for a deployable no quest asks about.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Deployable", meta = (Categories = "Quest.Event"))
+	FGameplayTag PlacedEventTag;
 
 	EPlaceableSurface GetAllowedSurfaces() const { return static_cast<EPlaceableSurface>(AllowedSurfaces); }
 };

@@ -1455,6 +1455,14 @@ void APlayerCharacterController::ShowWinScreen()
     SetUIInputEnabled(true);
 }
 
+void APlayerCharacterController::HideWinScreen()
+{
+    if (!IsValid(WinScreenWidget)) { return; }
+
+    WinScreenWidget->SetVisibility(ESlateVisibility::Hidden);
+    SetUIInputEnabled(false);
+}
+
 void APlayerCharacterController::ReturnToMainMenu()
 {
     // Asks the session to tear down first. It answers false when there is no
