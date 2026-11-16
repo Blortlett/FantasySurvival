@@ -299,15 +299,16 @@ void UArmourComponent::BeginPlay()
 		//Static mesh assignment
 		UStaticMeshComponent* StaticComponent = NewObject<UStaticMeshComponent>(GetOwner(), *FString::Printf(TEXT("ArmourStatic_%d"), i));
 		
-		//Helmet mesh check so we can hide the helmet
-		const bool bIsHelmetSlot = i == GetSlotIndex(EArmourEquipmentSlot::Head);
-		
+		// Helmet and chestplate sit around the first person camera, so the
+		// owner doesn't render them. Everyone else still sees them.
+		const bool bHiddenFromOwner = i == GetSlotIndex(EArmourEquipmentSlot::Head)
+			|| i == GetSlotIndex(EArmourEquipmentSlot::Torso);
+
 		StaticComponent->SetupAttachment(CharMesh);
 		StaticComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		StaticComponent->SetGenerateOverlapEvents(false);
 		StaticComponent->SetVisibility(false);
-		StaticComponent->SetOwnerNoSee(false);
-		StaticComponent->SetOwnerNoSee(bIsHelmetSlot);
+		StaticComponent->SetOwnerNoSee(bHiddenFromOwner);
 		StaticComponent->SetOnlyOwnerSee(false);
 		
 		
@@ -322,8 +323,7 @@ void UArmourComponent::BeginPlay()
 		SkeletalComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		SkeletalComponent->SetGenerateOverlapEvents(false);
 		SkeletalComponent->SetVisibility(false);
-		SkeletalComponent->SetOwnerNoSee(false);
-		StaticComponent->SetOwnerNoSee(bIsHelmetSlot);
+		SkeletalComponent->SetOwnerNoSee(bHiddenFromOwner);
 		SkeletalComponent->SetOnlyOwnerSee(false);
 		
 		SkeletalComponent->SetLeaderPoseComponent(CharMesh);
