@@ -1143,7 +1143,6 @@ void APlayerCharacter::Respawn()
 	{
 		VitalsComponent->SetDamageEnabled(true);
 		VitalsComponent->ResetVitals();
-		VitalsComponent->HealActor(VitalsComponent->GetMaxHealth());
 	}
 
 	if (UCharacterMovementComponent* Movement = GetCharacterMovement())

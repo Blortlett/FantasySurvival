@@ -50,6 +50,16 @@ protected:
 
 
 	//
+	// Health
+	//
+
+	// What health is set to on the first spawn and on every respawn, clamped to
+	// MaxHealth
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Health", meta = (ClampMin = "1.0"))
+	float StartingHealth = 100.0f;
+
+
+	//
 	// Healing over time
 	//
 	// Each heal (one cooked meat, say) is its own entry with its own rate, so

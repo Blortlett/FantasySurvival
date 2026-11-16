@@ -23,6 +23,7 @@ class URuneAmmoWidget;
 class UWorldDropZoneWidget;
 class UQuickMoveComponent;
 class UBuildPrivilegeWidget;
+class UCraftingLevelWidget;
 class UBuildingHealthWidget;
 class UCrosshairWidget;
 class UPickupNotificationListWidget;
@@ -439,6 +440,14 @@ protected:
 
 	UPROPERTY()
 	TObjectPtr<UBuildPrivilegeWidget> BuildPrivilegeWidget;
+
+	// Assign WBP_CraftingLevel. Up for the whole session, and collapsed by the
+	// widget itself while no workbench is in range.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UCraftingLevelWidget> CraftingLevelWidgetClass;
+
+	UPROPERTY()
+	TObjectPtr<UCraftingLevelWidget> CraftingLevelWidget;
 
 	// Assign WBP_BuildingHealth. Up for the whole session, and collapsed by the
 	// widget itself while the player is not looking at a building piece.

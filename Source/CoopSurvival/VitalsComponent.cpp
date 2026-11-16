@@ -33,6 +33,7 @@ void UVitalsComponent::BeginPlay()
 	if (IsValid(Owner) && Owner->HasAuthority())
 	{
 		Hunger = FMath::Clamp(StartingHunger, 0.0f, MaxHunger);
+		Health = FMath::Clamp(StartingHealth, 1.0f, MaxHealth);
 	}
 }
 
@@ -174,6 +175,7 @@ void UVitalsComponent::ResetVitals()
 	if (!IsValid(Owner) || !Owner->HasAuthority()) { return; }
 
 	Hunger = FMath::Clamp(StartingHunger, 0.0f, MaxHunger);
+	Health = FMath::Clamp(StartingHealth, 1.0f, MaxHealth);
 
 	ActiveHeals.Reset();
 	PendingHeal = 0.0f;

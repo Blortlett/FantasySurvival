@@ -5,6 +5,7 @@
 #include "PlayerCharacter.h"
 
 #include "BuildPrivilegeWidget.h"
+#include "CraftingLevelWidget.h"
 #include "BuildingHealthWidget.h"
 #include "ColdIndicatorWidget.h"
 #include "RuneAmmoWidget.h"
@@ -267,6 +268,16 @@ void APlayerCharacterController::BeginPlay()
         if (IsValid(BuildPrivilegeWidget))
         {
             BuildPrivilegeWidget->AddToViewport(/*ZOrder=*/ 6);
+        }
+    }
+
+    // Directly under the privilege panel, at the same depth
+    if (IsValid(CraftingLevelWidgetClass))
+    {
+        CraftingLevelWidget = CreateWidget<UCraftingLevelWidget>(this, CraftingLevelWidgetClass);
+        if (IsValid(CraftingLevelWidget))
+        {
+            CraftingLevelWidget->AddToViewport(/*ZOrder=*/ 6);
         }
     }
 
