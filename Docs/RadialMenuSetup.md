@@ -1,11 +1,28 @@
 # Radial Menu
 
-A reusable hold-to-open selection ring, in the shape Rust uses: press and hold
-the key, push the mouse toward an option, release to choose it. Release without
-moving and nothing is chosen.
+A reusable hold-to-open selection ring: press and hold the key, push the mouse
+toward an option, and left click while still holding the key to choose it.
+Releasing the key without clicking cancels, and nothing is chosen.
 
 It is wired to the building plan out of the box — holding a plan and holding the
-radial key lists that plan's pieces, and releasing over one selects it.
+radial key lists that plan's pieces, and left clicking over one selects it.
+
+## Choosing and cancelling
+
+(Changed 2026-11-16. The ring used to commit on release.)
+
+- **Left click while the key is held** goes to
+  `URadialMenuComponent::ConfirmSelection`. Over a selectable option it chooses
+  it and the ring goes down. In the dead zone or over a greyed option it does
+  nothing and the ring stays up, so the player can move on and click again.
+- **Releasing the key** always closes the ring with `CloseMenu(false)`: a cancel.
+  After a confirm the ring is already down and the release does nothing.
+- While a ring is up, the left click belongs to it entirely.
+  `APlayerCharacterController::Click` hands it to the ring and sets
+  `bClickOwnedByRadialMenu`, which keeps that press's hold (`ClickHeld`) and
+  release (`ClickReleased`) away from the equipped item too. Without it a
+  confirm would also place a piece, swing the hammer or end a charge the item
+  never saw start.
 
 ## The pieces
 
@@ -14,7 +31,7 @@ radial key lists that plan's pieces, and releasing over one selects it.
 | `RadialMenuTypes.h/.cpp` | `FRadialMenuOption`, `FRadialMenuLayout`, and the `RadialMenuGeometry` hit test. No engine UI types — this is the part that can be reasoned about and unit tested on its own. |
 | `RadialMenuWidget.h/.cpp` | The ring. Owns the virtual pointer, runs the hit test, lays the options out and broadcasts the choice. Knows nothing about input. |
 | `RadialMenuEntryWidget.h/.cpp` | One option's widget. Told what it is showing and whether it is hovered. |
-| `RadialMenuComponent.h/.cpp` | The driver on the player controller. Turns a held key into open/commit and feeds the pointer from the look axis. |
+| `RadialMenuComponent.h/.cpp` | The driver on the player controller. Opens on the held key, confirms on left click, cancels on release, and feeds the pointer from the look axis. |
 
 The split is the point: the menu decides *which* option, never *what* the
 options are. Anything that wants a ring hands over an array and binds one
@@ -29,8 +46,8 @@ instead of the camera, and that delta pushes a virtual pointer around the ring.
 - The pointer starts dead centre on every open.
 - It is clamped to `Layout.Radius`, so overshooting costs nothing and coming
   back always takes the same travel.
-- Inside `Layout.DeadZoneRadius` nothing is highlighted, and committing chooses
-  nothing. That is what makes a tap of the key a cancel.
+- Inside `Layout.DeadZoneRadius` nothing is highlighted, and a click there
+  chooses nothing.
 
 Wedges are centred on their option rather than starting at it, so the first
 option sits at `StartAngle` (straight up by default) with its boundaries half a
@@ -70,7 +87,7 @@ make — the building plan's ring rides on `IA_Aim`.
    the `RadialMenu` component to the Blueprint from step 2.
 
 That is everything. Hold a building plan, hold right click, and the ring lists
-the plan's pieces.
+the plan's pieces. Left click over one to pick it.
 
 ## The panels
 
@@ -85,6 +102,13 @@ Tune it under **Ring Style** in the menu Blueprint's class defaults. Keep
 `Layout.Radius` (where the entries sit) between `InnerRadius` and
 `OuterRadius`. Something like `DeadZoneRadius` 90 / `Radius` 215 with panels
 from 120 to 310 reads well.
+
+Current tuning (2026-11-16): `DeadZoneRadius` 35 and `Radius` 220 on
+`WBP_RadialMenu`, `PointerSensitivity` 2.5 on the controller's `RadialMenu`
+component. The dead zone was cut from 90 once release stopped committing: it
+no longer has to make a tap a cancel, only keep a twitch from highlighting
+anything. Both rings (right click and R) share this one component and widget,
+so these numbers set the feel of every ring.
 
 For Rust's centre readout, add two text blocks to the menu Blueprint named
 `CentreLabelText` and `CentreDescriptionText`, both centred on the canvas. They
@@ -108,8 +132,9 @@ took the press, because the release has to go back to the same one — a release
 that reached `StopAiming` after the ring had swallowed the press would be
 stopping an aim that never started.
 
-`RadialMenuAction` is still there as a spare key for a ring that is not the
-building plan's — an emote wheel, say. It stays unbound unless it is assigned.
+`RadialMenuAction` (R, `IA_ChangeRuneType`) opens the wand's spell ring, and
+falls back to `GatherRadialMenuOptions` for anything else. It confirms and
+cancels the same way as the right-click ring.
 
 `Invert Pointer Y` on the component defaults to **on**. Screen Y grows downward,
 while this project's look Y is positive when the mouse moves forward — see the
@@ -150,8 +175,8 @@ charges the target tier's cost alone. Left click still does one rung at a time.
 ## Listing something else
 
 Override `Gather Radial Menu Options` on the controller Blueprint to fill the
-array yourself, and handle `On Radial Option Chosen` for the answer. It does not
-fire when the player releases in the dead zone.
+array yourself, and handle `On Radial Option Chosen` for the answer. It only
+fires on a confirm click over a selectable option, never on release.
 
 ```cpp
 FRadialMenuOption& Option = _OutOptions.AddDefaulted_GetRef();
@@ -166,10 +191,11 @@ building-plan handling only acts on payloads that are a `UBuildingPieceAsset`,
 so anything else in the ring is left entirely to the Blueprint event.
 
 Set `bSelectable = false` for an option the player cannot afford: it still
-highlights under the pointer, and releasing over it chooses nothing.
+highlights under the pointer, and clicking it chooses nothing.
 
 ## Gamepad
 
 `ConsumeAnalogInput` places the pointer from a stick instead of accumulating a
-delta — a centred stick leaves it in the dead zone, so letting go chooses
-nothing, same as the mouse. Nothing is bound to it yet.
+delta — a centred stick leaves it in the dead zone. Nothing is bound to it yet,
+and a gamepad confirm button would need routing to `ConfirmSelection` the same
+way left click is.

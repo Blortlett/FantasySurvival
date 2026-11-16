@@ -16,8 +16,9 @@ class APlayerController;
  * Drives a URadialMenuWidget from a held key.
  *
  * Lives on the player controller. Press opens the ring, mouse movement pushes
- * the pointer around it, and release commits whatever the pointer is over —
- * released in the middle, nothing is chosen.
+ * the pointer around it, and a left click while the key is still held commits
+ * whatever the pointer is over. Releasing the key without clicking is a cancel:
+ * the ring goes down and nothing is chosen.
  *
  * The mouse is never shown and the input mode is never swapped. The menu reads
  * the look axis instead, which is why ConsumeLookInput has to be called from
@@ -46,6 +47,13 @@ public:
 	// to. Committing with the pointer in the dead zone chooses nothing.
 	UFUNCTION(BlueprintCallable, Category = "Radial Menu")
 	void CloseMenu(bool _bCommitSelection);
+
+	// The confirm click. With a selectable option under the pointer it is
+	// chosen and the ring goes down; in the dead zone or over a greyed option
+	// the ring stays up so the player can move on and click again. True when
+	// something was chosen.
+	UFUNCTION(BlueprintCallable, Category = "Radial Menu")
+	bool ConfirmSelection();
 
 	UFUNCTION(BlueprintPure, Category = "Radial Menu")
 	bool IsOpen() const { return bIsOpen; }
