@@ -33,8 +33,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDoorPieceOpenChanged, bool, bIsOp
  * anyone; a door with one opens for the player who put it there.
  *
  * The C++ owns the rule and the replicated state; the Blueprint owns the
- * movement, as ALockedDoor already does it — bIsOpen replicates, every machine
- * runs OnOpenChanged, and a timeline in the subclass swings the mesh.
+ * movement — bIsOpen replicates, every machine runs OnOpenChanged, and a
+ * timeline in the subclass swings the mesh.
  */
 UCLASS()
 class COOPSURVIVAL_API ADoorPiece : public ABuildingPiece, public IInteractionInterface

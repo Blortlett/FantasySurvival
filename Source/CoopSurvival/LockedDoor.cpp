@@ -1,6 +1,7 @@
 #include "LockedDoor.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "HotbarComponent.h"
 #include "InventoryComponent.h"
 #include "ItemDefinition.h"
@@ -10,8 +11,17 @@
 
 ALockedDoor::ALockedDoor()
 {
-    PrimaryActorTick.bCanEverTick = false;
+    // Ticks only while swinging
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = false;
+
     bReplicates = true;
+    SetReplicateMovement(false);
+
+    // Not dormant, because a dormant actor has no open channel to carry the
+    // locked-handle multicast. The state changes once per session, so a low
+    // update rate is enough and opening pushes an update straight away.
+    SetNetUpdateFrequency(1.f);
 
     DoorRoot = CreateDefaultSubobject<USceneComponent>(TEXT("DoorRoot"));
     SetRootComponent(DoorRoot);
@@ -32,6 +42,14 @@ void ALockedDoor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
     DOREPLIFETIME(ALockedDoor, bIsOpen);
+    DOREPLIFETIME(ALockedDoor, OpenedAtServerTime);
+}
+
+void ALockedDoor::PostInitializeComponents()
+{
+    Super::PostInitializeComponents();
+
+    ClosedRotation = DoorMesh->GetRelativeRotation().Quaternion();
 }
 
 bool ALockedDoor::HasKey(AActor* _Actor) const
@@ -70,7 +88,11 @@ void ALockedDoor::OnInteract_Implementation(AActor* _Instigator)
         return;
     }
 
+    const AGameStateBase* GameState = GetWorld()->GetGameState();
+    OpenedAtServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
     bIsOpen = true;
+    ForceNetUpdate();
+
     ApplyOpenState();
 
     // Last, and nothing below depends on it. The door has already opened by the
@@ -88,8 +110,58 @@ void ALockedDoor::OnRep_IsOpen()
 
 void ALockedDoor::ApplyOpenState()
 {
+    if (bIsOpen)
+    {
+        // How long ago the server opened it. Zero on the server itself; on a
+        // client it covers the trip over the network, or the whole wait for
+        // someone who joined after the door was opened.
+        double Elapsed = 0.0;
+        if (const AGameStateBase* GameState = GetWorld()->GetGameState())
+        {
+            Elapsed = FMath::Max(0.0, GameState->GetServerWorldTimeSeconds() - OpenedAtServerTime);
+        }
+        else
+        {
+            // No game state yet means the client is still joining, so the
+            // door was opened before it arrived
+            Elapsed = SwingDuration;
+        }
+
+        SwingAlpha = SwingDuration > 0.f ? FMath::Clamp(static_cast<float>(Elapsed / SwingDuration), 0.f, 1.f) : 1.f;
+        SetSwingAlpha(SwingAlpha);
+        SetActorTickEnabled(SwingAlpha < 1.f);
+    }
+    else
+    {
+        SwingAlpha = 0.f;
+        SetSwingAlpha(0.f);
+        SetActorTickEnabled(false);
+    }
+
     OnDoorStateChanged(bIsOpen);
     OnOpenChanged.Broadcast(bIsOpen);
+}
+
+void ALockedDoor::Tick(float _DeltaSeconds)
+{
+    Super::Tick(_DeltaSeconds);
+
+    SwingAlpha = SwingDuration > 0.f ? FMath::Min(1.f, SwingAlpha + _DeltaSeconds / SwingDuration) : 1.f;
+    SetSwingAlpha(SwingAlpha);
+
+    if (SwingAlpha >= 1.f)
+    {
+        SetActorTickEnabled(false);
+    }
+}
+
+void ALockedDoor::SetSwingAlpha(float _Alpha)
+{
+    // Eased so the door starts with a shove and settles at the end
+    const float Eased = FMath::InterpEaseOut(0.f, 1.f, _Alpha, 2.f);
+    const FQuat Swing(FVector::UpVector, FMath::DegreesToRadians(OpenYaw * Eased));
+
+    DoorMesh->SetRelativeRotation(Swing * ClosedRotation);
 }
 
 void ALockedDoor::Multicast_LockedFeedback_Implementation()
