@@ -57,16 +57,20 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Harvesting")
 	float SwingAngle = 90.f;
 
-	// Yaw the sweep is centred on, relative to the pivot's starting rotation
+	//Yaw the sweep is centred on, relative to the pivot's starting rotation
 	UPROPERTY(EditDefaultsOnly, Category = "Harvesting")
 	float SwingCentreYaw = 115.f;
 
 	// How far the hit trace runs forward from the hitbox, in centimetres
-	UPROPERTY(EditDefaultsOnly, Category = "Harvesting")
-	float TraceLength = 150.f;
+	// UPROPERTY(EditDefaultsOnly, Category = "Harvesting")
+	// float TraceLength = 150.f;
+	
+	virtual void GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const override;
+	
+	void InitTreeSwing(const UHarvestingAttackData* _HarvestData, AActor* _Target);
 
 private:
-	void PerformHitDetection();
+	// void PerformHitDetection();
 
 	// Server only, and not replicated: clients only play the sweep
 	UPROPERTY()
@@ -79,4 +83,20 @@ private:
 	// What this swing has already harvested, so a node it passes through
 	// several frames running is worked once
 	TSet<TWeakObjectPtr<AActor>> HitActors;
+	
+	void FindTreesSpawnAxes();
+	void PerformHarvestHit();
+	bool IsTargetDepleted() const;
+	
+	UFUNCTION()
+	void OnRep_AreaCheck();
+	
+	UPROPERTY(ReplicatedUsing = OnRep_AreaCheck)
+	bool bAreaCheck = true;
+	
+	UPROPERTY()
+	TObjectPtr<AActor> HarvestTarget;
+	
+	float TimeUntilNextHit = 0.f;
+	float AxeHeight = 120.f;
 };

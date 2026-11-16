@@ -50,6 +50,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Harvesting|Gathering",
 		meta = (ClampMin = "0.0"))
 	float DefaultGatherRate = 0.f;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Harvesting|Gathering", meta = (ClampMin = "0.0"))
+	float TargetRadius = 500.f;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Harvesting|Gathering", meta = (ClampMin = "0.0"))
+	float TargetForwardDistance = 500.f;
 
 	// How fast this spell works the named material. Exact matches only.
 	UFUNCTION(BlueprintPure, Category = "Harvesting|Gathering")
