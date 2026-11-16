@@ -631,6 +631,16 @@ void APlayerCharacterController::Look(const FInputActionValue& _Value)
 // For interaction and combat
 void APlayerCharacterController::Click(const FInputActionValue& _Value)
 {
+    // With a ring up, left click is its confirm and nothing else. The whole
+    // press belongs to the ring, including its hold and release, even when it
+    // lands in the dead zone and chooses nothing.
+    if (IsValid(RadialMenu) && RadialMenu->IsOpen())
+    {
+        bClickOwnedByRadialMenu = true;
+        RadialMenu->ConfirmSelection();
+        return;
+    }
+
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (!IsValid(PlayerCharacter)) { return; }
 
@@ -642,6 +652,8 @@ void APlayerCharacterController::Click(const FInputActionValue& _Value)
 
 void APlayerCharacterController::ClickHeld(const FInputActionValue& _Value)
 {
+    if (bClickOwnedByRadialMenu) { return; }
+
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (!IsValid(PlayerCharacter)) { return; }
 
@@ -652,6 +664,13 @@ void APlayerCharacterController::ClickHeld(const FInputActionValue& _Value)
 
 void APlayerCharacterController::ClickReleased(const FInputActionValue& _Value)
 {
+    // The item never saw this press start, so it does not see it end either
+    if (bClickOwnedByRadialMenu)
+    {
+        bClickOwnedByRadialMenu = false;
+        return;
+    }
+
     APlayerCharacter* PlayerCharacter = Cast<APlayerCharacter>(GetPawn());
     if (!IsValid(PlayerCharacter)) { return; }
 
@@ -708,14 +727,15 @@ void APlayerCharacterController::AimStarted(const FInputActionValue & _Value)
 void APlayerCharacterController::AimCompleted(const FInputActionValue & _Value)
 {
     // This press never reached StartAiming, so the release must not reach
-    // StopAiming either — it belongs to the ring that the press opened
+    // StopAiming either — it belongs to the ring that the press opened.
+    // Releasing is a cancel; a choice is only made by left click.
     if (bAimOpenedRadialMenu)
     {
         bAimOpenedRadialMenu = false;
 
         if (IsValid(RadialMenu))
         {
-            RadialMenu->CloseMenu(true);
+            RadialMenu->CloseMenu(false);
         }
 
         return;
@@ -1435,6 +1455,14 @@ void APlayerCharacterController::ShowWinScreen()
     SetUIInputEnabled(true);
 }
 
+void APlayerCharacterController::HideWinScreen()
+{
+    if (!IsValid(WinScreenWidget)) { return; }
+
+    WinScreenWidget->SetVisibility(ESlateVisibility::Hidden);
+    SetUIInputEnabled(false);
+}
+
 void APlayerCharacterController::ReturnToMainMenu()
 {
     // Asks the session to tear down first. It answers false when there is no
@@ -1648,9 +1676,9 @@ void APlayerCharacterController::RadialMenuCompleted(const FInputActionValue& _V
 {
     if (!IsValid(RadialMenu)) { return; }
 
-    // Commits whatever the pointer is over. In the dead zone that is nothing,
-    // so a tap of the key just puts the ring away.
-    RadialMenu->CloseMenu(true);
+    // Releasing is a cancel. A choice is only made by left click while the
+    // key is held, and that has already closed the ring.
+    RadialMenu->CloseMenu(false);
 }
 
 void APlayerCharacterController::GatherRadialMenuOptions_Implementation(TArray<FRadialMenuOption>& _OutOptions)

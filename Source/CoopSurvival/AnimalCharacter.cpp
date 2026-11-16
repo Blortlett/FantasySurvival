@@ -4,6 +4,7 @@
 #include "Corpse.h"
 #include "Net/UnrealNetwork.h"
 #include "HealthComponent.h"
+#include "QuestComponent.h"
 
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -355,6 +356,11 @@ void AAnimalCharacter::HandleServerDeath()
 	// Announced while the body is still where it fell, so a listener can read
 	// its transform before anything moves
 	OnAnimalDied.Broadcast(this);
+
+	if (DeathEventTag.IsValid())
+	{
+		UQuestComponent::ReportQuestEvent(this, DeathEventTag);
+	}
 
 	// The controller has already stopped deciding by this point — it saw the
 	// state change go past. This lets go of the pawn for good.

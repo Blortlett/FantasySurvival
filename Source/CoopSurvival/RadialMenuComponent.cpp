@@ -100,6 +100,17 @@ void URadialMenuComponent::CloseMenu(bool _bCommitSelection)
     }
 }
 
+bool URadialMenuComponent::ConfirmSelection()
+{
+    if (!bIsOpen || !IsValid(MenuWidget)) { return false; }
+
+    if (MenuWidget->GetSelectedIndex() == INDEX_NONE) { return false; }
+
+    CloseMenu(true);
+
+    return true;
+}
+
 bool URadialMenuComponent::ConsumeLookInput(const FVector2D& _LookDelta)
 {
     if (!bIsOpen || !IsValid(MenuWidget)) { return false; }

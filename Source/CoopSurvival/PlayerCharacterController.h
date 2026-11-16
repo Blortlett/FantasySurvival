@@ -253,6 +253,10 @@ protected:
 	void ClickHeld(const FInputActionValue& _Value);
 	void ClickReleased(const FInputActionValue& _Value);
 
+	// The left button press currently down went to a radial menu as its
+	// confirm, so its hold and release are kept from the equipped item
+	bool bClickOwnedByRadialMenu = false;
+
 	// Aim down sights. Held, not toggled, so it needs both ends of the press.
 	void AimStarted(const FInputActionValue& _Value);
 	void AimCompleted(const FInputActionValue& _Value);
@@ -341,8 +345,8 @@ protected:
 	// GatherRadialMenuOptions fills with anything else
 	void RadialMenuStarted(const FInputActionValue& _Value);
 
-	// Chooses whatever the pointer is over. Released in the middle, nothing is
-	// chosen.
+	// Puts the ring away without choosing. Choosing is a left click while the
+	// key is held.
 	void RadialMenuCompleted(const FInputActionValue& _Value);
 
 	// Bound to the component's delegate, so that the Blueprint event fires
@@ -690,6 +694,11 @@ public:
 	// win screen and nothing has to be sent for it.
 	UFUNCTION(BlueprintCallable, Category = "UI")
 	void ShowWinScreen();
+
+	// The win screen's Keep Playing button. Puts the screen away and hands input
+	// back to the game; the session carries on with the quest line finished.
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void HideWinScreen();
 
 	//
 	// Radial menu

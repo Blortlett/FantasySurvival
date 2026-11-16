@@ -12,6 +12,7 @@
 #include "DeployableComponent.h"
 #include "DoorPiece.h"
 #include "PlaceableAsset.h"
+#include "QuestComponent.h"
 #include "WardStone.h"
 #include "WorkbenchComponent.h"
 
@@ -315,6 +316,11 @@ uint32 UBuildingSubsystem::PlaceDeployable(int32 _CatalogIndex, const FTransform
 	// After the record is registered, so that anything the component tells about
 	// the placement can already look the deployable up by the id it is handed
 	Deployable->InitialiseFromRecord(DeployableId, _CatalogIndex, _OwnerPlayerId, RecordHealth);
+
+	if (Asset->PlacedEventTag.IsValid())
+	{
+		UQuestComponent::ReportQuestEvent(this, Asset->PlacedEventTag);
+	}
 
 	return DeployableId;
 }
@@ -1394,6 +1400,14 @@ uint32 UBuildingSubsystem::CommitPiece(FBuildingPieceRecord&& _Record)
 	if (HydratedChunks.Contains(Chunk))
 	{
 		HydratePiece(Record);
+	}
+
+	// The quest line hears about the piece by its category, so every variant of
+	// a wall or a roof counts as one without a tag of its own. Only the two
+	// placement paths reach here, never a base being loaded.
+	if (const UBuildingPieceAsset* Asset = GetAsset(Record.AssetIndex))
+	{
+		UQuestComponent::ReportQuestEvent(this, Asset->Category);
 	}
 
 	return PieceId;

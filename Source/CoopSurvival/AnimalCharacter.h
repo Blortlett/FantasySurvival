@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "GameplayTagContainer.h"
 #include "AnimalState.h"
 #include "AnimalAttack.h"
 #include "AnimalCharacter.generated.h"
@@ -205,6 +206,11 @@ public:
 	// RagdollTime is up.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Death")
 	TSubclassOf<ACorpse> CorpseClass;
+
+	// Reported to the quest line when this animal dies, whoever killed it. A
+	// Quest.Event.* tag, or empty for an animal no quest asks about.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animal|Death", meta = (Categories = "Quest.Event"))
+	FGameplayTag DeathEventTag;
 
 	//
 	// Audio. Played locally on every machine with a listener, from the state
