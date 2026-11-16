@@ -27,6 +27,10 @@ ARuneAltar::ARuneAltar(const FObjectInitializer& ObjectInitializer)
     InfusionAudio->SetupAttachment(RootComponent);
     InfusionAudio->bAutoActivate = false;
 
+    InfusionStartAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("InfusionStartAudio"));
+    InfusionStartAudio->SetupAttachment(RootComponent);
+    InfusionStartAudio->bAutoActivate = false;
+
     InfusionLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("InfusionLight"));
     InfusionLight->SetupAttachment(RootComponent);
 
@@ -298,8 +302,16 @@ void ARuneAltar::ApplyInfusingState()
 
     if (IsValid(InfusionAudio))
     {
-        if (bIsInfusing) { InfusionAudio->Play(); }
-        else             { InfusionAudio->Stop(); }
+        if (bIsInfusing) { InfusionAudio->FadeIn(HumFadeSeconds); }
+        else             { InfusionAudio->FadeOut(HumFadeSeconds, 0.0f); }
+    }
+
+    // Only for a run that has just begun. bIsInfusing and InfuseRunStartTime
+    // arrive in the same update, so a late joiner sees an old start time here.
+    if (bIsInfusing && IsValid(InfusionStartAudio) && InfuseRunStartTime >= 0.0f
+        && GetServerTime() - InfuseRunStartTime <= StartSoundMaxAgeSeconds)
+    {
+        InfusionStartAudio->Play();
     }
 
     if (IsValid(InfusionLight))
