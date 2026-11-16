@@ -120,6 +120,26 @@ enum class EBuildFootprintShape : uint8
 // The most corners any footprint shape has
 constexpr int32 MaxFootprintPoints = 4;
 
+/**
+ * Which mesh a placed piece shows, worked out from the pieces around it.
+ *
+ * A wall standing under the side edge of a slanted roof shows its tier's gable
+ * mesh, a right triangle that fills the space under the slope. The triangle's
+ * tall end is at the piece's local +Y, so which way the roof rises decides
+ * whether it is drawn as authored or turned half a circle.
+ */
+UENUM(BlueprintType)
+enum class EBuildPieceShape : uint8
+{
+	Full,
+
+	// Rises toward the piece's local +Y, the gable mesh as authored
+	GableRisingPositiveY,
+
+	// Rises toward local -Y, the gable mesh turned 180° about the piece's Z
+	GableRisingNegativeY
+};
+
 /** One line of a build or upgrade cost. */
 USTRUCT(BlueprintType)
 struct FBuildingCost
@@ -150,6 +170,13 @@ struct FBuildingTier
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tier")
 	TObjectPtr<UStaticMesh> Mesh = nullptr;
+
+	// Shown instead of Mesh while the piece stands under the side of a slanted
+	// roof. Drawn with the same MeshOffset and Material, so it has to share
+	// Mesh's pivot and scale. Left empty, the piece has no gable form at this
+	// tier and always shows Mesh.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tier")
+	TObjectPtr<UStaticMesh> GableMesh = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tier")
 	TObjectPtr<UMaterialInterface> Material = nullptr;

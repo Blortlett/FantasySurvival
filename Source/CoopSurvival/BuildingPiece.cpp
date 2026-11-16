@@ -19,7 +19,7 @@ ABuildingPiece::ABuildingPiece()
 
 	// A piece never moves once placed, so the movement path can be skipped
 	// entirely and the actor can start dormant. It is woken by
-	// FlushNetDormancy on the two things that ever change: damage and tier.
+	// FlushNetDormancy on the things that ever change: damage, tier and shape.
 	SetReplicateMovement(false);
 	NetDormancy = DORM_Initial;
 
@@ -48,15 +48,17 @@ void ABuildingPiece::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(ABuildingPiece, AssetIndex);
 	DOREPLIFETIME(ABuildingPiece, Tier);
 	DOREPLIFETIME(ABuildingPiece, MountIndex);
+	DOREPLIFETIME(ABuildingPiece, Shape);
 }
 
 void ABuildingPiece::InitialiseFromRecord(uint32 _PieceId, int32 _AssetIndex, int32 _Tier,
-                                          int32 _MountIndex, float _Health)
+                                          int32 _MountIndex, float _Health, EBuildPieceShape _Shape)
 {
 	PieceId = _PieceId;
 	AssetIndex = _AssetIndex;
 	Tier = _Tier;
 	MountIndex = _MountIndex;
+	Shape = _Shape;
 
 	RefreshVisuals();
 
@@ -82,7 +84,17 @@ void ABuildingPiece::ApplyTier(int32 _NewTier, float _Health)
 		HealthComponent->InitialiseHealth(TierData->MaxHealth, _Health);
 	}
 
-	// The tier is one of the two things a dormant piece has to speak up about
+	// The tier is one of the things a dormant piece has to speak up about
+	FlushNetDormancy();
+}
+
+void ABuildingPiece::ApplyShape(EBuildPieceShape _NewShape)
+{
+	if (Shape == _NewShape) { return; }
+
+	Shape = _NewShape;
+	RefreshVisuals();
+
 	FlushNetDormancy();
 }
 
@@ -108,9 +120,18 @@ void ABuildingPiece::RefreshVisuals()
 	const FBuildingTier* TierData = Asset->GetTier(Tier);
 	if (TierData == nullptr) { return; }
 
-	Mesh->SetStaticMesh(TierData->Mesh);
+	// A tier with no gable mesh draws the full one whatever the shape says
+	const bool bGable = Shape != EBuildPieceShape::Full && TierData->GableMesh != nullptr;
+	Mesh->SetStaticMesh(bGable ? TierData->GableMesh : TierData->Mesh);
 
-	Mesh->SetRelativeTransform(TierData->MeshOffset);
+	// The gable's tall end is at the piece's +Y. Sloping the other way is the
+	// same mesh turned half a circle about the piece's own origin.
+	FTransform MeshTransform = TierData->MeshOffset;
+	if (bGable && Shape == EBuildPieceShape::GableRisingNegativeY)
+	{
+		MeshTransform = MeshTransform * FTransform(FRotator(0.0f, 180.0f, 0.0f));
+	}
+	Mesh->SetRelativeTransform(MeshTransform);
 
 	if (IsValid(TierData->Material))
 	{

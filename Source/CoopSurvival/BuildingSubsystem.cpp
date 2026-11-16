@@ -971,6 +971,142 @@ void UBuildingSubsystem::UnlinkNeighbours(FBuildingPieceRecord& _Record)
 	_Record.Neighbours.Reset();
 }
 
+void UBuildingSubsystem::FindConnectionsAt(const FVector& _WorldLocation,
+                                           TArray<FBuildConnection>& _OutConnections) const
+{
+	const float Tolerance = UBuildingSettings::Get().SocketMergeTolerance;
+	const FIntVector Centre = QuantisePoint(_WorldLocation);
+
+	TArray<FBuildConnection> Found;
+	for (int32 X = -1; X <= 1; ++X)
+	{
+		for (int32 Y = -1; Y <= 1; ++Y)
+		{
+			for (int32 Z = -1; Z <= 1; ++Z)
+			{
+				Found.Reset();
+				ConnectionGrid.MultiFind(Centre + FIntVector(X, Y, Z), Found);
+
+				for (const FBuildConnection& Connection : Found)
+				{
+					FVector Location;
+					if (!GetConnectionWorldLocation(Connection, Location)) { continue; }
+					if (FVector::DistSquared(Location, _WorldLocation) > Tolerance * Tolerance) { continue; }
+
+					_OutConnections.Add(Connection);
+				}
+			}
+		}
+	}
+}
+
+EBuildPieceShape UBuildingSubsystem::SolveShape(const FBuildingPieceRecord& _Record) const
+{
+	const UBuildingPieceAsset* Asset = GetAsset(_Record.AssetIndex);
+	if (Asset == nullptr || !Asset->HasGableForm()) { return EBuildPieceShape::Full; }
+
+	const UBuildingSettings& Settings = UBuildingSettings::Get();
+	TArray<FBuildConnection> Found;
+
+	// A piece standing on one of the cancelling sockets on top. Asked of the
+	// position rather than the socket claim, so a wall that reached this spot
+	// off a neighbouring floor's edge counts the same as one stacked here.
+	for (int32 SocketIndex = 0; SocketIndex < Asset->Sockets.Num(); ++SocketIndex)
+	{
+		const FBuildSocket& Socket = Asset->Sockets[SocketIndex];
+		if (!Settings.GableCancellingSockets.HasTagExact(Socket.SocketType)) { continue; }
+
+		const FBuildConnection Own{ _Record.PieceId, SocketIndex };
+		const FVector Location = (Socket.LocalTransform * _Record.WorldTransform).GetLocation();
+
+		Found.Reset();
+		FindConnectionsAt(Location, Found);
+		for (const FBuildConnection& Other : Found)
+		{
+			if (Other.PieceId != _Record.PieceId && Other.IsMount() && CanConnectionsJoin(Own, Other))
+			{
+				return EBuildPieceShape::Full;
+			}
+		}
+	}
+
+	// The base is the mount the piece hangs by. A piece re-rooted after its
+	// parent went has none, and falls back to its first mount, which for a
+	// wall is the same point.
+	const FBuildMount* Mount = Asset->GetMount(_Record.MountIndex);
+	if (Mount == nullptr) { Mount = Asset->GetMount(0); }
+	if (Mount == nullptr) { return EBuildPieceShape::Full; }
+
+	const FVector Base = (Mount->LocalTransform * _Record.WorldTransform).GetLocation();
+	const FVector PieceY = _Record.WorldTransform.GetUnitAxis(EAxis::Y);
+
+	bool bRisesPositive = false;
+	bool bRisesNegative = false;
+
+	Found.Reset();
+	FindConnectionsAt(Base, Found);
+	for (const FBuildConnection& Other : Found)
+	{
+		if (Other.PieceId == _Record.PieceId || Other.IsMount()) { continue; }
+
+		const FBuildingPieceRecord* OtherRecord = Records.Find(Other.PieceId);
+		const UBuildingPieceAsset* OtherAsset = OtherRecord != nullptr ? GetAsset(OtherRecord->AssetIndex) : nullptr;
+		if (OtherAsset == nullptr || !OtherAsset->Sockets.IsValidIndex(Other.SocketIndex)) { continue; }
+
+		const FBuildSocket& Socket = OtherAsset->Sockets[Other.SocketIndex];
+		if (Socket.SocketType != Settings.GableSocketType) { continue; }
+
+		const FVector Rise = (Socket.LocalTransform * OtherRecord->WorldTransform).GetUnitAxis(EAxis::X);
+		if (FVector::DotProduct(Rise, PieceY) >= 0.0f) { bRisesPositive = true; }
+		else { bRisesNegative = true; }
+	}
+
+	if (bRisesPositive == bRisesNegative) { return EBuildPieceShape::Full; }
+
+	return bRisesPositive ? EBuildPieceShape::GableRisingPositiveY : EBuildPieceShape::GableRisingNegativeY;
+}
+
+void UBuildingSubsystem::RefreshShape(uint32 _PieceId)
+{
+	FBuildingPieceRecord* Record = Records.Find(_PieceId);
+	if (Record == nullptr) { return; }
+
+	const EBuildPieceShape Shape = SolveShape(*Record);
+	if (Shape == Record->Shape) { return; }
+
+	Record->Shape = Shape;
+
+	if (ABuildingPiece* Actor = Record->LiveActor.Get())
+	{
+		Actor->ApplyShape(Shape);
+	}
+}
+
+void UBuildingSubsystem::GatherShapeNeighbours(const FBuildingPieceRecord& _Record, TArray<uint32>& _OutPieceIds) const
+{
+	TArray<TPair<FBuildConnection, FVector>> Points;
+	GatherConnectionPoints(_Record, Points);
+
+	TArray<FBuildConnection> Found;
+	for (const TPair<FBuildConnection, FVector>& Point : Points)
+	{
+		Found.Reset();
+		FindConnectionsAt(Point.Value, Found);
+
+		for (const FBuildConnection& Other : Found)
+		{
+			if (Other.PieceId == _Record.PieceId || _OutPieceIds.Contains(Other.PieceId)) { continue; }
+
+			const FBuildingPieceRecord* OtherRecord = Records.Find(Other.PieceId);
+			const UBuildingPieceAsset* OtherAsset = OtherRecord != nullptr ? GetAsset(OtherRecord->AssetIndex) : nullptr;
+			if (OtherAsset != nullptr && OtherAsset->HasGableForm())
+			{
+				_OutPieceIds.Add(Other.PieceId);
+			}
+		}
+	}
+}
+
 bool UBuildingSubsystem::IsGroundSupported(const FBuildingPieceRecord& _Record) const
 {
 	// Being able to free-place is what makes a piece a foundation, and a
@@ -1241,6 +1377,18 @@ uint32 UBuildingSubsystem::CommitPiece(FBuildingPieceRecord&& _Record)
 	// geometry — it simply does not last, and it refunds nothing.
 	if (Record.Stability < UBuildingSettings::Get().MinStability) { QueueCollapse(PieceId); }
 
+	// Solved before hydrating so the actor spawns in the right mesh. Then the
+	// pieces it touches: the walls under a new roof's sides, or the gable a new
+	// wall was stacked on.
+	Record.Shape = SolveShape(Record);
+
+	TArray<uint32> ShapeNeighbours;
+	GatherShapeNeighbours(Record, ShapeNeighbours);
+	for (const uint32 NeighbourId : ShapeNeighbours)
+	{
+		RefreshShape(NeighbourId);
+	}
+
 	// Placed within reach of a player by definition, so it wants an actor now
 	// rather than on the next hydration sweep
 	if (HydratedChunks.Contains(Chunk))
@@ -1392,6 +1540,11 @@ void UBuildingSubsystem::RemovePiece(uint32 _PieceId)
 	// took it out first
 	if (CollapseQueued.Remove(_PieceId) > 0) { CollapseQueue.RemoveSingle(_PieceId); }
 
+	// Found while this piece's points are still indexed, and solved again once
+	// it is gone
+	TArray<uint32> ShapeNeighbours;
+	GatherShapeNeighbours(*Record, ShapeNeighbours);
+
 	UnindexConnections(*Record);
 	UnlinkNeighbours(*Record);
 
@@ -1448,6 +1601,11 @@ void UBuildingSubsystem::RemovePiece(uint32 _PieceId)
 	}
 
 	Records.Remove(_PieceId);
+
+	for (const uint32 NeighbourId : ShapeNeighbours)
+	{
+		RefreshShape(NeighbourId);
+	}
 
 	RebuildStabilityAfterRemoval(FormerNeighbours, RemovedStability);
 }
@@ -1506,7 +1664,7 @@ void UBuildingSubsystem::HydratePiece(FBuildingPieceRecord& _Record)
 	if (Actor == nullptr) { return; }
 
 	Actor->InitialiseFromRecord(_Record.PieceId, _Record.AssetIndex, _Record.Tier, _Record.MountIndex,
-	                            _Record.GetHealth());
+	                            _Record.GetHealth(), _Record.Shape);
 	_Record.LiveActor = Actor;
 
 	// A lock rides on its door's swinging mesh. Door and lock hydrate in no

@@ -139,6 +139,17 @@ public:
 
 	int32 GetNumTiers() const { return Tiers.Num(); }
 
+	// Whether any tier has a gable mesh. Pieces without one are never asked
+	// what shape they are.
+	bool HasGableForm() const
+	{
+		for (const FBuildingTier& Tier : Tiers)
+		{
+			if (Tier.GableMesh != nullptr) { return true; }
+		}
+		return false;
+	}
+
 private:
 	// The single-mount era, when a piece had one connector and an empty
 	// AcceptedSockets was what marked a foundation. The _DEPRECATED suffix makes

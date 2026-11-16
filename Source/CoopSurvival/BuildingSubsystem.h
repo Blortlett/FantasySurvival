@@ -337,6 +337,25 @@ protected:
 	// would carry every piece that touches it.
 	bool CanConnectionsJoin(const FBuildConnection& _A, const FBuildConnection& _B) const;
 
+	// Every indexed connection within the merge tolerance of a world point,
+	// stale entries skipped
+	void FindConnectionsAt(const FVector& _WorldLocation, TArray<FBuildConnection>& _OutConnections) const;
+
+	// Which mesh a piece with a gable form should show, from what is standing
+	// around it now. Full when a cancelling socket on its top is occupied, or
+	// when no roof's gable socket sits at its base, or when two roofs there
+	// rise opposite ways.
+	EBuildPieceShape SolveShape(const FBuildingPieceRecord& _Record) const;
+
+	// Solves one piece's shape and, if it changed, writes it to the record and
+	// the live actor
+	void RefreshShape(uint32 _PieceId);
+
+	// The pieces with a gable form that share a connection point with this
+	// one: the walls a roof's gable sockets sit on, the wall a new wall is
+	// stacked on. Asked before the piece is unindexed on the remove path.
+	void GatherShapeNeighbours(const FBuildingPieceRecord& _Record, TArray<uint32>& _OutPieceIds) const;
+
 	// What _To loses drawing support from _From, read off the edge _To keeps
 	uint8 GetEdgeLoss(uint32 _From, uint32 _To) const;
 

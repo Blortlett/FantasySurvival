@@ -41,7 +41,8 @@ public:
 
 	// Called by the subsystem immediately after spawning. Drives the mesh on
 	// the server and, through OnRep_PieceState, on every client.
-	void InitialiseFromRecord(uint32 _PieceId, int32 _AssetIndex, int32 _Tier, int32 _MountIndex, float _Health);
+	void InitialiseFromRecord(uint32 _PieceId, int32 _AssetIndex, int32 _Tier, int32 _MountIndex, float _Health,
+	                          EBuildPieceShape _Shape);
 
 	// Which of the asset's mounts this piece hangs by, or INDEX_NONE if it was
 	// free-placed. Replicated because the ghost needs it: a client works out
@@ -62,6 +63,12 @@ public:
 	// this piece to
 	void ApplyTier(int32 _NewTier, float _Health);
 
+	// Swaps between the full mesh and the gable, after a roof or a wall beside
+	// this piece was placed or removed
+	void ApplyShape(EBuildPieceShape _NewShape);
+
+	EBuildPieceShape GetShape() const { return Shape; }
+
 	UStaticMeshComponent* GetMesh() const { return Mesh; }
 
 	UHealthComponent* GetHealthComponent() const { return HealthComponent; }
@@ -77,6 +84,10 @@ protected:
 
 	UPROPERTY(Replicated)
 	int32 MountIndex = INDEX_NONE;
+
+	// Which of the tier's meshes is drawn, and which way round
+	UPROPERTY(ReplicatedUsing = OnRep_PieceState)
+	EBuildPieceShape Shape = EBuildPieceShape::Full;
 
 	UFUNCTION()
 	void OnRep_PieceState();

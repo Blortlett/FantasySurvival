@@ -90,13 +90,17 @@ struct FBuildingPieceRecord
 	TArray<FBuildNeighbour, TInlineAllocator<6>> Neighbours;
 
 	//
-	// Runtime caches. Neither is saved; both are derivable from the fields
-	// above and are rebuilt on load.
+	// Runtime caches. None is saved; all are derivable from the fields above
+	// and are rebuilt on load.
 	//
 
 	// Solved from the parent chain at placement, then kept, so that reading a
 	// piece's position does not walk to the foundation every time.
 	FTransform WorldTransform = FTransform::Identity;
+
+	// Whether the piece shows its gable mesh, and which way round. Solved from
+	// the roofs and walls around it whenever one of them is placed or removed.
+	EBuildPieceShape Shape = EBuildPieceShape::Full;
 
 	// Null whenever the piece is out of hydration range, which is an ordinary
 	// state rather than an error.

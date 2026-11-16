@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "GameplayTagContainer.h"
 
 #include "BuildingSettings.generated.h"
 
@@ -97,6 +98,21 @@ public:
 	// Overlay put on the ghost while it is not
 	UPROPERTY(EditAnywhere, Config, Category = "Building|Placement", meta = (AllowedClasses = "/Script/Engine.MaterialInterface"))
 	FSoftObjectPath GhostInvalidMaterial;
+
+	//
+	// Gables
+	//
+
+	// The socket a roof offers on each side edge. A wall whose base sits on one
+	// shows its gable mesh, sloping the way the socket's +X points.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Gables", meta = (Categories = "Build.Socket"))
+	FGameplayTag GableSocketType;
+
+	// Sockets on a wall's top that turn its gable back into a full wall while a
+	// piece stands on them. Only a piece whose mount could join that socket
+	// counts, so a wall stacked above does and a floor beside does not.
+	UPROPERTY(EditAnywhere, Config, Category = "Building|Gables", meta = (Categories = "Build.Socket"))
+	FGameplayTagContainer GableCancellingSockets;
 
 	//
 	// Ward stones
