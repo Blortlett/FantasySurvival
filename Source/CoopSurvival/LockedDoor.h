@@ -25,8 +25,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDoorOpenChanged, bool, bIsOpen);
  * it does and nothing depends on the result, so a broken quest can tick no
  * boxes but can never lock the party out of their own game.
  *
- * Opening is one way and permanent. Once open the door stays open for the rest
- * of the session, so a player who drops the key on the far side is not trapped.
+ * Opening uses up one RequiredKey from the opener, and is one way and permanent.
+ * Once open the door stays open for the rest of the session, so nobody needs the
+ * key again to get back through.
  *
  * The swing is done here rather than in the Blueprint, so that it runs on a
  * dedicated server as well and the door's collision actually moves out of the

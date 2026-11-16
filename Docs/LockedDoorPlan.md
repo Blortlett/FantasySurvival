@@ -16,9 +16,8 @@ rule was sound and is kept unchanged:
 
 - the server checks the interacting player's backpack and hotbar for
   `RequiredKey`, and an unset key means an unlocked door;
-- the key is not consumed;
-- opening is one way and lasts for the session, so a player who drops the key on
-  the far side is not trapped;
+- opening is one way and lasts for the session, so nobody needs the key again to
+  get back through;
 - a locked attempt multicasts so the Blueprint can play a rattle;
 - `OpenedEventTag` (`Quest.Event.DoorUnlocked`) is reported last, and nothing
   depends on it.
@@ -26,6 +25,19 @@ rule was sound and is kept unchanged:
 The Blueprint was the broken half. It still used the old metal door mesh, had no
 key set, snapped the mesh to 80° in one frame, and carried an empty Tick node
 that made every placed door tick for nothing.
+
+## The key is used up (added 2026-11-16)
+
+Opening takes one `RequiredKey` from the opener with `ConsumeItem`, from the
+backpack first and the hotbar only if the backpack has none, so a key held in
+hand is taken only when it is the last one. The take happens before the door
+opens; if it fails the door stays shut, so it can never open without paying. A
+held key that vanishes is dropped from the hand by
+`UHotbarComponent::HandleSlotChanged`. Quest item goals keep their high-water
+mark, so a "find the key" goal stays ticked after the key is gone.
+
+Every locked door uses up its key. A door that should keep its key would need
+a per-door switch, which is not built.
 
 ## The mesh
 

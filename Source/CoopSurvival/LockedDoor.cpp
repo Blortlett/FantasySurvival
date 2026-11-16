@@ -88,6 +88,21 @@ void ALockedDoor::OnInteract_Implementation(AActor* _Instigator)
         return;
     }
 
+    // The key is used up by opening. Backpack first, so a key held in hand is
+    // only taken when it is the only one. If neither take succeeds the door
+    // stays shut rather than opening for free.
+    if (IsValid(RequiredKey))
+    {
+        APlayerCharacter* Player = Cast<APlayerCharacter>(_Instigator);
+        UInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
+        UHotbarComponent* Hotbar = Player ? Player->GetHotbarComponent() : nullptr;
+
+        const bool bTaken = (Inventory && Inventory->ConsumeItem(RequiredKey, 1))
+            || (Hotbar && Hotbar->ConsumeItem(RequiredKey, 1));
+
+        if (!bTaken) { return; }
+    }
+
     const AGameStateBase* GameState = GetWorld()->GetGameState();
     OpenedAtServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
     bIsOpen = true;
